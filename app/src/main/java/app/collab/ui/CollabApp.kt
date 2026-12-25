@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.collab.AppScreen
 import app.collab.CollabViewModel
@@ -26,6 +27,12 @@ fun CollabApp(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val messageText = state.message?.asString()
+    val configuration = LocalConfiguration.current
+
+    // Keep the retained WebView's theme and darkening settings in sync with the current UI mode.
+    LaunchedEffect(configuration.uiMode) {
+        webController.onConfigurationChanged(configuration)
+    }
 
     LaunchedEffect(messageText) {
         if (messageText != null) {

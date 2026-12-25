@@ -2,8 +2,12 @@ package app.collab.web
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.http.SslError
+import android.os.Build
+import android.view.ContextThemeWrapper
 import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
@@ -18,6 +22,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
 import app.collab.CollabEntry
 import app.collab.R
 import app.collab.UiText
@@ -34,6 +40,9 @@ class CollabWebController(
     private val context: Context,
     private val onPageTitle: (entryId: String, title: String) -> Unit,
 ) {
+
+    private var lastNightMode = isNightMode(context.resources.configuration)
+    private val webViewContext = ThemedContext(context)
 
     var webView by mutableStateOf(createWebView())
         private set
@@ -95,6 +104,20 @@ class CollabWebController(
     fun onPause() {
         if (destroyed) return
         runCatching { webView.onPause() }
+    }
+
+    /**
+     * Refreshes WebView dark-mode settings after a configuration change without recreating the
+     * retained WebView. `prefers-color-scheme` is resolved by WebView from the context theme, so
+     * the theme wrapper is invalidated only when the night mode actually changes.
+     */
+    fun onConfigurationChanged(configuration: Configuration) {
+        if (destroyed) return
+        val night = isNightMode(configuration)
+        if (night == lastNightMode) return
+        lastNightMode = night
+        webViewContext.invalidateTheme()
+        applyDarkMode(webView.settings, night)
     }
 
     fun destroy() {
@@ -284,7 +307,11 @@ class CollabWebController(
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWebView(): WebView {
         WebView.setWebContentsDebuggingEnabled(false)
-        return WebView(context).apply {
+        // Use the app theme explicitly: the plain application context does not inherit the
+        // manifest theme, so its isLightTheme attribute would stay light and WebView would
+        // report prefers-color-scheme: light even in dark mode. The theme wrapper also keeps
+        // the WebView independent of any Activity instance.
+        return WebView(webViewContext).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
 
@@ -298,6 +325,8 @@ class CollabWebController(
 
             // Enable Safe Browsing on supported newer WebView versions; older implementations ignore failures.
             runCatching { settings.setSafeBrowsingEnabled(true) }
+
+            applyDarkMode(settings, lastNightMode)
 
             // Do not register any JavascriptInterface/JS bridge, and do not clear cookies/WebStorage.
             webViewClient = WebViewClient()
@@ -359,9 +388,48 @@ class CollabWebController(
         }
     }
 
+    @Suppress("DEPRECATION")
+    private fun applyDarkMode(settings: WebSettings, night: Boolean) {
+        when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
+                // Current non-deprecated API; WebView only darkens pages that do not provide
+                // their own dark theme and only when the content author allows algorithmic darkening.
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+                    WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, night)
+                }
+            }
+
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
+                // Older WebView darkening model; FORCE_DARK_AUTO follows the app's night mode.
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
+                    WebSettingsCompat.setForceDark(settings, WebSettingsCompat.FORCE_DARK_AUTO)
+                }
+            }
+        }
+    }
+
     private fun isHttpsUrl(url: String): Boolean {
         return runCatching { android.net.Uri.parse(url).scheme.equals("https", ignoreCase = true) }
             .getOrDefault(false)
+    }
+
+    private class ThemedContext(base: Context) : ContextWrapper(base) {
+        private var themed: ContextThemeWrapper? = null
+
+        override fun getTheme(): android.content.res.Resources.Theme {
+            return (themed ?: ContextThemeWrapper(baseContext, R.style.Theme_Collab).also { themed = it }).theme
+        }
+
+        fun invalidateTheme() {
+            themed = null
+        }
+    }
+
+    private companion object {
+        fun isNightMode(configuration: Configuration): Boolean {
+            return (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+        }
     }
 }
 
