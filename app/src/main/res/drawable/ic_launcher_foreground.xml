@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Back session window: offset up-right to imply multiple sessions. -->
+    <path android:pathData="M49,29H72A8,8 0 0 1 80,37V55A8,8 0 0 1 72,63H49A8,8 0 0 1 41,55V37A8,8 0 0 1 49,29Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="41"
+                android:startY="29"
+                android:endX="80"
+                android:endY="63"
+                android:startColor="#FF5EEAD4"
+                android:endColor="#FF14B8A6" />
+        </aapt:attr>
+    </path>
+
+    <!-- Window title dots, kept inside the top edge of the back window. -->
+    <path
+        android:fillColor="#FF0B1424"
+        android:pathData="M47.2,37.3a2.3,2.3 0 1 0 4.6,0a2.3,2.3 0 1 0 -4.6,0ZM54.2,37.3a2.3,2.3 0 1 0 4.6,0a2.3,2.3 0 1 0 -4.6,0ZM61.2,37.3a2.3,2.3 0 1 0 4.6,0a2.3,2.3 0 1 0 -4.6,0Z" />
+
+    <!-- Front terminal window: offset down-left for depth. -->
+    <path android:pathData="M36,46H60A8,8 0 0 1 68,54V71A8,8 0 0 1 60,79H36A8,8 0 0 1 28,71V54A8,8 0 0 1 36,46Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="28"
+                android:startY="46"
+                android:endX="68"
+                android:endY="79"
+                android:startColor="#FFFFFFFF"
+                android:endColor="#FFE8F0F8" />
+        </aapt:attr>
+    </path>
+
+    <!-- Terminal prompt chevron: > -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M36.5,55L44,62.5L36.5,70"
+        android:strokeColor="#FF0B1424"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="5" />
+
+    <!-- Terminal underscore/cursor: _ -->
+    <path
+        android:fillColor="#FF0F766E"
+        android:pathData="M52.3,67.2H58.7A2.8,2.8 0 0 1 61.5,70A2.8,2.8 0 0 1 58.7,72.8H52.3A2.8,2.8 0 0 1 49.5,70A2.8,2.8 0 0 1 52.3,67.2Z" />
+</vector>
