@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">collab</string>
+    <string name="default_entry_name">协作</string>
+
+    <string name="action_scan">扫码</string>
+    <string name="action_scan_add">扫码添加</string>
+    <string name="action_rename">重命名</string>
+    <string name="action_delete">删除</string>
+    <string name="action_save">保存</string>
+    <string name="action_cancel">取消</string>
+    <string name="action_back">返回</string>
+    <string name="action_retry">重试</string>
+    <string name="action_back_to_list">返回列表</string>
+    <string name="action_scan_again">重新扫码</string>
+    <string name="action_refresh">刷新</string>
+    <string name="action_request_permission">重新请求权限</string>
+    <string name="action_allow_camera">允许使用相机</string>
+    <string name="action_open_settings">打开系统设置</string>
+
+    <string name="loading">正在加载…</string>
+    <string name="empty_state_title">还没有保存的链接</string>
+    <string name="empty_state_message">扫描 URL 二维码后，链接会显示在这里。</string>
+    <string name="last_opened">最近打开：%1$s</string>
+    <string name="never_opened">尚未打开</string>
+    <string name="time_unknown">时间未知</string>
+
+    <string name="rename_dialog_title">重命名</string>
+    <string name="rename_dialog_label">名称</string>
+    <string name="rename_dialog_hint">留空将恢复默认名称</string>
+    <string name="delete_dialog_title">删除条目</string>
+    <string name="delete_dialog_message">将从本机列表移除「%1$s」。\n\n只从本机删除，不影响目标网站或撤销链接。</string>
+
+    <string name="storage_error_banner">存储错误：%1$s</string>
+
+    <string name="scanner_title">扫码</string>
+    <string name="scanner_back_content_description">返回</string>
+    <string name="camera_not_found_title">未检测到相机</string>
+    <string name="camera_not_found_message">此设备没有可用的相机，无法扫描二维码。</string>
+    <string name="scanner_instruction">将 URL 二维码放入取景框</string>
+    <string name="camera_unavailable_title">无法使用相机</string>
+    <string name="camera_start_failed_default">相机启动失败，请重试。</string>
+    <string name="camera_start_failed">无法启动相机，请检查相机是否被占用</string>
+    <string name="camera_permission_title">需要相机权限</string>
+    <string name="camera_permission_denied_message">相机权限未授予。请在系统设置中允许使用相机，或重新请求授权。</string>
+    <string name="camera_permission_message">允许使用相机后才能扫描 URL 二维码。</string>
+
+    <string name="web_back_content_description">返回列表</string>
+    <string name="web_loading">正在加载…</string>
+    <string name="restoring_session">正在恢复会话…</string>
+    <string name="web_error_title">无法打开此页面</string>
+    <string name="web_empty_title">当前没有可打开的条目</string>
+    <string name="web_empty_message">返回列表，或重新扫描 URL 二维码。</string>
+
+    <string name="web_error_blocked_https">已阻止不安全的链接（仅支持 HTTPS）</string>
+    <string name="web_error_http">页面加载失败（HTTP %1$d）</string>
+    <string name="web_error_tls_certificate">无法建立安全连接（证书或 TLS 错误）</string>
+    <string name="web_error_renderer">页面渲染进程异常，请重试</string>
+    <string name="web_error_host_lookup">无法解析服务器地址</string>
+    <string name="web_error_timeout">连接服务器超时</string>
+    <string name="web_error_connect">无法连接到服务器</string>
+    <string name="web_error_proxy_auth">代理服务器需要身份验证</string>
+    <string name="web_error_redirect_loop">页面重定向次数过多</string>
+    <string name="web_error_unsupported_scheme">不支持的链接类型</string>
+    <string name="web_error_bad_url">链接格式无效</string>
+    <string name="web_error_ssl_handshake">无法建立安全连接</string>
+    <string name="web_error_auth">服务器身份验证失败</string>
+    <string name="web_error_network">网络加载失败</string>
+
+    <string name="error_invalid_url">此二维码不包含有效的 HTTPS URL。</string>
+    <string name="error_load_failed">无法读取已保存的协作链接。已保存的数据未受影响。</string>
+    <string name="error_save_failed">无法保存更改。已保存的链接未受影响。</string>
+    <string name="error_saved_links_damaged">已保存的协作链接已损坏，无法读取。</string>
+    <string name="error_prepare_links_failed">无法准备要保存的协作链接。</string>
+    <string name="error_read_storage_failed">无法从私有存储读取已保存的协作链接。</string>
+    <string name="error_decrypt_links_failed">无法解密已保存的协作链接。数据可能已损坏，或加密密钥已更改。</string>
+    <string name="error_encrypt_links_failed">保存前无法加密协作链接。</string>
+    <string name="error_storage_folder_missing">无法找到协作链接的私有存储文件夹。</string>
+    <string name="error_storage_folder_failed">无法创建协作链接的私有存储文件夹。</string>
+    <string name="error_save_links_failed">无法保存协作链接。之前保存的数据保持不变。</string>
+</resources>

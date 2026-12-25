@@ -11,7 +11,7 @@ plugins {
 // Release signing credentials live outside the repository; never commit secrets.
 val collabSigningPropertiesFile = file(
     System.getenv("COLLAB_SIGNING_PROPERTIES")
-        ?: "${System.getProperty("user.home")}/.local/share/omp-collab-signing/signing.properties",
+        ?: "${System.getProperty("user.home")}/.local/share/collab/signing.properties",
 )
 val collabSigningProperties = Properties().apply {
     if (collabSigningPropertiesFile.isFile) {
@@ -20,11 +20,11 @@ val collabSigningProperties = Properties().apply {
 }
 
 android {
-    namespace = "app.omp.collab"
+    namespace = "app.collab"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "app.omp.collab"
+        applicationId = "app.collab"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
