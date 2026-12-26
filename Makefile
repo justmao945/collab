@@ -27,7 +27,7 @@ test-server: gofmt vet
 	cd server && go test ./...
 
 smoke:
-	cd server && go test ./cmd/collab-server -run TestSingleBinarySmokeWithFakeOMP -v
+	cd server && go test ./cmd/collab-server -run TestSingleBinarySmokeWithFakeProvider -v
 
 clean:
 	rm -rf bin

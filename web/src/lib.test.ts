@@ -65,7 +65,6 @@ const settings: Settings = {
   adminListen: "127.0.0.1:8080",
   publicOrigin: "http://192.168.1.20:7443",
   dataDir: "/tmp/collab",
-  ompPath: "omp",
   startedAt: "2026-01-01T00:00:00Z",
   epoch: "epoch",
   headSeq: 1,
@@ -176,7 +175,6 @@ describe("lib helpers", () => {
     expect(buildSettingsPayload(form)).toEqual({
       serverName: "Test Server",
       publicOrigin: "http://192.168.1.20:7443",
-      ompPath: "omp",
       limits: { maxActiveWorkers: 16, pairingCodeTTLSeconds: 300 },
       revision: 4,
     });

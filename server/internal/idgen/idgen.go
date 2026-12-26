@@ -7,7 +7,8 @@ import (
 	"fmt"
 )
 
-// UUID returns a random lowercase UUID v4 (accepted by omp --session-id).
+// UUID returns a random lowercase UUID v4 used for stable server-side ids and
+// provider session headers.
 func UUID() string {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {

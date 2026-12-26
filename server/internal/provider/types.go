@@ -1,0 +1,200 @@
+// Package provider implements the allowlisted model gateways used by native
+// Collab Workers. It owns wire conversion, HTTPS transport, and SSE parsing;
+// it owns no credentials persistence, tools, or Worker state.
+package provider
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+)
+
+// Environment variable names for server-only provider credentials.
+const (
+	EnvOpenCodeGoKey = "COLLAB_OPENCODE_GO_API_KEY"
+	EnvKimiCodeKey   = "COLLAB_KIMI_CODE_API_KEY"
+)
+
+// ErrNotConfigured means the selected provider has no server-side API key.
+var ErrNotConfigured = errors.New("provider credentials are not configured")
+
+// Tool describes one function tool sent to Chat Completions.
+type Tool struct {
+	Type     string       `json:"type"`
+	Function ToolFunction `json:"function"`
+}
+
+// ToolFunction is the schema portion of a function tool.
+type ToolFunction struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Parameters  map[string]any `json:"parameters"`
+}
+
+// ToolCall is an assistant tool call in the model context.
+type ToolCall struct {
+	ID       string           `json:"id"`
+	Type     string           `json:"type"`
+	Function ToolCallFunction `json:"function"`
+}
+
+// ToolCallFunction carries the function name and JSON argument text.
+type ToolCallFunction struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+// Message is one logical Chat Completions message in Worker context.
+type Message struct {
+	Role             string
+	Content          string
+	ReasoningContent string
+	ReasoningPresent bool
+	ToolCalls        []ToolCall
+	ToolCallID       string
+}
+
+// Usage is token accounting reported by one completion. Reported is false when
+// the stream contained no usage block.
+type Usage struct {
+	PromptTokens     int
+	CompletionTokens int
+	CacheHitTokens   int
+	Reported         bool
+}
+
+// Request is one model round. Provider, ModelID, and Effort come from the
+// Worker's immutable snapshot.
+type Request struct {
+	Provider  string
+	ModelID   string
+	Effort    string
+	SessionID string
+	Messages  []Message
+	Tools     []Tool
+}
+
+// Result is one fully accumulated assistant completion.
+type Result struct {
+	Message      Message
+	Usage        Usage
+	FinishReason string
+}
+
+// Streamer is the single-round model boundary. Implementations must honor ctx
+// cancellation and return only after the HTTP response/tool stream is closed.
+type Streamer interface {
+	Stream(ctx context.Context, req Request, onOutput func()) (Result, error)
+}
+
+// Compat describes the provider-specific parts of the Chat Completions wire
+// contract observed in craft's provider adapters.
+type Compat struct {
+	SupportsToolChoice bool
+	EmptyToolContent   *string
+}
+
+// Spec is an executable, code-owned provider/model definition.
+type Spec struct {
+	Provider      string
+	ModelID       string
+	WireModel     string
+	BaseURL       string
+	ContextWindow int
+	Efforts       []string
+	DefaultEffort string
+	Compat        Compat
+	SessionHeader string
+	UserAgent     string
+	CredentialEnv string
+}
+
+var stringDot = "."
+
+var specs = []Spec{
+	{
+		Provider:      "opencode-go",
+		ModelID:       "deepseek-v4.1-flash",
+		WireModel:     "deepseek-v4.1-flash",
+		BaseURL:       "https://opencode.ai/inference/go/openai/v1/chat/completions",
+		ContextWindow: 1_000_000,
+		Efforts:       []string{"low", "high", "max"},
+		DefaultEffort: "high",
+		Compat: Compat{
+			SupportsToolChoice: false,
+			EmptyToolContent:   &stringDot,
+		},
+		SessionHeader: "x-opencode-session",
+		UserAgent:     "KaiwuCraft/0.1",
+		CredentialEnv: EnvOpenCodeGoKey,
+	},
+	{
+		Provider:      "kimi-code",
+		ModelID:       "k3.1-pro",
+		WireModel:     "k3.1-pro",
+		BaseURL:       "https://api.kimi.com/coding/v1/chat/completions",
+		ContextWindow: 1_048_576,
+		Efforts:       []string{"low", "high", "max"},
+		DefaultEffort: "high",
+		Compat: Compat{
+			SupportsToolChoice: true,
+			EmptyToolContent:   nil,
+		},
+		UserAgent:     "KaiwuCraft/0.1",
+		CredentialEnv: EnvKimiCodeKey,
+	},
+}
+
+// Lookup resolves an executable provider/model pair. Unknown combinations are
+// never guessed or redirected.
+func Lookup(providerID, modelID string) (Spec, bool) {
+	for _, s := range specs {
+		if s.Provider == providerID && s.ModelID == modelID {
+			return cloneSpec(s), true
+		}
+	}
+	return Spec{}, false
+}
+
+// Supported returns the allowlisted executable specs.
+func Supported() []Spec {
+	out := make([]Spec, 0, len(specs))
+	for _, s := range specs {
+		out = append(out, cloneSpec(s))
+	}
+	return out
+}
+
+func cloneSpec(s Spec) Spec {
+	s.Efforts = append([]string(nil), s.Efforts...)
+	return s
+}
+
+// ResolveEffort returns the effective effort for an executable spec. An empty
+// effort selects the model's fixed default.
+func ResolveEffort(s Spec, effort string) (string, error) {
+	effort = strings.TrimSpace(effort)
+	if effort == "" {
+		effort = s.DefaultEffort
+	}
+	for _, allowed := range s.Efforts {
+		if allowed == effort {
+			return effort, nil
+		}
+	}
+	return "", fmt.Errorf("effort %q is not supported for %s/%s", effort, s.Provider, s.ModelID)
+}
+
+// KeysFromEnv reads the two server-only credential variables.
+func KeysFromEnv() map[string]string {
+	keys := map[string]string{}
+	if v := strings.TrimSpace(os.Getenv(EnvOpenCodeGoKey)); v != "" {
+		keys["opencode-go"] = v
+	}
+	if v := strings.TrimSpace(os.Getenv(EnvKimiCodeKey)); v != "" {
+		keys["kimi-code"] = v
+	}
+	return keys
+}

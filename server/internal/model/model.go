@@ -70,7 +70,6 @@ type WorkerRecord struct {
 	Worker
 	ProfilePrompt string
 	SessionID     string
-	SessionDir    string
 	Provider      string
 	ModelID       string
 }

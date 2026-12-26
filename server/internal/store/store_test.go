@@ -119,6 +119,117 @@ func TestIdempotencyPersistentAndConflictData(t *testing.T) {
 	}
 }
 
+func TestPendingIdempotencyRecoveredOnReopen(t *testing.T) {
+	dir := t.TempDir()
+	open := func() *Store {
+		st, err := Open(dir, 100, 50, 10, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.StartEpoch(); err != nil {
+			_ = st.Close()
+			t.Fatal(err)
+		}
+		return st
+	}
+	st := open()
+	for _, id := range []string{"pending-create", "pending-steer", "pending-abort"} {
+		if _, exists, err := st.BeginIdempotency(id, "worker.create", "hash-"+id); err != nil || exists {
+			t.Fatalf("begin %s = exists %v err %v", id, exists, err)
+		}
+	}
+	if _, exists, err := st.BeginIdempotency("completed-abort", "worker.abort:w1", "hash-done"); err != nil || exists {
+		t.Fatalf("begin completed = exists %v err %v", exists, err)
+	}
+	if err := st.CompleteIdempotency("completed-abort", 200, []byte(`{"status":"cancelled"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	st2 := open()
+	defer st2.Close()
+	for _, id := range []string{"pending-create", "pending-steer", "pending-abort"} {
+		if _, err := st2.GetIdempotency(id); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("pending %s survived startup: %v", id, err)
+		}
+		if _, exists, err := st2.BeginIdempotency(id, "worker.create", "fresh-"+id); err != nil || exists {
+			t.Fatalf("pending %s still wedged: exists=%v err=%v", id, exists, err)
+		}
+	}
+	done, err := st2.GetIdempotency("completed-abort")
+	if err != nil || !done.Completed || done.StatusCode != 200 || string(done.Response) != `{"status":"cancelled"}` {
+		t.Fatalf("completed idempotency after reopen = %+v err=%v", done, err)
+	}
+}
+
+func TestStartWorkerAndCancelQueuedAreConditional(t *testing.T) {
+	st := openTestStore(t, 100)
+	project := config.ProjectConfig{ID: "p1", Name: "P1", Root: t.TempDir(), MaxWorkers: 4, Revision: 1}
+	if err := st.CreateProject(&project); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	newRec := func(id string) *model.WorkerRecord {
+		return &model.WorkerRecord{
+			Worker: model.Worker{
+				ID: id, ProjectID: "p1", ProfileID: "profile", ProfileRevision: 1,
+				Name: "Worker", ModelAlias: "m1", ModelName: "Model", Effort: "high",
+				Brief: "brief", Status: "queued", CreatedAt: now, UpdatedAt: now,
+				ChangedPaths: []string{}, TestEvidence: []string{},
+			},
+			ProfilePrompt: "prompt", SessionID: "session-" + id,
+			Provider: "opencode-go", ModelID: "deepseek-v4.1-flash",
+		}
+	}
+
+	cancelled := newRec("cancelled-1")
+	if _, err := st.CreateWorker(cancelled); err != nil {
+		t.Fatal(err)
+	}
+	if _, applied, err := st.CancelQueuedWorker(cancelled.ID); err != nil || !applied {
+		t.Fatalf("conditional cancel = applied %v err %v", applied, err)
+	}
+	stale := *cancelled
+	stale.CurrentActivity = "Thinking"
+	stale.Turn = 1
+	if ev, started, err := st.StartWorker(&stale); err != nil || started || ev.Type != "" {
+		t.Fatalf("stale queued start = started %v event %+v err %v", started, ev, err)
+	}
+	got, err := st.GetWorker(cancelled.ID)
+	if err != nil || got.Status != "cancelled" || got.Turn != 0 || got.CurrentActivity != "" {
+		t.Fatalf("worker after stale start = %+v err=%v", got.Worker, err)
+	}
+	if _, applied, err := st.CancelQueuedWorker(cancelled.ID); err != nil || applied {
+		t.Fatalf("second conditional cancel = applied %v err %v", applied, err)
+	}
+
+	startable := newRec("started-1")
+	if _, err := st.CreateWorker(startable); err != nil {
+		t.Fatal(err)
+	}
+	startable.CurrentActivity = "Thinking"
+	startable.Turn = 1
+	if ev, started, err := st.StartWorker(startable); err != nil || !started || ev.Type != "worker.updated" || startable.Status != "running" {
+		t.Fatalf("queued start = started %v event %+v rec %+v err %v", started, ev, startable.Worker, err)
+	}
+	got, err = st.GetWorker(startable.ID)
+	if err != nil || got.Status != "running" || got.Turn != 1 || got.CurrentActivity != "Thinking" {
+		t.Fatalf("started worker = %+v err=%v", got.Worker, err)
+	}
+	if ev, started, err := st.StartWorker(startable); err != nil || started || ev.Type != "" {
+		t.Fatalf("duplicate start = started %v event %+v err %v", started, ev, err)
+	}
+	if _, applied, err := st.CancelQueuedWorker(startable.ID); err != nil || applied {
+		t.Fatalf("cancel running = applied %v err %v", applied, err)
+	}
+	got, err = st.GetWorker(startable.ID)
+	if err != nil || got.Status != "running" {
+		t.Fatalf("running worker after cancel attempt = %+v err=%v", got.Worker, err)
+	}
+}
+
 func TestEventsReplayRetentionGapAndEpoch(t *testing.T) {
 	st := openTestStore(t, 3)
 	epoch, err := st.StartEpoch()
@@ -138,7 +249,7 @@ func TestEventsReplayRetentionGapAndEpoch(t *testing.T) {
 			ModelName: "M", Brief: "b", Status: "queued", CreatedAt: now, UpdatedAt: now,
 			ChangedPaths: []string{}, TestEvidence: []string{},
 		},
-		SessionID: "session-1", SessionDir: "/tmp/s1", Provider: "fake", ModelID: "m1",
+		SessionID: "session-1", Provider: "fake", ModelID: "m1",
 	}
 	if _, err := st.CreateWorker(&rec); err != nil {
 		t.Fatal(err)
@@ -207,8 +318,52 @@ func TestEventsReplayRetentionGapAndEpoch(t *testing.T) {
 	}
 }
 
+func TestAtomicWorkerCreateAndSteerIdempotency(t *testing.T) {
+	st := openTestStore(t, 100)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, exists, err := st.BeginIdempotency("create-1", "worker.create", "hash-create"); err != nil || exists {
+		t.Fatalf("begin create idempotency = exists:%v err=%v", exists, err)
+	}
+	rec := model.WorkerRecord{
+		Worker: model.Worker{
+			ID: "w-atomic", ProjectID: "demo", ProfileID: "p1", ProfileRevision: 1, Name: "w",
+			ModelAlias: "m1", ModelName: "M", Brief: "b", Status: "running", CreatedAt: now, UpdatedAt: now,
+			ChangedPaths: []string{}, TestEvidence: []string{},
+		},
+		SessionID: "sess", Provider: "fake", ModelID: "m1",
+	}
+	response := []byte(`{"id":"w-atomic","status":"queued"}`)
+	if _, err := st.CreateWorkerIdempotent(&rec, "create-1", 201, response); err != nil {
+		t.Fatal(err)
+	}
+	idem, err := st.GetIdempotency("create-1")
+	if err != nil || !idem.Completed || idem.StatusCode != 201 || string(idem.Response) != string(response) {
+		t.Fatalf("completed create idempotency = %+v err=%v", idem, err)
+	}
+	if got, err := st.GetWorker("w-atomic"); err != nil || got.Status != "running" {
+		t.Fatalf("atomic worker = %+v err=%v", got, err)
+	}
+	if _, exists, err := st.BeginIdempotency("steer-1", "worker.steer:w-atomic", "hash-steer"); err != nil || exists {
+		t.Fatalf("begin steer idempotency = exists:%v err=%v", exists, err)
+	}
+	worker, steerResponse, err := st.AcceptWorkerSteerIdempotent("steer-1", "w-atomic", "next step")
+	if err != nil || worker.ID != "w-atomic" || len(steerResponse) == 0 {
+		t.Fatalf("idempotent steer = %+v response=%s err=%v", worker, steerResponse, err)
+	}
+	idem, err = st.GetIdempotency("steer-1")
+	if err != nil || !idem.Completed || idem.StatusCode != 200 || string(idem.Response) != string(steerResponse) {
+		t.Fatalf("completed steer idempotency = %+v err=%v", idem, err)
+	}
+	pending, err := st.ListPendingSteers("w-atomic")
+	if err != nil || len(pending) != 1 || pending[0].Message != "next step" {
+		t.Fatalf("pending steers = %+v err=%v", pending, err)
+	}
+}
+
 func TestWorkerReconcileAndSteers(t *testing.T) {
 	st := openTestStore(t, 100)
+	var events []model.Event
+	st.SetEventSink(func(ev model.Event) { events = append(events, ev) })
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	rec := model.WorkerRecord{
 		Worker: model.Worker{
@@ -216,7 +371,7 @@ func TestWorkerReconcileAndSteers(t *testing.T) {
 			ModelName: "M", Brief: "b", Status: "running", CreatedAt: now, UpdatedAt: now,
 			ChangedPaths: []string{}, TestEvidence: []string{},
 		},
-		SessionID: "sess", SessionDir: "/tmp/sess", Provider: "fake", ModelID: "m1",
+		SessionID: "sess", Provider: "fake", ModelID: "m1",
 	}
 	if _, err := st.CreateWorker(&rec); err != nil {
 		t.Fatal(err)
@@ -224,6 +379,33 @@ func TestWorkerReconcileAndSteers(t *testing.T) {
 	active, err := st.CountActiveWorkers("demo")
 	if err != nil || active != 1 {
 		t.Fatalf("active=%d err=%v", active, err)
+	}
+	if _, err := st.AcceptWorkerSteer("s1", "w1", "fix tests"); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := st.ListPendingSteers("w1")
+	if err != nil || len(pending) != 1 || pending[0].AppliedAt != "" {
+		t.Fatalf("pending = %+v, %v", pending, err)
+	}
+	applied, err := st.ApplyWorkerSteers("w1", []string{"s1"})
+	if err != nil || len(applied) != 1 || applied[0].AppliedAt == "" || applied[0].Message != "fix tests" {
+		t.Fatalf("applied = %+v, %v", applied, err)
+	}
+	all, err := st.ListWorkerSteers("w1")
+	if err != nil || len(all) != 1 || all[0].AppliedAt == "" {
+		t.Fatalf("all = %+v, %v", all, err)
+	}
+	foundAccepted, foundApplied := false, false
+	for _, ev := range events {
+		if ev.Type == "worker.steer_accepted" {
+			foundAccepted = true
+		}
+		if ev.Type == "worker.steer_applied" {
+			foundApplied = true
+		}
+	}
+	if !foundAccepted || !foundApplied {
+		t.Fatalf("steer events missing: %+v", events)
 	}
 	changed, err := st.ReconcileWorkers(time.Now())
 	if err != nil || len(changed) != 1 || changed[0].Status != "interrupted" || changed[0].Error == "" {
@@ -233,20 +415,8 @@ func TestWorkerReconcileAndSteers(t *testing.T) {
 	if active != 0 {
 		t.Fatalf("active after reconcile = %d", active)
 	}
-	if err := st.AddWorkerSteer("s1", "w1", "fix tests"); err != nil {
-		t.Fatal(err)
-	}
-	pending, err := st.ListPendingSteers("w1")
-	if err != nil || len(pending) != 1 || pending[0].AppliedAt != "" {
-		t.Fatalf("pending = %+v, %v", pending, err)
-	}
-	applied, err := st.MarkWorkerSteerApplied("s1")
-	if err != nil || applied.AppliedAt == "" || applied.Message != "fix tests" {
-		t.Fatalf("applied = %+v, %v", applied, err)
-	}
-	all, err := st.ListWorkerSteers("w1")
-	if err != nil || len(all) != 1 || all[0].AppliedAt == "" {
-		t.Fatalf("all = %+v, %v", all, err)
+	if _, err := st.AcceptWorkerSteer("s2", "w1", "too late"); !errors.Is(err, ErrNotRunning) {
+		t.Fatalf("accept after interrupt err = %v", err)
 	}
 }
 
@@ -300,7 +470,7 @@ func TestSettingsPersistenceRevisionAndLimits(t *testing.T) {
 	}
 	settings := config.Settings{
 		Name: "server one", PublicOrigin: "https://192.168.1.5:7443",
-		OMPPath: "/usr/bin/omp", Limits: config.DefaultLimits(),
+		Limits: config.DefaultLimits(),
 	}
 	settings.Limits.EventRetention = 123
 	if err := st.CreateSettings(&settings); err != nil {
@@ -322,7 +492,6 @@ func TestSettingsPersistenceRevisionAndLimits(t *testing.T) {
 		t.Fatalf("stale settings update err = %v", err)
 	}
 	got.Name = "server two"
-	got.OMPPath = "omp"
 	got.Limits.EventReplayLimit = 77
 	if err := st.UpdateSettings(&got); err != nil {
 		t.Fatal(err)
@@ -339,7 +508,7 @@ func TestSettingsPersistenceRevisionAndLimits(t *testing.T) {
 	}
 	defer st2.Close()
 	persisted, found, err := st2.GetSettings()
-	if err != nil || !found || persisted.Name != "server two" || persisted.OMPPath != "omp" ||
+	if err != nil || !found || persisted.Name != "server two" ||
 		persisted.Limits.EventReplayLimit != 77 || persisted.Revision != 2 {
 		t.Fatalf("persisted settings = %+v found=%v err=%v", persisted, found, err)
 	}
@@ -412,7 +581,7 @@ func TestProjectsCRUDRevisionPersistenceAndDeleteInUse(t *testing.T) {
 			Status: "idle", CreatedAt: now, UpdatedAt: now,
 			ChangedPaths: []string{}, TestEvidence: []string{},
 		},
-		SessionID: "s", SessionDir: "/tmp/s", Provider: "fake", ModelID: "m1",
+		SessionID: "s", Provider: "fake", ModelID: "m1",
 	}
 	if _, err := st.CreateWorker(&rec); err != nil {
 		t.Fatal(err)
@@ -693,6 +862,10 @@ func TestMigrationDropsObsoletePolicyAndRoutingColumnsPreservingHistory(t *testi
 			max_tool_policy TEXT NOT NULL DEFAULT 'read_only', revision INTEGER NOT NULL,
 			created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 		)`,
+		`CREATE TABLE settings (
+			id INTEGER PRIMARY KEY CHECK (id = 1), name TEXT NOT NULL, public_origin TEXT NOT NULL,
+			omp_path TEXT NOT NULL, limits TEXT NOT NULL, revision INTEGER NOT NULL, updated_at TEXT NOT NULL
+		)`,
 	}
 	for _, stmt := range oldSchema {
 		if _, err := db.Exec(stmt); err != nil {
@@ -712,6 +885,8 @@ func TestMigrationDropsObsoletePolicyAndRoutingColumnsPreservingHistory(t *testi
 			[]any{"proj-old", "Old Project", "/tmp/old-project", 1, 4, "p-old", 2, now, now}},
 		{`INSERT INTO models(alias, name, provider, model_id, efforts, default_effort, max_tool_policy, revision, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
 			[]any{"m-old", "Old Model", "legacy", "legacy-model", `["low","high"]`, "low", "read_write", 2, now, now}},
+		{`INSERT INTO settings(id, name, public_origin, omp_path, limits, revision, updated_at) VALUES(1,?,?,?,?,?,?)`,
+			[]any{"Old Settings", "http://192.168.1.20:7443", "/usr/bin/omp", `{"eventRetention":123,"abortGraceSeconds":9}`, 3, now}},
 	}
 	for _, ins := range stmts {
 		if _, err := db.Exec(ins.q, ins.args...); err != nil {
@@ -730,6 +905,7 @@ func TestMigrationDropsObsoletePolicyAndRoutingColumnsPreservingHistory(t *testi
 	for _, col := range []struct{ table, column string }{
 		{"profiles", "tool_policy"}, {"profiles", "default_project_id"}, {"workers", "tool_policy"},
 		{"projects", "allow_write"}, {"projects", "default_profile_id"}, {"models", "max_tool_policy"},
+		{"workers", "session_dir"}, {"settings", "omp_path"},
 	} {
 		rows, err := st.db.Query(`PRAGMA table_info(` + col.table + `)`)
 		if err != nil {
@@ -771,6 +947,13 @@ func TestMigrationDropsObsoletePolicyAndRoutingColumnsPreservingHistory(t *testi
 	if err != nil || mod.Name != "Old Model" || mod.Provider != "legacy" || len(mod.Efforts) != 2 || mod.Revision != 2 {
 		t.Fatalf("model not preserved: %+v err=%v", mod, err)
 	}
+	migratedSettings, found, err := st.GetSettings()
+	if err != nil || !found || migratedSettings.Name != "Old Settings" ||
+		migratedSettings.Limits.EventRetention != 123 || migratedSettings.Limits.AbortGraceSeconds != 9 ||
+		migratedSettings.Limits.ToolTimeoutSeconds != config.DefaultLimits().ToolTimeoutSeconds ||
+		migratedSettings.Revision != 3 {
+		t.Fatalf("settings not preserved/normalized: %+v found=%v err=%v", migratedSettings, found, err)
+	}
 }
 
 func TestWorkerListImmutableCreationOrder(t *testing.T) {
@@ -785,7 +968,7 @@ func TestWorkerListImmutableCreationOrder(t *testing.T) {
 				Status: status, CreatedAt: createdAt, UpdatedAt: createdAt,
 				ChangedPaths: []string{}, TestEvidence: []string{},
 			},
-			SessionID: "sess-" + id, SessionDir: "/tmp/" + id, Provider: "fake", ModelID: "m1",
+			SessionID: "sess-" + id, Provider: "fake", ModelID: "m1",
 		}
 	}
 	// Insert out of order; tie on created_at resolves by id ASC.

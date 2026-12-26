@@ -3,50 +3,20 @@ package api
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"collab/server/internal/config"
+	"collab/server/internal/fakeprovider"
+	"collab/server/internal/provider"
 	"collab/server/internal/store"
 )
-
-var (
-	fakeOnce sync.Once
-	fakePath string
-	fakeErr  error
-)
-
-func buildFakeOMP(t *testing.T) string {
-	t.Helper()
-	fakeOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "collab-fakeomp-")
-		if err != nil {
-			fakeErr = err
-			return
-		}
-		out := filepath.Join(dir, "fakeomp")
-		cmd := exec.Command("go", "build", "-o", out, "../../testdata/fakeomp")
-		output, err := cmd.CombinedOutput()
-		if err != nil {
-			fakeErr = fmt.Errorf("build fake omp: %v: %s", err, output)
-			return
-		}
-		fakePath = out
-	})
-	if fakeErr != nil {
-		t.Fatal(fakeErr)
-	}
-	return fakePath
-}
 
 type testEnv struct {
 	t           *testing.T
@@ -63,7 +33,16 @@ type testEnv struct {
 
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
-	fake := buildFakeOMP(t)
+	return newTestEnvWithStreamer(t, fakeprovider.New())
+}
+
+func newTestEnvWithoutCredentials(t *testing.T) *testEnv {
+	t.Helper()
+	return newTestEnvWithStreamer(t, provider.New(nil, nil))
+}
+
+func newTestEnvWithStreamer(t *testing.T, streamer provider.Streamer) *testEnv {
+	t.Helper()
 	base := t.TempDir()
 	dataDir := filepath.Join(base, "data")
 	project := filepath.Join(base, "project")
@@ -76,16 +55,13 @@ func newTestEnv(t *testing.T) *testEnv {
 	settings := config.Settings{
 		Name:         "test server",
 		PublicOrigin: "http://192.168.3.82:7443",
-		OMPPath:      fake,
 		Limits:       config.DefaultLimits(),
 	}
 	settings.Limits.EventRetention = 50
 	settings.Limits.EventReplayLimit = 50
 	settings.Limits.PairingCodeTTLSeconds = 60
-	settings.Limits.StartTimeoutSeconds = 10
-	settings.Limits.CommandTimeoutSeconds = 5
+	settings.Limits.ToolTimeoutSeconds = 5
 	settings.Limits.AbortGraceSeconds = 2
-	settings.Limits.ParkGraceSeconds = 1
 	settings.Limits.LogRetention = 50
 
 	st, err := store.Open(dataDir, settings.Limits.EventRetention, settings.Limits.LogRetention, settings.Limits.MaxProfiles, settings.Limits.MaxDevices)
@@ -114,11 +90,11 @@ func newTestEnv(t *testing.T) *testEnv {
 	}
 	modelDefs := []config.ModelConfig{
 		{
-			Alias: "m1", Name: "Model One", Provider: "fake", ModelID: "model-1",
+			Alias: "m1", Name: "Model One", Provider: "opencode-go", ModelID: "deepseek-v4.1-flash",
 			Efforts: []string{"low", "high"}, DefaultEffort: "low",
 		},
 		{
-			Alias: "ro", Name: "Read Only Model", Provider: "fake", ModelID: "model-ro",
+			Alias: "ro", Name: "Read Only Model", Provider: "kimi-code", ModelID: "k3.1-pro",
 			Efforts: []string{"low"}, DefaultEffort: "low",
 		},
 	}
@@ -135,7 +111,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		t.Fatalf("seed builtins: %v", err)
 	}
 
-	runtime := Runtime{DataDir: dataDir, DeviceListen: "127.0.0.1:7443", AdminListen: "127.0.0.1:8080"}
+	runtime := Runtime{DataDir: dataDir, DeviceListen: "127.0.0.1:7443", AdminListen: "127.0.0.1:8080", Streamer: streamer}
 	srv := New(runtime, st, settings)
 	ts := httptest.NewServer(srv)
 	adminTS := httptest.NewServer(srv.AdminHandler())

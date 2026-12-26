@@ -159,13 +159,8 @@ func TestValidateModel(t *testing.T) {
 }
 
 func TestValidateSettings(t *testing.T) {
-	dir := t.TempDir()
-	omp := filepath.Join(dir, "fakeomp")
-	if err := os.WriteFile(omp, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	s := Settings{
-		Name: "server", PublicOrigin: "http://192.168.1.20:7443/", OMPPath: omp, Limits: DefaultLimits(),
+		Name: "server", PublicOrigin: "http://192.168.1.20:7443/", Limits: DefaultLimits(),
 	}
 	if err := ValidateSettings(&s); err != nil {
 		t.Fatalf("valid settings rejected: %v", err)
@@ -173,20 +168,12 @@ func TestValidateSettings(t *testing.T) {
 	if s.PublicOrigin != "http://192.168.1.20:7443" {
 		t.Fatalf("origin not normalized: %q", s.PublicOrigin)
 	}
-	// Bare command names are allowed and resolved by PATH when a Worker starts.
-	bare := s
-	bare.OMPPath = "omp"
-	if err := ValidateSettings(&bare); err != nil {
-		t.Fatalf("bare omp command rejected: %v", err)
-	}
 	for _, mutate := range []func(*Settings){
 		func(s *Settings) { s.Name = " " },
 		func(s *Settings) { s.PublicOrigin = "https://192.168.1.20:7443" },
 		func(s *Settings) { s.PublicOrigin = "http://127.0.0.1:7443" },
-		func(s *Settings) { s.OMPPath = "" },
-		func(s *Settings) { s.OMPPath = "bin/fakeomp" },
-		func(s *Settings) { s.OMPPath = filepath.Join(dir, "missing-omp") },
 		func(s *Settings) { s.Limits.MaxActiveWorkers = 0 },
+		func(s *Settings) { s.Limits.ToolTimeoutSeconds = 0 },
 	} {
 		cand := s
 		mutate(&cand)

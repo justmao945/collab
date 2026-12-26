@@ -92,7 +92,6 @@ export interface ProfilePayload {
 export interface SettingsPayload {
   serverName: string;
   publicOrigin: string;
-  ompPath: string;
   limits: Record<string, number>;
   revision: number;
 }

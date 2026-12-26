@@ -128,7 +128,6 @@ export interface Settings {
   adminListen: string;
   publicOrigin: string;
   dataDir: string;
-  ompPath: string;
   startedAt: string;
   epoch: string;
   headSeq: number;

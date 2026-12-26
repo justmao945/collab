@@ -38,7 +38,6 @@ All mutable runtime configuration is stored in SQLite at `<dataDir>/collab.db`; 
 On first startup `collab-server` creates the SQLite settings row with:
 
 - server name = host name (or `collab-server`);
-- `ompPath` = `omp`;
 - default limits (table below);
 - `publicOrigin` = `-publicOrigin` when supplied, otherwise an auto-derived `http://<LAN IPv4>:<listen-port>` origin.
 
@@ -48,13 +47,13 @@ Startup validates the settings and seeds built-in Models/Profiles once. Later st
 
 ### SQLite storage and seeding
 
-SQLite tables include `settings`, `projects`, `models`, `profiles`, `workers`, `worker_steers`, `devices`, `events`, `idempotency`, `logs`, and `meta`. Worker omp session files live under `<dataDir>/sessions/<workerId>/`.
+SQLite tables include `settings`, `projects`, `models`, `profiles`, `workers`, `worker_steers`, `devices`, `events`, `idempotency`, `logs`, and `meta`. Worker model context is in memory; public Worker state, steers, idempotency, and events are durable in SQLite. Native Workers spawn no host process. Older schema columns `settings.omp_path` and `workers.session_dir` are dropped in place by the preserving migration. On startup before serving, unfinished (`status_code=0`) idempotency rows are removed so a crash cannot leave a request ID permanently in progress; completed responses are preserved. Create/steer mutations commit atomically with their HTTP responses, while an abort retry reaches the persisted terminal Worker snapshot and completes its response.
 
 Built-in defaults are seeded once using the `meta` key `builtin_defaults_v1`:
 
 | Model alias | Name | Provider | Model ID | Efforts | Default effort |
 | --- | --- | --- | --- | --- | --- |
-| `deepseek-v4.1-flash` | DeepSeek V4.1 Flash | `opencode-go` | `deepseek-v4.1-flash` | `low, high, max` | empty (model default) |
+| `deepseek-v4.1-flash` | DeepSeek V4.1 Flash | `opencode-go` | `deepseek-v4.1-flash` | `low, high, max` | empty (runtime resolves `high`) |
 | `k3.1-pro` | Kimi K3.1 Pro | `kimi-code` | `k3.1-pro` | `low, high, max` | `high` |
 
 | Profile ID/slug | Name | Model alias | Effort | Intended use |
@@ -82,10 +81,8 @@ Seeding skips any model alias or profile ID/slug that already exists. Once the m
 | `eventRetention` | 5000 | Retained event rows |
 | `eventReplayLimit` | 1000 | Max events replayed per request |
 | `pairingCodeTTLSeconds` | 300 | Pairing code lifetime |
-| `startTimeoutSeconds` | 90 | omp ready timeout |
-| `commandTimeoutSeconds` | 30 | omp RPC command timeout |
-| `abortGraceSeconds` | 8 | Abort/shutdown grace before kill |
-| `parkGraceSeconds` | 3 | Idle park grace |
+| `toolTimeoutSeconds` | 120 | Default and maximum bash tool timeout (1-600) |
+| `abortGraceSeconds` | 5 | Bash/process-group abort grace before SIGKILL (1-120) |
 | `logRetention` | 2000 | Retained log rows |
 | `maxDevices` | 200 | Non-revoked devices |
 | `maxProfiles` | 200 | Profiles stored |
@@ -152,7 +149,7 @@ All routes below except `/v1/pair` require the device bearer token.
 - Missing paths return `404 not_found`; permission problems return `403 permission_denied`.
 - Directories return `{"kind":"directory","entries":[{"name":"src","directory":true}]}`. Directory entries are sorted by name; `offset` skips entries; `limit` defaults/caps at `maxDirectoryEntries`.
 - Regular UTF-8 text files return `{"kind":"file","content":"...","truncated":false}`. Files containing NUL bytes or invalid UTF-8 return `415 not_text`; non-regular files return `400 unsupported_file_type`; files larger than `maxReadFileBytes` return `413 file_too_large`.
-- File `offset` is a line index and `limit` is a max line count; output is also capped by `maxReadBytes` and `maxReadLines`. This endpoint's containment is not a sandbox for omp tools.
+- File `offset` is a line index and `limit` is a max line count; output is also capped by `maxReadBytes` and `maxReadLines`. This endpoint's containment is separate from Worker tools; it is not a sandbox for bash.
 
 ### Model catalog
 
@@ -221,7 +218,7 @@ A Worker is the immutable task snapshot returned by APIs:
 }
 ```
 
-Statuses: `queued`, `running`, `idle` (parked after a completed turn), `failed`, `interrupted`, `cancelled`, `dead`. `changedPaths` and `testEvidence` are always arrays.
+Statuses: `queued`, `running`, `idle` (completed a turn; no runtime process remains), `failed`, `interrupted`, `cancelled`, `dead`. `changedPaths` and `testEvidence` are always arrays.
 
 - `GET /v1/workers` -> `{"workers":[Worker]}` in stable creation order.
 - `GET /v1/workers/{id}` -> `Worker`.
@@ -233,9 +230,9 @@ Statuses: `queued`, `running`, `idle` (parked after a completed turn), `failed`,
   - Worker name is derived from the first non-empty brief line (max 80 chars), falling back to the Profile name.
 - `POST /v1/workers/{id}/steer` with `{requestId, message}` -> `200 Worker` when accepted.
   - `message` must be non-empty and ≤ `maxMessageBytes`. `requestId` is idempotent for the `worker.steer:<id>` action.
-  - Native omp steer does not abort the turn. HTTP success means accepted/queued (`worker.steer_accepted`); it is reported applied only when omp's steering user-message event appears (`worker.steer_applied`). Stale completions from prior turns are ignored.
-  - Errors: `400 invalid_request`, `404 worker_not_found`, `409 worker_not_running`, `409 request_id_conflict`, `409 request_in_progress`, `413 message_too_large`, `502 steer_failed`.
-- `POST /v1/workers/{id}/abort` with `{requestId}` -> `200 Worker` after abort handling. `requestId` is idempotent for `worker.abort:<id>`. Abort is separate from steer; already stopped Workers are returned unchanged. Errors include `409 worker_not_running`, `502 omp_failed`.
+  - Native steer does not abort the current tool or model request. Acceptance is durable while the Worker is `running` (`worker.steer_accepted`); pending messages are injected as user turns only at the next safe model boundary after the complete tool batch (or just before an otherwise-final response transitions to `idle`), and only then emit `worker.steer_applied`. Acceptance and its HTTP response are committed in one SQLite transaction. Idle/terminal Workers return `409 worker_not_running`.
+  - Errors: `400 invalid_request`, `404 worker_not_found`, `409 worker_not_running`, `409 request_id_conflict`, `409 request_in_progress`, `413 message_too_large`, `500 internal_error`.
+- `POST /v1/workers/{id}/abort` with `{requestId}` -> `200 Worker` after abort handling. `requestId` is idempotent for `worker.abort:<id>`. Abort cancels the active provider HTTP request, cancels filesystem tools, kills the bash process group with configured grace, discards unapplied steers, and transitions to `cancelled` with empty result/error. Already terminal Workers are returned unchanged. Errors include `409 worker_not_running`, `500 internal_error`.
 
 ### Events and replay
 
@@ -351,7 +348,6 @@ Admin UI behavior: profile prompts are displayed read-only and every Admin creat
   "adminListen": "127.0.0.1:8080",
   "publicOrigin": "http://192.168.1.20:7443",
   "dataDir": "/home/user/.local/share/collab",
-  "ompPath": "omp",
   "startedAt": "2026-01-01T00:00:00Z",
   "epoch": "current-epoch",
   "headSeq": 12,
@@ -362,13 +358,13 @@ Admin UI behavior: profile prompts are displayed read-only and every Admin creat
 }
 ```
 
-`PUT /admin/api/settings` with `{serverName, publicOrigin, ompPath, limits?, revision}`:
+`PUT /admin/api/settings` with `{serverName, publicOrigin, limits?, revision}`:
 
 - `revision` is required; stale revisions return `409 revision_conflict`.
 - `limits` is optional; when omitted the stored limits are preserved. When supplied, provide the complete numeric limits object; partial objects fail validation.
-- `publicOrigin` must be a LAN-reachable `http://` origin as described above. `ompPath` is either a bare command name (PATH lookup) or an absolute existing path. `serverName` is 1-100 characters.
+- `publicOrigin` must be a LAN-reachable `http://` origin as described above. `serverName` is 1-100 characters.
 - Every Project's `maxWorkers` must be ≤ the candidate `limits.maxActiveWorkers`.
-- Success `200` returns the updated settings payload (with revision incremented). Changes apply immediately: limits, pairing TTL, and omp path for new runner spawns update at runtime; server name and public origin are reflected in QR codes and APIs.
+- Success `200` returns the updated settings payload (with revision incremented). The new limits apply immediately to request/Worker-count checks and to newly started Worker runs; pairing TTL changes apply to new codes; server name and public origin are reflected in QR codes and APIs.
 
 Errors: `400 invalid_request`, `409 revision_conflict`.
 
@@ -401,10 +397,10 @@ Errors: `400 invalid_request`, `409 revision_conflict`.
 ### Workers
 
 - `GET /admin/api/workers` -> `{"workers":[Worker]}` (same public Worker shape as the device API; never includes prompts, tokens, or server-only record fields).
-- `GET /admin/api/workers/{id}` -> `{"worker":Worker,"steers":[WorkerSteer]}`. A steer is `{requestId, workerId, message, acceptedAt, appliedAt}`; `appliedAt` is empty until omp confirms application.
-- `POST /admin/api/workers/{id}/steer` with `{message}` -> `200 Worker` after native steer send. Admin mutations generate a server request ID; accepted steers appear in the worker's steer history and events.
+- `GET /admin/api/workers/{id}` -> `{"worker":Worker,"steers":[WorkerSteer]}`. A steer is `{requestId, workerId, message, acceptedAt, appliedAt}`; `appliedAt` is empty until a safe model boundary injects it.
+- `POST /admin/api/workers/{id}/steer` with `{message}` -> `200 Worker` after native steer acceptance. Admin mutations generate a server request ID; accepted steers appear in the worker's steer history and events.
 - `POST /admin/api/workers/{id}/abort` -> `200 Worker`.
-- Errors: `400 invalid_request`, `404 worker_not_found`, `409 worker_not_running`, `413 message_too_large`, `502 steer_failed` / `omp_failed`.
+- Errors: `400 invalid_request`, `404 worker_not_found`, `409 worker_not_running`, `413 message_too_large`, `500 internal_error`.
 
 ### Logs
 
@@ -412,21 +408,14 @@ Errors: `400 invalid_request`, `409 revision_conflict`.
 
 ## Worker execution contract
 
-Each active Worker owns one long-lived `omp` process started with:
+The server runs native Workers in-process with a single-threaded model/tool loop; no host agent process is spawned.
 
-```text
-omp --mode=rpc --no-ui --cwd=<project-root> --session-dir=<dataDir/sessions/<workerId>>
-    --session-id=<stable-worker-uuid> --model=<provider>/<modelId>
-    --auto-approve --no-title [--thinking=<effort>]
-    [--append-system-prompt=<sessionDir/profile-prompt.md>]
-```
-
-- `--append-system-prompt` is supplied only when the snapshotted Profile prompt is non-empty; the prompt is written to a server-controlled file under the Worker's session directory.
-- Workers use the host omp installation's **normal full tool capabilities**. The server does not pass tool allowlists or disabling flags (no `--no-tools`, `--tools=...`, `--no-extensions`, `--no-skills`, `--no-lsp`, `--no-pty`). `--auto-approve` is required so headless RPC tool calls execute.
-- This is not a sandbox: omp tools run as the server OS user with that user's file and command permissions. Project reads via `/v1/projects/read` enforce root containment separately; there is no path-scope sandbox or inter-Worker file lock.
-- The server spawns `omp` with its own inherited environment; it does not inject, store, expose, or log provider credentials. Missing host omp auth or a provider rejection transitions the Worker visibly to `failed`; the server never silently substitutes another model.
-- A Worker process is kept while active and parked while idle; session files remain on disk. On server shutdown/restart, Workers that were `queued` or `running` are marked `interrupted` and never automatically replayed.
-- Native steer sends `{type:"steer", message}` without aborting. Abort is a separate operation with process-group escalation (`SIGTERM` then `SIGKILL` after the configured grace).
+- **Provider boundary:** allowlisted `opencode-go/deepseek-v4.1-flash` and `kimi-code/k3.1-pro` use HTTPS Chat Completions with server-side environment credentials `COLLAB_OPENCODE_GO_API_KEY` and `COLLAB_KIMI_CODE_API_KEY`. Keys are never stored in SQLite, returned by Admin/device APIs, placed in QR/events, or intentionally logged. A missing key, unsupported catalog pair, provider rejection, malformed stream, or truncation failure transitions the Worker visibly to `failed`; the server never substitutes another model or endpoint. Clean stream EOF or `[DONE]` without a non-empty `finish_reason` is rejected as truncation, and tool calls whose arguments are not a valid JSON object fail the round before any tool executes. Raw credential values are removed from surfaced provider errors and are not inherited by bash child processes; same-user processes may still inspect accessible host state, so this is not a credential sandbox.
+- **Model/tool loop:** each Worker snapshots provider, model id, effort, Profile prompt, and Profile revision. It opens the Project root at run start, sends bounded Chat Completions rounds, preserves reasoning/tool-call replay, executes tool calls sequentially, and appends every tool result before the next request. There is no fixed model-round cap. Context uses reported usage and a deterministic local digest compaction near 50% of the model window; one recovery attempt is allowed for provider context overflow or `length`, and a truncated response never executes partial tool calls.
+- **Native tools:** `read`, `list`, `glob`, `grep`, `edit`, `write`, and `bash` are the complete Worker toolset. File tools resolve paths inside the captured Project root with Go `os.Root` containment, bounded sizes/results, atomic replace for edit/write, and explicit failure for escapes or symlink write targets. `grep` uses Go RE2. Bash runs `/bin/sh -c` as the server OS user with bounded command/output/time and a per-command process group; timeout/abort sends SIGTERM to the group then SIGKILL after `abortGraceSeconds`, and pipe waiting is bounded after shell exit. Descendants that escape via a new session/process group (`setsid`) are not reliably killed.
+- **Security boundary:** bash is **not sandboxed**. It can read/write absolute paths permitted to the server user, use the network, start detached processes, and alter files outside the Project. Timeout/abort does not reliably terminate detached descendants that create a new session/process group (`setsid`), though returned tool waits are bounded. File-tool containment is name-resolution containment, not inode isolation (hard links, concurrent host changes, and overlapping project roots are possible). There is no inter-Worker file lock. `/v1/projects/read` enforces its own read-only containment separately.
+- **Durability and activity:** each public state change persists the Worker snapshot and `worker.updated` in one SQLite transaction. `turn` increments per model request round; `currentActivity` reports `Thinking`, `Responding`, `Running <tool>`, or empty. Only successful file-tool changes enter `changedPaths`; bash changes are untracked. `testEvidence` records only bounded completed bash commands recognized as checks with exit/timeout status, never assistant claims. `result` is the final visible assistant text only.
+- **Steer/abort:** accepted steers are durable rows injected in acceptance order only at safe model boundaries; an active tool is never killed by steer. Abort cancels the current provider request and tools, terminates the bash group, discards unapplied steers, and reports `cancelled`. On graceful shutdown or server restart, `queued`/`running` Workers become `interrupted` (error `server shutting down` or `server restarted while worker was active`) and are never automatically replayed; a crash during a tool can leave partial external filesystem effects because there is no rollback.
 
 ## Error codes quick reference
 
@@ -438,6 +427,6 @@ Projects/models: `project_exists`, `project_name_conflict`, `project_not_found`,
 
 Profiles: `invalid_slug`, `slug_conflict`, `profile_not_found`, `profile_archived`, `profile_limit_reached`, `invalid_effort`, `prompt_too_large`, `revision_conflict`.
 
-Workers/idempotency: `worker_not_found`, `worker_limit_reached`, `worker_not_running`, `invalid_model`, `invalid_effort`, `brief_too_large`, `message_too_large`, `request_id_conflict`, `request_in_progress`, `steer_failed`, `omp_failed`.
+Workers/idempotency: `worker_not_found`, `worker_limit_reached`, `worker_not_running`, `invalid_model`, `invalid_effort`, `brief_too_large`, `message_too_large`, `request_id_conflict`, `request_in_progress`.
 
 Project read: `path_outside_root`, `not_found`, `permission_denied`, `file_too_large`, `not_text`, `unsupported_file_type`.

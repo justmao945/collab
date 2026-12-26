@@ -8,7 +8,7 @@ import (
 	"collab/server/internal/model"
 )
 
-const workerCols = "id, project_id, profile_id, profile_revision, profile_prompt, name, model_alias, model_name, effort, brief, status, current_activity, turn, created_at, updated_at, result, error, changed_paths, test_evidence, session_id, session_dir, model_provider, model_id"
+const workerCols = "id, project_id, profile_id, profile_revision, profile_prompt, name, model_alias, model_name, effort, brief, status, current_activity, turn, created_at, updated_at, result, error, changed_paths, test_evidence, session_id, model_provider, model_id"
 
 type scanner interface {
 	Scan(dest ...any) error
@@ -21,7 +21,7 @@ func scanWorker(sc scanner) (model.WorkerRecord, error) {
 		&rec.ID, &rec.ProjectID, &rec.ProfileID, &rec.ProfileRevision, &rec.ProfilePrompt,
 		&rec.Name, &rec.ModelAlias, &rec.ModelName, &rec.Effort, &rec.Brief,
 		&rec.Status, &rec.CurrentActivity, &rec.Turn, &rec.CreatedAt, &rec.UpdatedAt,
-		&rec.Result, &rec.Error, &changed, &evidence, &rec.SessionID, &rec.SessionDir, &rec.Provider, &rec.ModelID,
+		&rec.Result, &rec.Error, &changed, &evidence, &rec.SessionID, &rec.Provider, &rec.ModelID,
 	)
 	if err != nil {
 		return rec, err
@@ -36,7 +36,7 @@ func scanWorker(sc scanner) (model.WorkerRecord, error) {
 	return rec, nil
 }
 
-var insertWorkerSQL = "INSERT INTO workers(" + workerCols + ") VALUES(" + placeholders(23) + ")"
+var insertWorkerSQL = "INSERT INTO workers(" + workerCols + ") VALUES(" + placeholders(22) + ")"
 
 func placeholders(n int) string {
 	s := ""
@@ -106,11 +106,46 @@ func (s *Store) CreateWorker(rec *model.WorkerRecord) (model.Event, error) {
 		rec.ID, rec.ProjectID, rec.ProfileID, rec.ProfileRevision, rec.ProfilePrompt,
 		rec.Name, rec.ModelAlias, rec.ModelName, rec.Effort, rec.Brief,
 		rec.Status, rec.CurrentActivity, rec.Turn, rec.CreatedAt, rec.UpdatedAt,
-		rec.Result, rec.Error, string(changed), string(evidence), rec.SessionID, rec.SessionDir, rec.Provider, rec.ModelID); err != nil {
+		rec.Result, rec.Error, string(changed), string(evidence), rec.SessionID, rec.Provider, rec.ModelID); err != nil {
 		return model.Event{}, err
 	}
 	ev, err := s.appendEventTx(tx, "worker.created", rec.ID, rec.Worker)
 	if err != nil {
+		return model.Event{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return model.Event{}, err
+	}
+	s.emit(ev)
+	return ev, nil
+}
+
+// CreateWorkerIdempotent inserts a Worker, its event, and the completed HTTP
+// idempotency response in one SQLite transaction. A crash can therefore never
+// leave a created Worker hidden behind a permanently pending requestId.
+func (s *Store) CreateWorkerIdempotent(rec *model.WorkerRecord, requestID string, status int, response []byte) (model.Event, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	model.NormalizeWorker(&rec.Worker)
+	changed, _ := json.Marshal(rec.ChangedPaths)
+	evidence, _ := json.Marshal(rec.TestEvidence)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return model.Event{}, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(insertWorkerSQL,
+		rec.ID, rec.ProjectID, rec.ProfileID, rec.ProfileRevision, rec.ProfilePrompt,
+		rec.Name, rec.ModelAlias, rec.ModelName, rec.Effort, rec.Brief,
+		rec.Status, rec.CurrentActivity, rec.Turn, rec.CreatedAt, rec.UpdatedAt,
+		rec.Result, rec.Error, string(changed), string(evidence), rec.SessionID, rec.Provider, rec.ModelID); err != nil {
+		return model.Event{}, err
+	}
+	ev, err := s.appendEventTx(tx, "worker.created", rec.ID, rec.Worker)
+	if err != nil {
+		return model.Event{}, err
+	}
+	if err := completeIdempotencyTx(tx, requestID, status, response); err != nil {
 		return model.Event{}, err
 	}
 	if err := tx.Commit(); err != nil {

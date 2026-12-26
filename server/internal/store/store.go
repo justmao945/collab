@@ -26,6 +26,7 @@ var (
 	ErrExists           = errors.New("already exists")
 	ErrNameConflict     = errors.New("name conflict")
 	ErrInUse            = errors.New("in use")
+	ErrNotRunning       = errors.New("not running")
 )
 
 // Store is the SQLite persistence layer. Writes are serialized through a
@@ -69,6 +70,13 @@ func Open(dataDir string, eventRetention, logRetention, maxProfiles, maxDevices 
 	if err := s.migrate(); err != nil {
 		db.Close()
 		return nil, err
+	}
+	// No HTTP request can still be in flight during Store.Open. Pending
+	// idempotency rows are remnants of a crash between BeginIdempotency and
+	// response completion; delete only them, preserving completed responses.
+	if _, err := s.RecoverPendingIdempotency(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("recover pending idempotency: %w", err)
 	}
 	var epoch string
 	if err := db.QueryRow(`SELECT value FROM meta WHERE key = 'epoch'`).Scan(&epoch); err == nil {
@@ -139,7 +147,6 @@ func (s *Store) migrate() error {
 			changed_paths TEXT NOT NULL DEFAULT '[]',
 			test_evidence TEXT NOT NULL DEFAULT '[]',
 			session_id TEXT NOT NULL,
-			session_dir TEXT NOT NULL,
 			model_provider TEXT NOT NULL DEFAULT '',
 			model_id TEXT NOT NULL DEFAULT ''
 		)`,
@@ -181,7 +188,6 @@ func (s *Store) migrate() error {
 			id INTEGER PRIMARY KEY CHECK (id = 1),
 			name TEXT NOT NULL,
 			public_origin TEXT NOT NULL,
-			omp_path TEXT NOT NULL,
 			limits TEXT NOT NULL,
 			revision INTEGER NOT NULL,
 			updated_at TEXT NOT NULL
@@ -222,6 +228,8 @@ func (s *Store) migrate() error {
 		{"projects", "allow_write"},
 		{"projects", "default_profile_id"},
 		{"models", "max_tool_policy"},
+		{"settings", "omp_path"},
+		{"workers", "session_dir"},
 	} {
 		if err := s.dropColumnIfExists(col.table, col.column); err != nil {
 			return fmt.Errorf("migrate drop %s.%s: %w", col.table, col.column, err)
@@ -515,6 +523,18 @@ func (s *Store) GetIdempotency(requestID string) (model.IdempotencyRecord, error
 	return s.getIdempotencyLocked(requestID)
 }
 
+func completeIdempotencyTx(tx *sql.Tx, requestID string, status int, response []byte) error {
+	res, err := tx.Exec(`UPDATE idempotency SET status_code = ?, response = ?, completed_at = ? WHERE request_id = ?`,
+		status, string(response), nowUTC(), requestID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // CompleteIdempotency stores the final HTTP status and JSON response.
 func (s *Store) CompleteIdempotency(requestID string, status int, response []byte) error {
 	s.mu.Lock()
@@ -528,6 +548,18 @@ func (s *Store) CompleteIdempotency(requestID string, status int, response []byt
 		return ErrNotFound
 	}
 	return nil
+}
+
+// RecoverPendingIdempotency deletes unfinished (status_code=0) request records
+// on startup before serving. Completed responses remain replayable.
+func (s *Store) RecoverPendingIdempotency() (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res, err := s.db.Exec(`DELETE FROM idempotency WHERE status_code = 0`)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // DeleteIdempotency removes a pending record (used when creation fails before

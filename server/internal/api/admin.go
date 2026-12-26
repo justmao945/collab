@@ -587,7 +587,6 @@ func (s *Server) adminSettingsPayload() (map[string]any, error) {
 		"adminListen":  s.runtime.AdminListen,
 		"publicOrigin": settings.PublicOrigin,
 		"dataDir":      s.runtime.DataDir,
-		"ompPath":      settings.OMPPath,
 		"startedAt":    s.started.Format(time.RFC3339),
 		"epoch":        epoch,
 		"headSeq":      headSeq,
@@ -610,7 +609,6 @@ func (s *Server) handleAdminSettings(w http.ResponseWriter, r *http.Request) {
 type settingsInput struct {
 	ServerName   string               `json:"serverName"`
 	PublicOrigin string               `json:"publicOrigin"`
-	OMPPath      string               `json:"ompPath"`
 	Limits       *config.LimitsConfig `json:"limits"`
 	Revision     int                  `json:"revision"`
 }
@@ -630,7 +628,6 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 	candidate := current
 	candidate.Name = in.ServerName
 	candidate.PublicOrigin = in.PublicOrigin
-	candidate.OMPPath = in.OMPPath
 	if in.Limits != nil {
 		candidate.Limits = *in.Limits
 	}
@@ -808,9 +805,10 @@ func (s *Server) handleAdminSteer(w http.ResponseWriter, r *http.Request, id str
 		writeError(w, 500, "internal_error", "failed to load worker")
 		return
 	}
-	worker, err := s.runnerFor(rec).Steer(context.Background(), idgen.RequestID(), req.Message)
+	_ = rec
+	worker, err := s.supervisor.Steer(context.Background(), id, idgen.RequestID(), req.Message)
 	if err != nil {
-		s.writeRunnerError(w, "steer", err)
+		s.writeWorkerError(w, err)
 		return
 	}
 	writeJSON(w, 200, worker)
@@ -826,9 +824,10 @@ func (s *Server) handleAdminAbort(w http.ResponseWriter, r *http.Request, id str
 		writeError(w, 500, "internal_error", "failed to load worker")
 		return
 	}
-	worker, err := s.runnerFor(rec).Abort(context.Background())
+	_ = rec
+	worker, err := s.supervisor.Abort(context.Background(), id)
 	if err != nil {
-		s.writeRunnerError(w, "abort", err)
+		s.writeWorkerError(w, err)
 		return
 	}
 	writeJSON(w, 200, worker)

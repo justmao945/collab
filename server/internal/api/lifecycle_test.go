@@ -122,7 +122,7 @@ func TestWorkerLifecycleSteerAbortAndEvents(t *testing.T) {
 		t.Fatalf("new worker snapshot = %+v", wAfter)
 	}
 
-	// Native steer: accepted by omp then applied on steering user message event.
+	// Native steer: accepted while running, then applied at a safe model boundary.
 	_, wSteer := create("w-steer", "WAIT_STEER please")
 	wSteer = waitStatus(wSteer.ID, "running")
 	epoch, headBeforeSteer, _, err := env.st.Meta()
@@ -349,13 +349,28 @@ func TestWorkerLifecycleSteerAbortAndEvents(t *testing.T) {
 		}
 	}
 
-	// Missing model auth from host omp is a visible worker failure. Run last
-	// because it sets a process-wide environment variable inherited by omp.
-	t.Setenv("FAKE_OMP_START_FAIL", "1")
-	_, noAuth := create("w-noauth", "hello")
-	noAuth = waitStatus(noAuth.ID, "failed")
-	if !strings.Contains(noAuth.Error, "No API key") || noAuth.Result != "" {
-		t.Fatalf("missing auth failure = %+v", noAuth)
+	// Missing server provider credentials are a visible Worker failure and
+	// never expose a key or silently substitute another model.
+	noAuthEnv := newTestEnvWithoutCredentials(t)
+	noAuthToken := noAuthEnv.pairDevice("noauth-phone")
+	_, noAuthProfileRaw := noAuthEnv.do("POST", "/v1/profiles", map[string]any{
+		"name": "No Auth", "slug": "no-auth", "modelAlias": "m1", "effort": "low",
+	}, withBearer(noAuthToken))
+	noAuthProfile := decodeJSON[model.Profile](t, noAuthProfileRaw)
+	status, raw = noAuthEnv.do("POST", "/v1/workers", map[string]any{
+		"requestId": "w-noauth", "projectId": "demo", "profileId": noAuthProfile.ID, "brief": "hello",
+	}, withBearer(noAuthToken))
+	if status != 201 {
+		t.Fatalf("create noauth = %d %s", status, raw)
+	}
+	noAuth := decodeJSON[model.Worker](t, raw)
+	waitFor(t, 8*time.Second, "noauth worker failed", func() bool {
+		got, err := noAuthEnv.st.GetWorker(noAuth.ID)
+		return err == nil && got.Status == "failed"
+	})
+	noAuthRec, err := noAuthEnv.st.GetWorker(noAuth.ID)
+	if err != nil || !strings.Contains(noAuthRec.Error, "credentials") || noAuthRec.Result != "" || strings.Contains(noAuthRec.Error, "secret") {
+		t.Fatalf("missing auth failure = %+v err=%v", noAuthRec.Worker, err)
 	}
 }
 

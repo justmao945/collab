@@ -22,12 +22,11 @@ const (
 	designerPrompt = `You are a UI/UX designer and frontend implementation worker. Start from the user's goal and information hierarchy. Design simple, native-feeling interfaces with clear primary actions and minimal unnecessary navigation or complexity. Cover concrete empty, loading, error, and offline states. Support accessibility, clear focus, readable contrast, and 48dp touch targets. Respect system dark/light themes and Chinese/English text where applicable. Implement within the assigned project scope, verify the actual rendered surface, and report exact changes, checks, and results. Do not commit or push unless the user explicitly requests it. Never expose secrets, credentials, or private data.`
 )
 
-// BuiltinModels returns the default SQLite model catalog entries. Efforts were
-// verified against installed omp 19.8.14 (`omp models --json`): both
-// opencode-go/deepseek-v4.1-flash and kimi-code/k3.1-pro expose thinking levels
-// low, high, and max. DeepSeek has no model-specific default thinking level in
-// omp metadata, so its default effort is left empty (model/omp default); Kimi
-// defaults to high.
+// BuiltinModels returns the default SQLite model catalog entries. The native
+// provider registry executes opencode-go/deepseek-v4.1-flash and
+// kimi-code/k3.1-pro with efforts low, high, and max. DeepSeek's public
+// catalog default is left empty (the runtime resolves its fixed high default);
+// Kimi defaults to high.
 func BuiltinModels() []ModelConfig {
 	return []ModelConfig{
 		{

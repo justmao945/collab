@@ -1,5 +1,7 @@
-// Command collab-emulator-fixture starts the real collab-server binary with
-// the deterministic fake omp for Android emulator integration tests.
+// Command collab-emulator-fixture builds and starts the real collab-server
+// binary with a deterministic compile-time fake model provider for Android
+// emulator integration tests. The test build tag injects the fake Streamer;
+// the production binary contains only the allowlisted HTTPS provider client.
 //
 // It listens on host loopback, publishes a plaintext HTTP publicOrigin
 // reachable from the Android emulator (default http://10.0.2.2:<port>), keeps
@@ -35,23 +37,22 @@ import (
 const defaultModelAlias = "deepseek-v4.1-flash"
 
 type readyDescriptor struct {
-	Origin           string   `json:"origin"`
-	Listen           string   `json:"listen"`
-	AdminOrigin      string   `json:"adminOrigin"`
-	QRPayload        string   `json:"qrPayload"`
-	QRPNGDataURL     string   `json:"qrPngDataUrl,omitempty"`
-	PairingCode      string   `json:"pairingCode"`
-	PairingExpiresAt string   `json:"pairingExpiresAt"`
-	ServerName       string   `json:"serverName"`
-	ProjectID        string   `json:"projectId"`
-	ProjectRoot      string   `json:"projectRoot"`
-	ProfileID        string   `json:"profileId"`
-	ModelAlias       string   `json:"modelAlias"`
-	DataDir          string   `json:"dataDir"`
-	FakeOMPPath      string   `json:"fakeOmpPath"`
-	ServerBinary     string   `json:"serverBinary"`
-	FakeOMPBriefs    []string `json:"fakeOmpBriefs"`
-	Note             string   `json:"note"`
+	Origin           string `json:"origin"`
+	Listen           string `json:"listen"`
+	AdminOrigin      string `json:"adminOrigin"`
+	QRPayload        string `json:"qrPayload"`
+	QRPNGDataURL     string `json:"qrPngDataUrl,omitempty"`
+	PairingCode      string `json:"pairingCode"`
+	PairingExpiresAt string `json:"pairingExpiresAt"`
+	ServerName       string `json:"serverName"`
+	ProjectID        string `json:"projectId"`
+	ProjectRoot      string `json:"projectRoot"`
+	ProfileID        string `json:"profileId"`
+	ModelAlias       string `json:"modelAlias"`
+	DataDir          string `json:"dataDir"`
+	ServerBinary     string `json:"serverBinary"`
+	FakeProvider     bool   `json:"fakeProvider"`
+	Note             string `json:"note"`
 }
 
 type pairingView struct {
@@ -73,19 +74,18 @@ func main() {
 	listenHost := flag.String("listen-host", "127.0.0.1", "host interface for collab-server to listen on (keep 127.0.0.1 for the emulator; use 0.0.0.0 for a physical device)")
 	projectRoot := flag.String("project", "", "existing project root to serve (default: temporary sample project)")
 	dataDir := flag.String("data-dir", "", "server dataDir (default: temporary directory)")
-	serverBin := flag.String("server-bin", "", "existing collab-server binary (default: build ./cmd/collab-server)")
-	fakeOMP := flag.String("fakeomp", "", "existing fake omp binary (default: build ./testdata/fakeomp)")
+	serverBin := flag.String("server-bin", "", "existing test-tag collab-server binary (default: build with collabtestprovider)")
 	serverName := flag.String("name", "emulator fixture", "server name shown in pairing/admin")
 	pairingTTL := flag.Int("pairing-ttl-seconds", 900, "one-time pairing code lifetime in seconds")
 	flag.Parse()
 
-	if err := run(*readyFile, *originHost, *listenHost, *projectRoot, *dataDir, *serverBin, *fakeOMP, *serverName, *pairingTTL); err != nil {
+	if err := run(*readyFile, *originHost, *listenHost, *projectRoot, *dataDir, *serverBin, *serverName, *pairingTTL); err != nil {
 		fmt.Fprintln(os.Stderr, "collab-emulator-fixture:", err)
 		os.Exit(1)
 	}
 }
 
-func run(readyFile, originHost, listenHost, projectRoot, dataDir, serverBin, fakeOMP, serverName string, pairingTTL int) error {
+func run(readyFile, originHost, listenHost, projectRoot, dataDir, serverBin, serverName string, pairingTTL int) error {
 	if strings.TrimSpace(originHost) == "" || strings.TrimSpace(listenHost) == "" {
 		return errors.New("origin-host and listen-host must be non-empty")
 	}
@@ -104,19 +104,11 @@ func run(readyFile, originHost, listenHost, projectRoot, dataDir, serverBin, fak
 	}
 	if serverBin == "" {
 		serverBin = filepath.Join(tempRoot, "collab-server")
-		if err := goBuild(serverDir, "./cmd/collab-server", serverBin); err != nil {
+		if err := goBuild(serverDir, "./cmd/collab-server", serverBin, "collabtestprovider"); err != nil {
 			return fmt.Errorf("build collab-server: %w", err)
 		}
 	} else if abs, err := filepath.Abs(serverBin); err == nil {
 		serverBin = abs
-	}
-	if fakeOMP == "" {
-		fakeOMP = filepath.Join(tempRoot, "fakeomp")
-		if err := goBuild(serverDir, "./testdata/fakeomp", fakeOMP); err != nil {
-			return fmt.Errorf("build fakeomp: %w", err)
-		}
-	} else if abs, err := filepath.Abs(fakeOMP); err == nil {
-		fakeOMP = abs
 	}
 
 	if projectRoot == "" {
@@ -240,14 +232,12 @@ func run(readyFile, originHost, listenHost, projectRoot, dataDir, serverBin, fak
 		return fmt.Errorf("decode settings: %w", err)
 	}
 	currentSettings.Limits["pairingCodeTTLSeconds"] = pairingTTL
-	currentSettings.Limits["startTimeoutSeconds"] = 20
-	currentSettings.Limits["commandTimeoutSeconds"] = 10
+	currentSettings.Limits["toolTimeoutSeconds"] = 10
 	currentSettings.Limits["abortGraceSeconds"] = 5
-	currentSettings.Limits["parkGraceSeconds"] = 2
 	currentSettings.Limits["eventRetention"] = 200
 	currentSettings.Limits["eventReplayLimit"] = 100
 	if _, err := adminJSON(client, "PUT", adminOrigin+"/admin/api/settings", map[string]any{
-		"serverName": serverName, "publicOrigin": origin, "ompPath": fakeOMP,
+		"serverName": serverName, "publicOrigin": origin,
 		"limits": currentSettings.Limits, "revision": currentSettings.Revision,
 	}); err != nil {
 		return err
@@ -288,17 +278,9 @@ func run(readyFile, originHost, listenHost, projectRoot, dataDir, serverBin, fak
 		ProfileID:        profileID,
 		ModelAlias:       defaultModelAlias,
 		DataDir:          dataDir,
-		FakeOMPPath:      fakeOMP,
 		ServerBinary:     serverBin,
-		FakeOMPBriefs: []string{
-			"normal brief completes with result: Result for: <brief>",
-			"brief containing WAIT_STEER waits up to 8s for a native steer then completes with: done: <steer message>",
-			"brief containing WAIT_ABORT waits for abort and completes cancelled",
-			"brief containing FAIL completes failed with fake provider failure",
-			"brief containing WRITE:<path> emits a write tool event and tracks changedPaths",
-			"brief containing DEFER_SETTLE emits session_settled shortly after prompt_result",
-		},
-		Note: "Test-only fixture for the trusted LAN. Admin is loopback-only HTTP without login; device API and QR are plaintext HTTP on the trusted LAN. Stop this process with SIGTERM/SIGINT to stop collab-server.",
+		FakeProvider:     true,
+		Note:             "Test-only fixture for the trusted LAN. Admin is loopback-only HTTP without login; device API and QR are plaintext HTTP on the trusted LAN. Stop this process with SIGTERM/SIGINT to stop collab-server.",
 	}
 	rawDesc, err := json.MarshalIndent(desc, "", "  ")
 	if err != nil {
@@ -347,14 +329,19 @@ func findServerDir() (string, error) {
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "", errors.New("cannot locate server module directory (set -server-bin and -fakeomp explicitly)")
+			return "", errors.New("cannot locate server module directory (set -server-bin explicitly)")
 		}
 		dir = parent
 	}
 }
 
-func goBuild(dir, pkg, out string) error {
-	cmd := exec.Command("go", "build", "-o", out, pkg)
+func goBuild(dir, pkg, out string, tags ...string) error {
+	args := []string{"build"}
+	if len(tags) > 0 {
+		args = append(args, "-tags", strings.Join(tags, ","))
+	}
+	args = append(args, "-o", out, pkg)
+	cmd := exec.Command("go", args...)
 	cmd.Dir = dir
 	output, err := cmd.CombinedOutput()
 	if err != nil {

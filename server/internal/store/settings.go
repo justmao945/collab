@@ -20,8 +20,8 @@ func (s *Store) GetSettings() (config.Settings, bool, error) {
 func (s *Store) getSettingsLocked() (config.Settings, bool, error) {
 	var st config.Settings
 	var limitsJSON string
-	err := s.db.QueryRow(`SELECT name, public_origin, omp_path, limits, revision FROM settings WHERE id = 1`).
-		Scan(&st.Name, &st.PublicOrigin, &st.OMPPath, &limitsJSON, &st.Revision)
+	err := s.db.QueryRow(`SELECT name, public_origin, limits, revision FROM settings WHERE id = 1`).
+		Scan(&st.Name, &st.PublicOrigin, &limitsJSON, &st.Revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return st, false, nil
 	}
@@ -31,6 +31,7 @@ func (s *Store) getSettingsLocked() (config.Settings, bool, error) {
 	if err := json.Unmarshal([]byte(limitsJSON), &st.Limits); err != nil {
 		return st, false, fmt.Errorf("decode settings limits: %w", err)
 	}
+	st.Limits = config.NormalizeStoredLimits(st.Limits)
 	return st, true, nil
 }
 
@@ -42,8 +43,8 @@ func (s *Store) CreateSettings(st *config.Settings) error {
 	if err != nil {
 		return fmt.Errorf("encode settings limits: %w", err)
 	}
-	_, err = s.db.Exec(`INSERT INTO settings(id, name, public_origin, omp_path, limits, revision, updated_at) VALUES(1,?,?,?,?,1,?)`,
-		st.Name, st.PublicOrigin, st.OMPPath, string(limitsJSON), nowUTC())
+	_, err = s.db.Exec(`INSERT INTO settings(id, name, public_origin, limits, revision, updated_at) VALUES(1,?,?,?,1,?)`,
+		st.Name, st.PublicOrigin, string(limitsJSON), nowUTC())
 	if err != nil {
 		if isUniqueConstraint(err, "settings.id") || isUniqueConstraint(err, "PRIMARY KEY") {
 			return ErrExists
@@ -79,8 +80,8 @@ func (s *Store) UpdateSettings(st *config.Settings) error {
 		return fmt.Errorf("encode settings limits: %w", err)
 	}
 	next := current.Revision + 1
-	if _, err := tx.Exec(`UPDATE settings SET name = ?, public_origin = ?, omp_path = ?, limits = ?, revision = ?, updated_at = ? WHERE id = 1`,
-		st.Name, st.PublicOrigin, st.OMPPath, string(limitsJSON), next, nowUTC()); err != nil {
+	if _, err := tx.Exec(`UPDATE settings SET name = ?, public_origin = ?, limits = ?, revision = ?, updated_at = ? WHERE id = 1`,
+		st.Name, st.PublicOrigin, string(limitsJSON), next, nowUTC()); err != nil {
 		return fmt.Errorf("update settings: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -93,8 +94,8 @@ func (s *Store) UpdateSettings(st *config.Settings) error {
 func getSettingsTx(tx *sql.Tx) (config.Settings, bool, error) {
 	var st config.Settings
 	var limitsJSON string
-	err := tx.QueryRow(`SELECT name, public_origin, omp_path, limits, revision FROM settings WHERE id = 1`).
-		Scan(&st.Name, &st.PublicOrigin, &st.OMPPath, &limitsJSON, &st.Revision)
+	err := tx.QueryRow(`SELECT name, public_origin, limits, revision FROM settings WHERE id = 1`).
+		Scan(&st.Name, &st.PublicOrigin, &limitsJSON, &st.Revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return st, false, nil
 	}
@@ -104,6 +105,7 @@ func getSettingsTx(tx *sql.Tx) (config.Settings, bool, error) {
 	if err := json.Unmarshal([]byte(limitsJSON), &st.Limits); err != nil {
 		return st, false, fmt.Errorf("decode settings limits: %w", err)
 	}
+	st.Limits = config.NormalizeStoredLimits(st.Limits)
 	return st, true, nil
 }
 

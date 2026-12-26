@@ -19,14 +19,14 @@ import (
 const (
 	DefaultDeviceListen = "0.0.0.0:7443"
 	DefaultAdminListen  = "127.0.0.1:8080"
-	DefaultOMPPath      = "omp"
 	DefaultMaxWorkers   = 2
 )
 
 const fallbackServerName = "collab-server"
 
-// AllowedOMPEfforts are the thinking levels accepted by verified omp 19.8.14.
-var AllowedOMPEfforts = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto"}
+// AllowedEfforts are the catalog effort strings accepted for model metadata.
+// The native runtime only executes the subset supported by each provider spec.
+var AllowedEfforts = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto"}
 
 var (
 	idPattern       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
@@ -34,9 +34,9 @@ var (
 )
 
 // ProjectConfig is the SQLite-backed project definition managed through the
-// local admin API/UI. Projects are managed roots and Worker limits; tool access
-// is the host omp process's normal capabilities inside the trusted LAN/local
-// deployment boundary.
+// local admin API/UI. Projects are managed roots and Worker limits; native
+// Workers receive the fixed coding toolset inside the trusted LAN/local
+// deployment boundary (bash is not sandboxed).
 type ProjectConfig struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`
@@ -45,8 +45,8 @@ type ProjectConfig struct {
 	Revision   int    `json:"revision"`
 }
 
-// ModelConfig is a non-secret model catalog entry stored in SQLite.
-// Credentials live only in the host omp configuration/environment.
+// ModelConfig is a non-secret model catalog entry stored in SQLite. Provider
+// credentials live only in the server process environment.
 type ModelConfig struct {
 	Alias         string   `json:"alias"`
 	Name          string   `json:"name"`
@@ -61,12 +61,11 @@ type ModelConfig struct {
 type Settings struct {
 	Name         string
 	PublicOrigin string
-	OMPPath      string
 	Limits       LimitsConfig
 	Revision     int
 }
 
-// LimitsConfig bounds requests, stored history, and omp process supervision.
+// LimitsConfig bounds requests, stored history, and native tool execution.
 // Durations are expressed in seconds.
 type LimitsConfig struct {
 	MaxActiveWorkers      int   `json:"maxActiveWorkers"`
@@ -81,10 +80,8 @@ type LimitsConfig struct {
 	EventRetention        int   `json:"eventRetention"`
 	EventReplayLimit      int   `json:"eventReplayLimit"`
 	PairingCodeTTLSeconds int   `json:"pairingCodeTTLSeconds"`
-	StartTimeoutSeconds   int   `json:"startTimeoutSeconds"`
-	CommandTimeoutSeconds int   `json:"commandTimeoutSeconds"`
+	ToolTimeoutSeconds    int   `json:"toolTimeoutSeconds"`
 	AbortGraceSeconds     int   `json:"abortGraceSeconds"`
-	ParkGraceSeconds      int   `json:"parkGraceSeconds"`
 	LogRetention          int   `json:"logRetention"`
 	MaxDevices            int   `json:"maxDevices"`
 	MaxProfiles           int   `json:"maxProfiles"`
@@ -105,10 +102,8 @@ func DefaultLimits() LimitsConfig {
 		EventRetention:        5000,
 		EventReplayLimit:      1000,
 		PairingCodeTTLSeconds: 300,
-		StartTimeoutSeconds:   90,
-		CommandTimeoutSeconds: 30,
-		AbortGraceSeconds:     8,
-		ParkGraceSeconds:      3,
+		ToolTimeoutSeconds:    120,
+		AbortGraceSeconds:     5,
 		LogRetention:          2000,
 		MaxDevices:            200,
 		MaxProfiles:           200,
@@ -118,17 +113,21 @@ func DefaultLimits() LimitsConfig {
 func (l LimitsConfig) PairingCodeTTL() time.Duration {
 	return time.Duration(l.PairingCodeTTLSeconds) * time.Second
 }
-func (l LimitsConfig) StartTimeout() time.Duration {
-	return time.Duration(l.StartTimeoutSeconds) * time.Second
-}
-func (l LimitsConfig) CommandTimeout() time.Duration {
-	return time.Duration(l.CommandTimeoutSeconds) * time.Second
-}
 func (l LimitsConfig) AbortGrace() time.Duration {
 	return time.Duration(l.AbortGraceSeconds) * time.Second
 }
-func (l LimitsConfig) ParkGrace() time.Duration {
-	return time.Duration(l.ParkGraceSeconds) * time.Second
+
+// NormalizeStoredLimits fills newly introduced fields in persisted old JSON
+// without discarding any existing valid values.
+func NormalizeStoredLimits(l LimitsConfig) LimitsConfig {
+	defaults := DefaultLimits()
+	if l.ToolTimeoutSeconds == 0 {
+		l.ToolTimeoutSeconds = defaults.ToolTimeoutSeconds
+	}
+	if l.AbortGraceSeconds == 0 {
+		l.AbortGraceSeconds = defaults.AbortGraceSeconds
+	}
+	return l
 }
 
 // DefaultDataDir returns the per-user data directory used when -dataDir is
@@ -190,17 +189,11 @@ func ValidateLimits(l LimitsConfig) error {
 	if l.PairingCodeTTLSeconds < 1 || l.PairingCodeTTLSeconds > 3600 {
 		return errors.New("limits.pairingCodeTTLSeconds must be 1-3600")
 	}
-	if l.StartTimeoutSeconds < 1 || l.StartTimeoutSeconds > 600 {
-		return errors.New("limits.startTimeoutSeconds must be 1-600")
-	}
-	if l.CommandTimeoutSeconds < 1 || l.CommandTimeoutSeconds > 300 {
-		return errors.New("limits.commandTimeoutSeconds must be 1-300")
+	if l.ToolTimeoutSeconds < 1 || l.ToolTimeoutSeconds > 600 {
+		return errors.New("limits.toolTimeoutSeconds must be 1-600")
 	}
 	if l.AbortGraceSeconds < 1 || l.AbortGraceSeconds > 120 {
 		return errors.New("limits.abortGraceSeconds must be 1-120")
-	}
-	if l.ParkGraceSeconds < 1 || l.ParkGraceSeconds > 60 {
-		return errors.New("limits.parkGraceSeconds must be 1-60")
 	}
 	if l.LogRetention < 10 || l.LogRetention > 100000 {
 		return errors.New("limits.logRetention must be 10-100000")
@@ -274,7 +267,7 @@ func ValidateModel(m *ModelConfig) error {
 		return fmt.Errorf("model %q modelId %q is invalid", m.Alias, m.ModelID)
 	}
 	allowed := map[string]bool{}
-	for _, e := range AllowedOMPEfforts {
+	for _, e := range AllowedEfforts {
 		allowed[e] = true
 	}
 	seenEffort := map[string]bool{}
@@ -282,7 +275,7 @@ func ValidateModel(m *ModelConfig) error {
 	for _, effort := range m.Efforts {
 		effort = strings.TrimSpace(effort)
 		if !allowed[effort] {
-			return fmt.Errorf("model %q effort %q is not supported by omp (allowed: %s)", m.Alias, effort, strings.Join(AllowedOMPEfforts, ", "))
+			return fmt.Errorf("model %q effort %q is not allowed (allowed: %s)", m.Alias, effort, strings.Join(AllowedEfforts, ", "))
 		}
 		if seenEffort[effort] {
 			return fmt.Errorf("model %q has duplicate effort %q", m.Alias, effort)
@@ -322,18 +315,6 @@ func ValidateSettings(s *Settings) error {
 		return fmt.Errorf("publicOrigin: %w", err)
 	}
 	s.PublicOrigin = origin
-	s.OMPPath = strings.TrimSpace(s.OMPPath)
-	if s.OMPPath == "" {
-		return errors.New("ompPath must not be empty")
-	}
-	if strings.ContainsRune(s.OMPPath, os.PathSeparator) && !filepath.IsAbs(s.OMPPath) {
-		return errors.New("ompPath must be absolute when it contains a path separator")
-	}
-	if filepath.IsAbs(s.OMPPath) {
-		if _, err := os.Stat(s.OMPPath); err != nil {
-			return fmt.Errorf("ompPath: %w", err)
-		}
-	}
 	if err := ValidateLimits(s.Limits); err != nil {
 		return err
 	}

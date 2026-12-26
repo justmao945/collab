@@ -89,7 +89,6 @@ func main() {
 	if !found {
 		initial := config.Settings{
 			Name:     config.DefaultServerName(),
-			OMPPath:  config.DefaultOMPPath,
 			Limits:   config.DefaultLimits(),
 			Revision: 0,
 		}
@@ -142,6 +141,7 @@ func main() {
 		DataDir:      dataDir,
 		DeviceListen: listen,
 		AdminListen:  adminListen,
+		Streamer:     buildStreamer(),
 	}, st, settings)
 
 	for _, wk := range changed {

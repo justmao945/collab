@@ -14,18 +14,16 @@ import (
 	"time"
 )
 
-func buildTestBinaries(t *testing.T) (serverBin, fakeOMP string) {
+func buildTestBinaries(t *testing.T) string {
 	t.Helper()
 	base := t.TempDir()
-	fakeOMP = filepath.Join(base, "fakeomp")
-	if out, err := exec.Command("go", "build", "-o", fakeOMP, "../../testdata/fakeomp").CombinedOutput(); err != nil {
-		t.Fatalf("build fake omp: %v\n%s", err, out)
-	}
-	serverBin = filepath.Join(base, "collab-server")
-	if out, err := exec.Command("go", "build", "-o", serverBin, ".").CombinedOutput(); err != nil {
+	serverBin := filepath.Join(base, "collab-server")
+	// The test build tag injects the deterministic fake provider compile-time.
+	// Production builds never include that file or streamer.
+	if out, err := exec.Command("go", "build", "-tags", "collabtestprovider", "-o", serverBin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build collab-server: %v\n%s", err, out)
 	}
-	return serverBin, fakeOMP
+	return serverBin
 }
 
 func freeTCPPort(t *testing.T, host string) int {

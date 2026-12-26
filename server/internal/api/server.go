@@ -10,14 +10,15 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
 
+	"collab/server/internal/agent"
 	"collab/server/internal/config"
 	"collab/server/internal/model"
-	"collab/server/internal/omp"
+	"collab/server/internal/provider"
+	"collab/server/internal/redact"
 	"collab/server/internal/store"
 	"collab/server/internal/webassets"
 )
@@ -31,10 +32,13 @@ type Runtime struct {
 	DataDir      string
 	DeviceListen string
 	AdminListen  string
+	// Streamer is an optional test/fixture injection point. Production uses
+	// the allowlisted provider client built from server environment keys.
+	Streamer provider.Streamer
 }
 
 // Server wires persisted settings, SQLite projects/models/profiles/workers,
-// worker runners, pairing, events, and the HTTP APIs.
+// native Worker runtimes, pairing, events, and the HTTP APIs.
 type Server struct {
 	runtime Runtime
 	st      *store.Store
@@ -45,24 +49,27 @@ type Server struct {
 	hub     *hub
 	pairing *pairingManager
 
-	runnersMu sync.Mutex
-	runners   map[string]*omp.Runner
-	createMu  sync.Mutex
+	supervisor *agent.Supervisor
+	createMu   sync.Mutex
 
 	started time.Time
 }
 
 // New constructs the server and registers the store event sink.
 func New(runtime Runtime, st *store.Store, settings config.Settings) *Server {
+	streamer := runtime.Streamer
+	if streamer == nil {
+		streamer = provider.New(provider.KeysFromEnv(), nil)
+	}
 	s := &Server{
 		runtime:  runtime,
 		st:       st,
 		settings: settings,
 		hub:      newHub(),
 		pairing:  newPairingManager(settings.Limits.PairingCodeTTL()),
-		runners:  map[string]*omp.Runner{},
 		started:  time.Now().UTC(),
 	}
+	s.supervisor = agent.NewSupervisor(st, streamer, s.currentSettings, s.log)
 	st.SetEventSink(s.hub.Publish)
 	return s
 }
@@ -112,19 +119,10 @@ func (s *Server) log(level, source, message string) {
 	}
 }
 
-var (
-	reBearer = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]+`)
-	reKV     = regexp.MustCompile(`(?i)\b(api[_-]?key|token|secret|password|authorization)\s*[:=]\s*["']?[^\s"'&,;]+`)
-	rePrefix = regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{8,}|sk-ant-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{8,}|xoxb-[A-Za-z0-9-]{8,})`)
-)
-
 // redactString removes common credential shapes from logs. Secrets are never
-// intentionally logged; this is defense in depth for omp stderr and errors.
+// intentionally logged; this is defense in depth for provider/tool errors.
 func redactString(s string) string {
-	s = reBearer.ReplaceAllString(s, "$1 [redacted]")
-	s = reKV.ReplaceAllString(s, "$1=[redacted]")
-	s = rePrefix.ReplaceAllString(s, "[redacted]")
-	return s
+	return redact.String(s)
 }
 
 type requestScope int
@@ -337,18 +335,9 @@ func (s *Server) adminHeaderOK(r *http.Request) bool {
 	return r.Header.Get("X-Collab-Admin") == "1"
 }
 
-// Shutdown stops all workers and disconnects sockets without marking idle
-// sessions failed.
+// Shutdown stops all native Workers, disconnects sockets, and persists active
+// Workers as interrupted.
 func (s *Server) Shutdown() {
 	s.hub.CloseAll()
-	s.runnersMu.Lock()
-	runners := make([]*omp.Runner, 0, len(s.runners))
-	for _, r := range s.runners {
-		runners = append(runners, r)
-	}
-	s.runners = map[string]*omp.Runner{}
-	s.runnersMu.Unlock()
-	for _, r := range runners {
-		r.StopForShutdown()
-	}
+	s.supervisor.Shutdown()
 }

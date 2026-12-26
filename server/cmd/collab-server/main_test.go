@@ -13,11 +13,11 @@ import (
 	"time"
 )
 
-func TestSingleBinarySmokeWithFakeOMP(t *testing.T) {
+func TestSingleBinarySmokeWithFakeProvider(t *testing.T) {
 	if testing.Short() {
 		t.Skip("binary smoke skipped in -short mode")
 	}
-	serverBin, fakeBin := buildTestBinaries(t)
+	serverBin := buildTestBinaries(t)
 	base := t.TempDir()
 	devicePort := freeTCPPort(t, "127.0.0.1")
 	adminPort := freeTCPPort(t, "127.0.0.1")
@@ -151,7 +151,6 @@ func TestSingleBinarySmokeWithFakeOMP(t *testing.T) {
 	var settings struct {
 		ServerName   string         `json:"serverName"`
 		PublicOrigin string         `json:"publicOrigin"`
-		OMPPath      string         `json:"ompPath"`
 		Revision     int            `json:"revision"`
 		Limits       map[string]any `json:"limits"`
 	}
@@ -161,12 +160,10 @@ func TestSingleBinarySmokeWithFakeOMP(t *testing.T) {
 	if settings.PublicOrigin != publicOrigin || settings.Revision == 0 {
 		t.Fatalf("initial settings = %+v", settings)
 	}
-	settings.Limits["startTimeoutSeconds"] = 10
-	settings.Limits["commandTimeoutSeconds"] = 5
+	settings.Limits["toolTimeoutSeconds"] = 10
 	settings.Limits["abortGraceSeconds"] = 2
-	settings.Limits["parkGraceSeconds"] = 1
 	putSettings := map[string]any{
-		"serverName": "smoke server", "publicOrigin": publicOrigin, "ompPath": fakeBin,
+		"serverName": "smoke server", "publicOrigin": publicOrigin,
 		"limits": settings.Limits, "revision": settings.Revision,
 	}
 	res = httpRequest(t, "PUT", adminBase+"/admin/api/settings", putSettings, adminHeaders())

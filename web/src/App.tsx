@@ -473,7 +473,8 @@ function ProjectsModelsPage(props: {
             <h2>Projects</h2>
             <p className="muted small">
               Managed project roots and Worker limits, stored in SQLite. Device APIs never receive host paths. Workers run
-              host omp's normal full tools inside the trusted host boundary.
+              the native read/list/glob/grep/edit/write/bash tools; bash is unsandboxed server-user execution inside the
+              trusted host boundary.
             </p>
           </div>
           <button
@@ -599,8 +600,8 @@ function ProjectsModelsPage(props: {
           <div>
             <h2>Model catalog</h2>
             <p className="muted small">
-              Non-secret model catalog stored in SQLite. Provider credentials stay only in the host omp configuration and
-              environment.
+              Non-secret model catalog stored in SQLite. Provider credentials stay only in the server process environment
+              (COLLAB_OPENCODE_GO_API_KEY and COLLAB_KIMI_CODE_API_KEY) and are never stored or returned.
             </p>
           </div>
           <button
@@ -1033,8 +1034,8 @@ function WorkersPage(props: {
             <div className="action-card">
               <h3>Steer running task</h3>
               <p className="muted small">
-                Uses native omp steer. A successful send means accepted/queued; it is marked applied only when the steering user
-                message event appears.
+                Uses native Worker steer. A successful send means accepted/queued; it is marked applied only when the running
+                Worker injects the message at the next safe model boundary without aborting its current tool.
               </p>
               <textarea
                 rows={2}
@@ -1310,14 +1311,6 @@ function SettingsPage(props: {
               value={current.publicOrigin}
               onChange={(e) => setForm({ ...current, publicOrigin: e.target.value })}
               placeholder="http://192.168.1.20:7443"
-            />
-          </label>
-          <label>
-            omp binary path
-            <input
-              value={current.ompPath}
-              onChange={(e) => setForm({ ...current, ompPath: e.target.value })}
-              placeholder="omp"
             />
           </label>
         </div>

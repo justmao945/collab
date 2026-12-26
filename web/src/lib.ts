@@ -30,7 +30,6 @@ export interface ModelFormValues {
 export interface SettingsFormValues {
   serverName: string;
   publicOrigin: string;
-  ompPath: string;
   limits: Record<string, string>;
   revision: number;
 }
@@ -186,7 +185,6 @@ export function settingsToForm(settings: Settings): SettingsFormValues {
   return {
     serverName: settings.serverName,
     publicOrigin: settings.publicOrigin,
-    ompPath: settings.ompPath,
     limits,
     revision: settings.revision,
   };
@@ -197,7 +195,6 @@ export function validateSettingsForm(form: SettingsFormValues): string | null {
   if (!name) return "Server name is required.";
   if (name.length > 100) return "Server name must be at most 100 characters.";
   if (!form.publicOrigin.trim().startsWith("http://")) return "Public origin must be a plaintext http:// LAN origin.";
-  if (!form.ompPath.trim()) return "omp binary path is required.";
   for (const [key, raw] of Object.entries(form.limits)) {
     const value = Number(raw);
     if (!Number.isInteger(value) || value < 1) {
@@ -215,7 +212,6 @@ export function buildSettingsPayload(form: SettingsFormValues): SettingsPayload 
   return {
     serverName: form.serverName.trim(),
     publicOrigin: form.publicOrigin.trim(),
-    ompPath: form.ompPath.trim(),
     limits,
     revision: form.revision,
   };

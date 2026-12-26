@@ -8,7 +8,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import app.collab.MainActivity
@@ -22,20 +24,29 @@ import app.collab.R
 class DirectorForegroundService : Service() {
     override fun onCreate() {
         super.onCreate()
-        serviceAlive = true
+        activeInstance = this
+        rememberContext(this)
         ensureChannel()
         // Start foreground immediately in onCreate as well as onStartCommand. A stop requested while
         // startForegroundService() is still pending must never leave Android waiting for startForeground.
         enterForeground()
-        if (!wantForeground) {
+        if (wantForeground) {
+            state = State.RUNNING
+        } else {
+            state = State.STOPPING
             stopSelf()
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        enterForeground()
-        if (!wantForeground) {
-            stopSelf()
+        if (state != State.STOPPING) {
+            enterForeground()
+            if (wantForeground) {
+                state = State.RUNNING
+            } else {
+                state = State.STOPPING
+                stopSelf()
+            }
         }
         return START_NOT_STICKY
     }
@@ -62,13 +73,20 @@ class DirectorForegroundService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
+        // The OS timed this dataSync service out; do not let onDestroy auto-restart it.
+        wantForeground = false
+        state = State.STOPPING
         stopSelf()
     }
 
     override fun onDestroy() {
-        serviceAlive = false
+        val current = activeInstance === this
+        if (current) activeInstance = null
         stopForeground(STOP_FOREGROUND_REMOVE)
+        val restart = current && state == State.STOPPING && wantForeground
+        if (current) state = State.IDLE
         super.onDestroy()
+        if (restart) requestReconcile()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -103,35 +121,72 @@ class DirectorForegroundService : Service() {
         const val CHANNEL_ID = "director_activity"
         const val NOTIFICATION_ID = 4201
 
+        private enum class State { IDLE, STARTING, RUNNING, STOPPING }
+
+        private val mainHandler = Handler(Looper.getMainLooper())
+
         @Volatile
         private var wantForeground = false
 
         @Volatile
-        private var serviceAlive = false
+        private var state = State.IDLE
 
-        fun isRunning(): Boolean = serviceAlive
+        @Volatile
+        private var appContext: Context? = null
+
+        // Touched only on the main thread, like the service lifecycle callbacks themselves.
+        private var activeInstance: DirectorForegroundService? = null
+
+        fun isRunning(): Boolean = state == State.STARTING || state == State.RUNNING
 
         fun start(context: Context) {
-            val alreadyRunning = serviceAlive && wantForeground
+            rememberContext(context)
             wantForeground = true
-            if (alreadyRunning) return
-            runCatching {
-                ContextCompat.startForegroundService(
-                    context,
-                    Intent(context, DirectorForegroundService::class.java),
-                )
-            }
+            requestReconcile()
         }
 
         fun stop(context: Context) {
+            rememberContext(context)
             wantForeground = false
-            // If the start is still pending, let onCreate/onStartCommand call startForeground()
-            // first and then stopSelf(); calling stopService() ahead of that can leave Android's
-            // startForegroundService() contract unsatisfied.
-            if (serviceAlive) {
-                runCatching {
-                    context.stopService(Intent(context, DirectorForegroundService::class.java))
+            requestReconcile()
+        }
+
+        private fun rememberContext(context: Context) {
+            if (appContext == null) appContext = context.applicationContext
+        }
+
+        private fun requestReconcile() {
+            mainHandler.post { reconcile() }
+        }
+
+        private fun reconcile() {
+            val context = appContext ?: return
+            when (state) {
+                State.IDLE -> {
+                    if (!wantForeground) return
+                    val started = runCatching {
+                        ContextCompat.startForegroundService(
+                            context,
+                            Intent(context, DirectorForegroundService::class.java),
+                        )
+                    }.isSuccess
+                    state = if (started) State.STARTING else State.IDLE
                 }
+
+                State.RUNNING -> {
+                    if (wantForeground) return
+                    // Call stopService() only after this instance has called startForeground().
+                    // While STARTING, onCreate/onStartCommand observes wantForeground=false and
+                    // stops itself right after startForeground() instead. Stopping a service whose
+                    // startForegroundService() request is still pending makes Android crash the app
+                    // with ForegroundServiceDidNotStartInTimeException.
+                    runCatching {
+                        context.stopService(Intent(context, DirectorForegroundService::class.java))
+                    }
+                    state = State.STOPPING
+                }
+
+                State.STARTING, State.STOPPING -> Unit
             }
         }
     }

@@ -183,7 +183,6 @@ func TestAdminProjectModelSettingsCRUDAndValidation(t *testing.T) {
 	var settingsResp struct {
 		ServerName   string         `json:"serverName"`
 		PublicOrigin string         `json:"publicOrigin"`
-		OMPPath      string         `json:"ompPath"`
 		Listen       string         `json:"listen"`
 		AdminListen  string         `json:"adminListen"`
 		Revision     int            `json:"revision"`
@@ -202,7 +201,7 @@ func TestAdminProjectModelSettingsCRUDAndValidation(t *testing.T) {
 	}
 	putSettings := map[string]any{
 		"serverName": "renamed server", "publicOrigin": "http://192.168.3.99:7443",
-		"ompPath": env.settings.OMPPath, "limits": limits, "revision": settingsResp.Revision,
+		"limits": limits, "revision": settingsResp.Revision,
 	}
 	if status, raw := env.adminReq("PUT", "/admin/api/settings", putSettings); status != 200 {
 		t.Fatalf("update settings = %d %s", status, raw)
@@ -212,7 +211,7 @@ func TestAdminProjectModelSettingsCRUDAndValidation(t *testing.T) {
 	}
 	badOrigin := map[string]any{
 		"serverName": "renamed server", "publicOrigin": "https://192.168.3.99:7443",
-		"ompPath": env.settings.OMPPath, "limits": limits, "revision": 2,
+		"limits": limits, "revision": 2,
 	}
 	if status, raw := env.adminReq("PUT", "/admin/api/settings", badOrigin); status != 400 {
 		t.Fatalf("https publicOrigin accepted = %d %s", status, raw)
@@ -228,7 +227,7 @@ func TestAdminProjectModelSettingsCRUDAndValidation(t *testing.T) {
 	badLimits["maxActiveWorkers"] = 1
 	badSettings := map[string]any{
 		"serverName": "renamed server", "publicOrigin": "http://192.168.3.99:7443",
-		"ompPath": env.settings.OMPPath, "limits": badLimits, "revision": 2,
+		"limits": badLimits, "revision": 2,
 	}
 	if status, raw := env.adminReq("PUT", "/admin/api/settings", badSettings); status != 400 {
 		t.Fatalf("limits below project maxWorkers accepted = %d %s", status, raw)
@@ -415,7 +414,7 @@ func TestBuiltinProfilesAndImmutableWorkerSnapshots(t *testing.T) {
 	if second.ProfilePrompt != taskPrompt || second.Effort != "high" || second.ProfileRevision != 2 {
 		t.Fatalf("new worker did not use updated profile while preserving prompt: %+v", second)
 	}
-	// Wait for fake omp workers to settle so cleanup is quick.
+	// Wait for fake-provider workers to settle so cleanup is quick.
 	waitFor(t, 8*time.Second, "updated task worker idle", func() bool {
 		got, err := env.st.GetWorker(secondID)
 		return err == nil && got.Status == "idle"

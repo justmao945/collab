@@ -29,9 +29,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Cross-integration against the real Go collab-server + deterministic fake omp fixture
- * (`server/cmd/collab-emulator-fixture`). Runs only when the host passes the fixture's ready
- * descriptor via `-e fixtureReadyBase64 <base64-json>`. No live provider credentials are used.
+ * Cross-integration against the real Go collab-server + deterministic fake provider through the
+ * native Go Agent fixture (`server/cmd/collab-emulator-fixture`). Runs only when the host passes
+ * the fixture's ready descriptor via `-e fixtureReadyBase64 <base64-json>`. No live provider
+ * credentials are used.
  */
 @RunWith(AndroidJUnit4::class)
 class RealServerIntegrationTest {

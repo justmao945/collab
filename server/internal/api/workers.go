@@ -8,72 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"time"
 
+	"collab/server/internal/agent"
 	"collab/server/internal/idgen"
 	"collab/server/internal/model"
-	"collab/server/internal/omp"
 	"collab/server/internal/store"
 )
-
-func (s *Server) runnerFor(rec model.WorkerRecord) *omp.Runner {
-	s.runnersMu.Lock()
-	defer s.runnersMu.Unlock()
-	if r, ok := s.runners[rec.ID]; ok {
-		return r
-	}
-	settings := s.currentSettings()
-	root := ""
-	// Project root is snapshotted when the runner is created (at worker start).
-	// Later project root edits apply only to new workers; active runs keep this
-	// root.
-	if p, err := s.st.GetProject(rec.ProjectID); err == nil {
-		root = p.Root
-	}
-	cfg := omp.RunnerConfig{
-		ProjectRoot:    root,
-		SessionDir:     rec.SessionDir,
-		ProfilePrompt:  rec.ProfilePrompt,
-		OMPPath:        settings.OMPPath,
-		StartTimeout:   settings.Limits.StartTimeout(),
-		CommandTimeout: settings.Limits.CommandTimeout(),
-		AbortGrace:     settings.Limits.AbortGrace(),
-		ParkGrace:      settings.Limits.ParkGrace(),
-		Save: func(r *model.WorkerRecord) error {
-			_, err := s.st.UpdateWorker(r)
-			return err
-		},
-		OnSteerAccepted: func(workerID, requestID, message string) {
-			if err := s.st.AddWorkerSteer(requestID, workerID, message); err != nil {
-				s.log("error", "worker", fmt.Sprintf("%s: persist steer acceptance: %v", workerID, err))
-				return
-			}
-			_, _ = s.st.EmitEvent("worker.steer_accepted", workerID, map[string]string{
-				"requestId": requestID, "message": message,
-			})
-			s.log("info", "worker", fmt.Sprintf("%s: steer accepted request=%s", workerID, requestID))
-		},
-		OnSteerApplied: func(workerID, requestID string) {
-			st, err := s.st.MarkWorkerSteerApplied(requestID)
-			if err != nil {
-				s.log("error", "worker", fmt.Sprintf("%s: mark steer applied: %v", workerID, err))
-				return
-			}
-			_, _ = s.st.EmitEvent("worker.steer_applied", workerID, map[string]string{
-				"requestId": requestID, "message": st.Message,
-			})
-			s.log("info", "worker", fmt.Sprintf("%s: steer applied request=%s", workerID, requestID))
-		},
-		Log: func(level, source, message string) {
-			s.log(level, source, message)
-		},
-	}
-	r := omp.NewRunner(rec, cfg)
-	s.runners[rec.ID] = r
-	return r
-}
 
 func requestHash(v any) string {
 	b, _ := json.Marshal(v)
@@ -152,23 +94,9 @@ func (s *Server) finishIdempotentError(w http.ResponseWriter, requestID string, 
 	writeRawJSON(w, status, body)
 }
 
-func (s *Server) writeRunnerError(w http.ResponseWriter, action string, err error) {
-	msg := redactString(err.Error())
-	if len(msg) > 1000 {
-		msg = msg[:1000] + "…"
-	}
-	switch {
-	case errors.Is(err, omp.ErrNotRunning):
-		writeError(w, 409, "worker_not_running", "worker is not running")
-	case errors.Is(err, omp.ErrRPC):
-		if action == "steer" {
-			writeError(w, 502, "steer_failed", msg)
-		} else {
-			writeError(w, 502, "omp_failed", msg)
-		}
-	default:
-		writeError(w, 500, "internal_error", "worker operation failed")
-	}
+func (s *Server) writeWorkerError(w http.ResponseWriter, err error) {
+	status, code, msg := workerErrorInfo(err)
+	writeError(w, status, code, msg)
 }
 
 type createWorkerRequest struct {
@@ -356,20 +284,23 @@ func (s *Server) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 		},
 		ProfilePrompt: profile.Prompt,
 		SessionID:     idgen.UUID(),
-		SessionDir:    filepath.Join(s.runtime.DataDir, "sessions", workerID),
 		Provider:      mc.Provider,
 		ModelID:       mc.ModelID,
 	}
-	if _, err := s.st.CreateWorker(&rec); err != nil {
+	response, err := json.Marshal(rec.Worker)
+	if err != nil {
+		_ = s.st.DeleteIdempotency(req.RequestID)
+		writeError(w, 500, "internal_error", "failed to encode worker")
+		return
+	}
+	if _, err := s.st.CreateWorkerIdempotent(&rec, req.RequestID, 201, response); err != nil {
 		_ = s.st.DeleteIdempotency(req.RequestID)
 		writeError(w, 500, "internal_error", "failed to create worker")
 		return
 	}
-	s.finishIdempotent(w, req.RequestID, 201, rec.Worker)
+	s.supervisor.Start(rec.ID)
+	writeRawJSON(w, 201, response)
 	s.log("info", "worker", fmt.Sprintf("%s created project=%s profile=%s model=%s effort=%s", rec.ID, rec.ProjectID, rec.ProfileID, rec.ModelAlias, rec.Effort))
-
-	runner := s.runnerFor(rec)
-	runner.Start()
 }
 
 type steerRequest struct {
@@ -422,14 +353,14 @@ func (s *Server) handleSteerWorker(w http.ResponseWriter, r *http.Request, id st
 		s.finishIdempotentError(w, req.RequestID, 500, "internal_error", "failed to load worker")
 		return
 	}
-	runner := s.runnerFor(rec)
-	worker, err := runner.Steer(context.Background(), req.RequestID, req.Message)
+	_ = rec
+	_, response, err := s.supervisor.SteerIdempotent(context.Background(), id, req.RequestID, req.Message)
 	if err != nil {
-		status, code, msg := runnerErrorInfo("steer", err)
+		status, code, msg := workerErrorInfo(err)
 		s.finishIdempotentError(w, req.RequestID, status, code, msg)
 		return
 	}
-	s.finishIdempotent(w, req.RequestID, 200, worker)
+	writeRawJSON(w, 200, response)
 }
 
 func (s *Server) handleAbortWorker(w http.ResponseWriter, r *http.Request, id string, dev model.Device) {
@@ -457,29 +388,22 @@ func (s *Server) handleAbortWorker(w http.ResponseWriter, r *http.Request, id st
 		s.finishIdempotentError(w, req.RequestID, 500, "internal_error", "failed to load worker")
 		return
 	}
-	runner := s.runnerFor(rec)
-	worker, err := runner.Abort(context.Background())
+	_ = rec
+	worker, err := s.supervisor.Abort(context.Background(), id)
 	if err != nil {
-		status, code, msg := runnerErrorInfo("abort", err)
+		status, code, msg := workerErrorInfo(err)
 		s.finishIdempotentError(w, req.RequestID, status, code, msg)
 		return
 	}
 	s.finishIdempotent(w, req.RequestID, 200, worker)
 }
 
-func runnerErrorInfo(action string, err error) (int, string, string) {
-	msg := redactString(err.Error())
-	if len(msg) > 1000 {
-		msg = msg[:1000] + "…"
-	}
+func workerErrorInfo(err error) (int, string, string) {
 	switch {
-	case errors.Is(err, omp.ErrNotRunning):
+	case errors.Is(err, agent.ErrNotRunning), errors.Is(err, store.ErrNotRunning):
 		return 409, "worker_not_running", "worker is not running"
-	case errors.Is(err, omp.ErrRPC):
-		if action == "steer" {
-			return 502, "steer_failed", msg
-		}
-		return 502, "omp_failed", msg
+	case errors.Is(err, store.ErrNotFound):
+		return 404, "worker_not_found", "worker not found"
 	default:
 		return 500, "internal_error", "worker operation failed"
 	}
