@@ -21,7 +21,6 @@ import app.collab.data.SyncCursor
 import app.collab.db.TimelineMessageEntity
 import app.collab.model.AgentSettings
 import app.collab.model.ChildProfile
-import app.collab.model.DEFAULT_AGENT_PROMPT
 import app.collab.model.ModelInfo
 import app.collab.model.ProjectInfo
 import app.collab.model.WorkerSnapshot
@@ -317,7 +316,6 @@ class ScreenshotFixtureTest {
                         "- 确认中文长文本不溢出",
                     createdAt = 70,
                     status = "complete",
-                    reasoning = "对照 craft 的安静画布与设置列表层级。",
                 ),
             )
         }
@@ -354,7 +352,6 @@ class ScreenshotFixtureTest {
             stores.settings.saveApiKey("sk-demo-local-only")
             stores.settings.saveAgentSettings(
                 AgentSettings(
-                    prompt = DEFAULT_AGENT_PROMPT,
                     effort = "high",
                     contextThresholdPercent = 62,
                 ),
@@ -413,8 +410,6 @@ class ScreenshotFixtureTest {
                         "- Move destructive actions below a quiet divider",
                     createdAt = 20,
                     status = "complete",
-                    reasoning = "Checked the settings hierarchy, action priority, and destructive " +
-                        "placement against the craft reference.",
                 ),
             )
             dao.upsert(

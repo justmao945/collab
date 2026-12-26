@@ -1,0 +1,319 @@
+package app.collab
+
+import android.os.SystemClock
+import android.text.method.LinkMovementMethod
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.TextView
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.collab.db.TimelineMessageEntity
+import app.collab.model.KimiCompletion
+import app.collab.model.KimiDelta
+import app.collab.model.ToolSpec
+import app.collab.net.KimiGateway
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonArray
+import org.junit.After
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * Instrumented coverage for the fixed working indicator, the single stick-to-bottom follow, the
+ * visible worker completion notice and selectable chat text.
+ */
+@RunWith(AndroidJUnit4::class)
+class ChatTimelineUiTest {
+    @get:Rule
+    val composeRule = createEmptyComposeRule()
+
+    private lateinit var app: CollabApplication
+    private lateinit var viewModel: CollabViewModel
+    private var scenario: ActivityScenario<MainActivity>? = null
+
+    @Before
+    fun setUp() {
+        app = CollabTestSupport.app()
+        CollabTestSupport.grantPermissions()
+    }
+
+    @After
+    fun tearDown() {
+        runCatching { scenario?.close() }
+        scenario = null
+        runCatching { runBlocking { app.container.closeForTests() } }
+    }
+
+    @Test
+    fun workingIndicatorIsOneFixedSlotOutsideTheListForTheWholeDirectorActivity() {
+        val kimi = GatedTimelineKimiGateway()
+        reset(kimi)
+        launchAndWait()
+
+        // Idle: the slot is reserved but no indicator is rendered.
+        composeRule.onNodeWithTag("working_indicator_slot").assertIsDisplayed()
+        assertTrue(
+            "no working indicator while the Director is idle",
+            composeRule.onAllNodesWithTag("working_indicator").fetchSemanticsNodes().isEmpty(),
+        )
+
+        composeRule.onNodeWithTag("composer_input").performTextInput("Audit the layout")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("composer_action_button").performClick()
+        CollabTestSupport.waitFor("director active") { viewModel.uiState.value.directorActive }
+        CollabTestSupport.waitFor("kimi stream started") { kimi.started.isCompleted }
+
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithTag("working_indicator").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("working_indicator").assertIsDisplayed()
+        composeRule.onNodeWithTag("working_indicator_slot").assertIsDisplayed()
+        // The indicator sits below the timeline list, never inside it.
+        val listBounds = composeRule.onNodeWithTag("timeline_list").fetchSemanticsNode().boundsInRoot
+        val indicatorBounds = composeRule.onNodeWithTag("working_indicator")
+            .fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "working indicator must be outside and below the timeline list",
+            indicatorBounds.top >= listBounds.bottom - 1f,
+        )
+
+        kimi.release.complete(Unit)
+        CollabTestSupport.waitFor("director idle") { !viewModel.uiState.value.directorActive }
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithTag("working_indicator").fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.onNodeWithTag("working_indicator_slot").assertIsDisplayed()
+    }
+
+    @Test
+    fun stickToBottomFollowsOnlyWhileTheReaderIsAtTheEnd() {
+        reset()
+        seedTimeline(
+            (0 until 8).map { index ->
+                TimelineMessageEntity(
+                    id = "history-$index",
+                    role = "user",
+                    content = "history item $index\n" + filler(),
+                    createdAt = (index + 1).toLong(),
+                    status = "complete",
+                )
+            },
+        )
+        launchAndWait()
+
+        // Initial content opens at the newest row.
+        waitForText("history item 7")
+
+        // Reading history: the user scrolls away from the end.
+        repeat(3) {
+            composeRule.onNodeWithTag("timeline_list").performTouchInput { swipeDown() }
+            composeRule.waitForIdle()
+        }
+        assertTrue(
+            "the newest row must be off screen after scrolling up",
+            composeRule.onAllNodesWithText("history item 7", substring = true, useUnmergedTree = true)
+                .fetchSemanticsNodes().isEmpty(),
+        )
+
+        // A new row must not yank a reader who is away from the end.
+        appendRow(
+            TimelineMessageEntity(
+                id = "history-8",
+                role = "user",
+                content = "history item 8",
+                createdAt = 9,
+                status = "complete",
+            ),
+        )
+        SystemClock.sleep(500)
+        composeRule.waitForIdle()
+        assertTrue(
+            "a reader away from the end must not be yanked to the newest row",
+            composeRule.onAllNodesWithText("history item 8", useUnmergedTree = true)
+                .fetchSemanticsNodes().isEmpty(),
+        )
+
+        // Returning to the bottom latches following back on for later rows.
+        repeat(4) {
+            composeRule.onNodeWithTag("timeline_list").performTouchInput { swipeUp() }
+            composeRule.waitForIdle()
+        }
+        waitForText("history item 8")
+        appendRow(
+            TimelineMessageEntity(
+                id = "history-9",
+                role = "user",
+                content = "history item 9",
+                createdAt = 10,
+                status = "complete",
+            ),
+        )
+        waitForText("history item 9")
+    }
+
+    @Test
+    fun workerCompletionNoticeIsVisibleAndChatTextIsSelectable() {
+        reset()
+        seedTimeline(
+            listOf(
+                TimelineMessageEntity(
+                    id = "u-select",
+                    role = "user",
+                    content = "Selectable user question",
+                    createdAt = 1,
+                    status = "complete",
+                ),
+                TimelineMessageEntity(
+                    id = "ack:worker_done:w1:0:idle",
+                    role = "event",
+                    kind = "worker_event",
+                    content = "Builder",
+                    createdAt = 2,
+                    status = "complete",
+                    refId = "w1",
+                ),
+                TimelineMessageEntity(
+                    id = "a-select",
+                    role = "assistant",
+                    content = "Selectable **answer** text",
+                    createdAt = 3,
+                    status = "complete",
+                ),
+            ),
+        )
+        launchAndWait()
+
+        waitForText("Received worker completion: Builder")
+        composeRule.onNodeWithText("Received worker completion: Builder").assertIsDisplayed()
+
+        // Compose rows select through the shared selection container.
+        val bubble = composeRule.onNodeWithText("Selectable user question")
+        bubble.performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        bubble.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.TextSelectionRange))
+
+        // The Markwon TextView is natively selectable and keeps links clickable.
+        val markdown = "Selectable **answer** text"
+        composeRule.waitUntil(10_000) { findMarkdownTextView(markdown) != null }
+        val textView = requireNotNull(findMarkdownTextView(markdown))
+        assertTrue("markdown TextView must be natively selectable", textView.isTextSelectable)
+        assertTrue(
+            "markdown TextView must keep link taps working",
+            textView.movementMethod is LinkMovementMethod,
+        )
+    }
+
+    private fun findMarkdownTextView(markdown: String): TextView? {
+        val found = AtomicReference<TextView?>()
+        val current = requireNotNull(scenario)
+        current.onActivity { activity ->
+            val views = mutableListOf<View>()
+            fun collect(view: View) {
+                views += view
+                if (view is ViewGroup) {
+                    for (index in 0 until view.childCount) collect(view.getChildAt(index))
+                }
+            }
+            collect(activity.window.decorView)
+            found.set(
+                views.filterIsInstance<TextView>()
+                    .firstOrNull { it.contentDescription == markdown },
+            )
+        }
+        return found.get()
+    }
+
+    private fun filler(): String =
+        "This paragraph keeps the row tall so a single swipe leaves the end of the timeline."
+
+    private fun reset(kimi: KimiGateway = GatedTimelineKimiGateway()) {
+        assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), kimi) })
+        runBlocking { app.container.stores!!.settings.saveApiKey("test-key") }
+    }
+
+    private fun seedTimeline(rows: List<TimelineMessageEntity>) {
+        runBlocking {
+            val dao = app.container.stores!!.database.timelineDao()
+            rows.forEach { dao.upsert(it) }
+        }
+    }
+
+    private fun appendRow(row: TimelineMessageEntity) {
+        runBlocking { app.container.stores!!.database.timelineDao().upsert(row) }
+    }
+
+    private fun launchAndWait() {
+        val launched = ActivityScenario.launch(MainActivity::class.java)
+        scenario = launched
+        launched.onActivity { activity ->
+            activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            viewModel = ViewModelProvider(activity)[CollabViewModel::class.java]
+        }
+        CollabTestSupport.waitFor("ui loaded") { !viewModel.uiState.value.loading }
+        composeRule.waitForIdle()
+    }
+
+    private fun waitForText(text: String) {
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithText(text, useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.waitForIdle()
+    }
+
+    private class GatedTimelineKimiGateway : KimiGateway {
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+
+        override suspend fun streamChat(
+            apiKey: String,
+            messages: JsonArray,
+            tools: List<ToolSpec>,
+            reasoningEffort: String,
+            onDelta: (KimiDelta) -> Unit,
+        ): KimiCompletion {
+            started.complete(Unit)
+            release.await()
+            return KimiCompletion(
+                content = "Done",
+                reasoning = null,
+                toolCalls = emptyList(),
+                usage = null,
+                finishReason = "stop",
+            )
+        }
+
+        override suspend fun webSearch(
+            apiKey: String,
+            query: String,
+            count: Int,
+            needContent: Boolean,
+        ): String = """{"search_results":[]}"""
+
+        override suspend fun fetch(apiKey: String, url: String): String = """{"content":""}"""
+
+        override suspend fun testApiKey(apiKey: String) = Unit
+    }
+}

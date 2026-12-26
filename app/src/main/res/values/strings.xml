@@ -18,14 +18,12 @@
     <string name="composer_functions_description">Open functions</string>
     <string name="composer_send_description">Send message</string>
     <string name="composer_stop_description">Stop Super Agent</string>
-    <string name="composer_thinking">Thinking…</string>
     <string name="message_error_label">Something went wrong: %1$s</string>
     <string name="message_error_generic">Something went wrong.</string>
     <string name="message_stopped">Stopped</string>
     <string name="task_card_title">Task</string>
-    <string name="agent_reasoning_label">Thought process</string>
-    <string name="agent_reasoning_show">Show thought process</string>
-    <string name="agent_reasoning_hide">Hide thought process</string>
+    <string name="director_working">Working…</string>
+    <string name="timeline_worker_completion">Received worker completion: %1$s</string>
 
     <string name="task_cancel_dialog_title">Cancel worker?</string>
     <string name="task_cancel_dialog_worker">Worker: %1$s</string>
@@ -162,8 +160,9 @@
     <string name="kimi_test_failed">Connection test failed: %1$s</string>
     <string name="kimi_test_no_key">Enter or save an API key first.</string>
     <string name="agent_prompt_label">Super Agent prompt</string>
-    <string name="agent_prompt_edit">Edit</string>
-    <string name="agent_prompt_done">Done</string>
+    <string name="agent_prompt_readonly_note">Built-in prompt · read-only</string>
+    <string name="agent_prompt_expand">Show full prompt</string>
+    <string name="agent_prompt_collapse">Show less</string>
     <string name="agent_model_label">Model</string>
     <string name="agent_model_fixed">k3.1-pro (fixed)</string>
     <string name="agent_effort_label">Thinking</string>

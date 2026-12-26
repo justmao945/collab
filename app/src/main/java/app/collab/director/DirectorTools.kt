@@ -172,7 +172,10 @@ class DirectorTools(
         ),
         ToolSpec(
             name = "project_read",
-            description = "Read a directory listing or a line range of a project file through the paired Agent Node.",
+            description = "Read one bounded directory listing or one line range of a project file through " +
+                "the paired Agent Node. A single bounded lookup only: use it for trivial lookups of a known " +
+                "directory, file and range, and for targeted verification. Use delegate_task for multi-file " +
+                "or cross-module exploration.",
             parameters = objectSchema(
                 properties = buildJsonObject {
                     put("projectId", stringProp("Project id."))
@@ -190,7 +193,11 @@ class DirectorTools(
         ),
         ToolSpec(
             name = "delegate_task",
-            description = "Create a child agent worker on the paired Agent Node for a project and profile.",
+            description = "Create a child agent worker on the paired Agent Node for a project and profile. " +
+                "This is the default for substantial implementation and for multi-file or cross-module " +
+                "exploration, architecture analysis and broad symbol or search work. The brief must be " +
+                "self-contained: objective, starting paths or symbols, constraints, read/write scope, " +
+                "acceptance criteria and required evidence; exploration-only briefs forbid edits.",
             parameters = objectSchema(
                 properties = buildJsonObject {
                     put("projectId", stringProp("Project id."))

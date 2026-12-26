@@ -21,8 +21,11 @@ import app.collab.db.DirectorTriggerDao
 import app.collab.db.DirectorTriggerEntity
 import app.collab.db.PendingPromptDao
 import app.collab.db.PendingPromptEntity
+import app.collab.db.SettingEntity
 import app.collab.db.TimelineDao
 import app.collab.db.TimelineMessageEntity
+import app.collab.model.AgentSettings
+import app.collab.model.DEFAULT_AGENT_PROMPT
 import app.collab.model.KimiCompletion
 import app.collab.model.KimiDelta
 import app.collab.model.KimiToolCall
@@ -572,6 +575,429 @@ class DirectorEngineTest {
         } finally {
             scope.cancel()
         }
+    }
+
+    @Test
+    fun effectiveDirectorSystemPromptCarriesExplorationPolicy() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val timelineDao = FakeTimelineDao()
+            val pendingDao = FakePendingPromptDao()
+            val chat = ChatStore(timelineDao, pendingDao, FakeTriggerDao(), InlineTestRunner) { 7L }
+            val context = ContextStore(EngineFakeContextDao(), InlineTestRunner) { 7L }
+            val settingsDao = FakeSettingsDao()
+            val settings = SettingsStore(
+                settingsDao,
+                SecretBox(JvmAesGcmCipher(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())),
+            )
+            settings.saveApiKey("director-test-key")
+            // A stale custom prompt row from an older build must never replace the built-in prompt.
+            settingsDao.put(SettingEntity(SettingsStore.KEY_AGENT_PROMPT, "STALE CUSTOM DIRECTOR PROMPT"))
+            // Saving the Agent settings screen with an untouched prompt (effort and threshold only)
+            // must not freeze a copy of the built-in prompt in storage.
+            settings.saveAgentSettings(
+                AgentSettings(
+                    effort = "high",
+                    contextThresholdPercent = 80,
+                ),
+            )
+            assertEquals(
+                "STALE CUSTOM DIRECTOR PROMPT",
+                settingsDao.get(SettingsStore.KEY_AGENT_PROMPT),
+            )
+            val kimi = ScriptedKimiGateway(
+                listOf(
+                    KimiCompletion(
+                        content = "I will delegate the exploration.",
+                        reasoning = null,
+                        toolCalls = emptyList(),
+                        usage = TokenUsage(promptTokens = 50, completionTokens = 5, totalTokens = 55),
+                        finishReason = "stop",
+                    ),
+                ),
+            )
+            val documents = DocumentStore(FakeDocumentDao(), InlineTestRunner) { 7L }
+            val tools = DirectorTools(
+                todos = TodoStore(FakeTodoDao()) { 7L },
+                documents = documents,
+                settings = settings,
+                cache = FakeNodeDataStore(paired = null),
+                gateway = FakeNodeGateway(),
+                kimi = kimi,
+                chat = chat,
+                clock = { 7L },
+            )
+            val engine = DirectorEngine(
+                scope = scope,
+                chat = chat,
+                contextStore = context,
+                settings = settings,
+                tools = tools,
+                kimi = kimi,
+                clock = { 7L },
+            )
+            val promptId = ChatStore.newPromptId()
+            chat.appendUserPrompt(promptId, "Explore the module layout")
+            engine.enqueuePrompt(promptId)
+            withTimeout(5_000) {
+                while (pendingDao.getById(promptId)?.status != ChatStore.PROMPT_DONE ||
+                    engine.state.value.running
+                ) {
+                    delay(10)
+                }
+            }
+            val systemMessage = kimi.requests.first().second.first().jsonObject
+            assertEquals("system", systemMessage["role"]!!.jsonPrimitive.content)
+            val systemContent = systemMessage["content"]!!.jsonPrimitive.content
+            assertTrue(systemContent.startsWith(DEFAULT_AGENT_PROMPT))
+            assertTrue(systemContent.contains("delegate_task"))
+            assertTrue(systemContent.contains("trivial bounded lookups"))
+            assertFalse(systemContent.contains("STALE CUSTOM DIRECTOR PROMPT"))
+            assertEquals("high", kimi.efforts.first())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun complexPromptContinuesPastSixteenToolRoundsAndFinishesOnce() = runBlocking {
+        val fixture = DirectorEngineFixture()
+        try {
+            fixture.settings.saveApiKey("director-test-key")
+            val toolRounds = 18
+            val kimi = ScriptedKimiGateway(
+                (0 until toolRounds).map { toolRoundCompletion(it) } +
+                    KimiCompletion(
+                        content = "Audited all 18 modules and summarized the findings.",
+                        reasoning = null,
+                        toolCalls = emptyList(),
+                        usage = TokenUsage(promptTokens = 900, completionTokens = 25, totalTokens = 925),
+                        finishReason = "stop",
+                    ),
+            )
+            val tools = fixture.tools(kimi)
+            // Production round parameters: the old 16-round stop must no longer cut the task off.
+            val engine = fixture.engine(kimi, tools)
+            val promptId = ChatStore.newPromptId()
+            fixture.chat.appendUserPrompt(promptId, "Audit every module and summarize")
+            engine.enqueuePrompt(promptId)
+            awaitPromptDone(engine, fixture, promptId)
+
+            // Every model call of the 18 tool rounds plus the final answer happened.
+            assertEquals(19, kimi.requests.size)
+            assertEquals(ChatStore.PROMPT_DONE, fixture.pendingDao.getById(promptId)?.status)
+            assertFalse(engine.state.value.active)
+
+            val timeline = fixture.chat.timeline()
+            val assistantRows = timeline.filter { it.role == "assistant" }
+            assertEquals(1, assistantRows.size)
+            assertEquals(
+                "Audited all 18 modules and summarized the findings.",
+                assistantRows.single().content,
+            )
+            assertEquals(ChatStore.STATUS_COMPLETE, assistantRows.single().status)
+            assertEquals(1, timeline.count { it.role == "user" })
+            assertTrue(
+                "the old 16-round stop must not terminate work",
+                timeline.none { it.content.contains("Stopped after") },
+            )
+            assertTrue(timeline.none { it.status == ChatStore.STATUS_ERROR })
+            assertEquals(null, fixture.chat.getMessage("error:$promptId"))
+
+            // Continuation replays the persisted context: the prompt is never duplicated and the
+            // round after the 16-round boundary already carries 16 tool exchanges.
+            kimi.requests.forEachIndexed { index, (_, messages, _) ->
+                assertEquals(
+                    "round $index must carry the original prompt exactly once",
+                    1,
+                    messages.count { it.jsonObject["role"]?.jsonPrimitive?.content == "user" },
+                )
+            }
+            val resumed = kimi.requests[16].second
+            assertEquals(
+                16,
+                resumed.count { it.jsonObject["role"]?.jsonPrimitive?.content == "assistant" },
+            )
+            assertEquals(
+                16,
+                resumed.count { it.jsonObject["role"]?.jsonPrimitive?.content == "tool" },
+            )
+
+            val loaded = fixture.context.load()
+            assertEquals(0, loaded.eventCount)
+            assertEquals(1, loaded.messages.count { it.localId == "prompt:$promptId" })
+            assertEquals(
+                (0..18).map { "assistant:$promptId:$it" },
+                loaded.messages.mapNotNull { it.localId }
+                    .filter { it.startsWith("assistant:$promptId:") },
+            )
+            assertEquals(18, loaded.messages.count { it.role == "tool" })
+            assertEquals(900L, loaded.lastPromptTokens)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun workerCompletionContinuesPastSixteenToolRoundsAndConsumesTriggerOnce() = runBlocking {
+        val fixture = DirectorEngineFixture()
+        val recoveryScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            fixture.settings.saveApiKey("director-test-key")
+            val toolRounds = 17
+            val kimi = ScriptedKimiGateway(
+                (0 until toolRounds).map { toolRoundCompletion(it) } +
+                    KimiCompletion(
+                        content = "Worker output reviewed and reported.",
+                        reasoning = null,
+                        toolCalls = emptyList(),
+                        usage = TokenUsage(promptTokens = 700, completionTokens = 15, totalTokens = 715),
+                        finishReason = "stop",
+                    ),
+            )
+            val tools = fixture.tools(kimi)
+            val engine = fixture.engine(kimi, tools)
+            val worker = WorkerSnapshot(
+                id = "w-long",
+                projectId = "p1",
+                profileId = "prof-1",
+                name = "Builder",
+                status = "idle",
+                turn = 2,
+                result = "Refactor complete",
+                createdAt = 1000,
+                updatedAt = 2000,
+            )
+            val key = "worker_done:${worker.id}:${worker.turn}:${worker.status}"
+            engine.onWorkerCompletion(worker)
+            withTimeout(30_000) {
+                while (
+                    engine.state.value.running ||
+                    engine.state.value.pendingTriggers > 0 ||
+                    fixture.triggerDao.get(key)?.consumedAt == null
+                ) {
+                    delay(10)
+                }
+            }
+
+            assertEquals(18, kimi.requests.size)
+            val consumedAt = fixture.triggerDao.get(key)?.consumedAt
+            assertNotNull("worker trigger must be consumed", consumedAt)
+            val timeline = fixture.chat.timeline()
+            assertEquals(1, timeline.count { it.role == "assistant" })
+            assertTrue(timeline.any { it.content == "Worker output reviewed and reported." })
+            assertTrue(timeline.none { it.content.contains("Stopped after") })
+            assertTrue(timeline.none { it.status == ChatStore.STATUS_ERROR })
+            assertEquals(null, fixture.chat.getMessage("error:worker:$key"))
+
+            val loaded = fixture.context.load()
+            assertEquals(0, loaded.eventCount)
+            assertEquals(1, loaded.messages.count { it.localId == "worker_done:$key" })
+            assertEquals(
+                (0..17).map { "assistant:worker:$key:$it" },
+                loaded.messages.mapNotNull { it.localId }
+                    .filter { it.startsWith("assistant:worker:$key:") },
+            )
+            kimi.requests.forEachIndexed { index, (_, messages, _) ->
+                assertEquals(
+                    "round $index must carry the worker_done event exactly once",
+                    1,
+                    messages.count { it.jsonObject["role"]?.jsonPrimitive?.content == "user" },
+                )
+            }
+            assertEquals(
+                17,
+                kimi.requests[17].second
+                    .count { it.jsonObject["role"]?.jsonPrimitive?.content == "assistant" },
+            )
+
+            // A restart/recovery pass must not re-run the consumed trigger or rewrite its stamp.
+            val probe = RecoveryProbeKimiGateway()
+            val restarted = fixture.engineIn(recoveryScope, probe, fixture.tools(probe))
+            restarted.startRecovery()
+            assertTrue(
+                "consumed trigger must not be re-enqueued by recovery",
+                withTimeoutOrNull(300) {
+                    probe.started.await()
+                    true
+                } == null,
+            )
+            assertEquals(0, probe.requestCount.get())
+            assertEquals(consumedAt, fixture.triggerDao.get(key)?.consumedAt)
+            assertEquals(1, fixture.chat.timeline().count { it.role == "assistant" })
+        } finally {
+            recoveryScope.cancel()
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun exhaustedOverallRoundGuardReportsTerminalErrorAndConsumesTriggerOnce() = runBlocking {
+        val fixture = DirectorEngineFixture()
+        try {
+            fixture.settings.saveApiKey("director-test-key")
+            val guardRounds = 7
+            // Far more scripted tool rounds than the guard allows: the run must stop at the guard.
+            val kimi = ScriptedKimiGateway((0 until 20).map { toolRoundCompletion(it) })
+            val tools = fixture.tools(kimi)
+            val engine = fixture.engineWithBudget(
+                kimi = kimi,
+                tools = tools,
+                maxRounds = 3,
+                maxTotalRounds = guardRounds,
+            )
+            val promptId = ChatStore.newPromptId()
+            fixture.chat.appendUserPrompt(promptId, "Keep iterating forever")
+            engine.enqueuePrompt(promptId)
+            awaitPromptDone(engine, fixture, promptId)
+
+            assertEquals(guardRounds, kimi.requests.size)
+            val error = fixture.chat.getMessage("error:$promptId")
+            assertNotNull("round guard exhaustion must surface a terminal error", error)
+            assertEquals(ChatStore.STATUS_ERROR, error!!.status)
+            assertEquals("Stopped after $guardRounds tool rounds.", error.content)
+            assertEquals(ChatStore.PROMPT_DONE, fixture.pendingDao.getById(promptId)?.status)
+            assertTrue(
+                fixture.chat.timeline().none {
+                    it.role == "assistant" && it.status == ChatStore.STATUS_COMPLETE
+                },
+            )
+
+            // The same guard bounds a worker completion and consumes its trigger once.
+            val worker = WorkerSnapshot(
+                id = "w-guard",
+                projectId = "p1",
+                profileId = "prof-1",
+                name = "Builder",
+                status = "idle",
+                turn = 0,
+                result = "Finished",
+                createdAt = 1000,
+                updatedAt = 2000,
+            )
+            val key = "worker_done:${worker.id}:${worker.turn}:${worker.status}"
+            engine.onWorkerCompletion(worker)
+            withTimeout(30_000) {
+                while (
+                    engine.state.value.running ||
+                    engine.state.value.pendingTriggers > 0 ||
+                    fixture.triggerDao.get(key)?.consumedAt == null
+                ) {
+                    delay(10)
+                }
+            }
+            assertEquals(guardRounds * 2, kimi.requests.size)
+            val workerError = fixture.chat.getMessage("error:worker:$key")
+            assertNotNull("worker round guard exhaustion must surface a terminal error", workerError)
+            assertEquals(ChatStore.STATUS_ERROR, workerError!!.status)
+            assertEquals("Stopped after $guardRounds tool rounds.", workerError.content)
+            assertNotNull(fixture.triggerDao.get(key)?.consumedAt)
+            assertTrue(
+                fixture.chat.timeline().none {
+                    it.role == "assistant" && it.status == ChatStore.STATUS_COMPLETE
+                },
+            )
+        } finally {
+            fixture.close()
+        }
+    }
+}
+
+private suspend fun awaitPromptDone(
+    engine: DirectorEngine,
+    fixture: DirectorEngineFixture,
+    promptId: String,
+) {
+    withTimeout(30_000) {
+        while (
+            fixture.pendingDao.getById(promptId)?.status != ChatStore.PROMPT_DONE ||
+            engine.state.value.running ||
+            engine.state.value.pendingTriggers > 0
+        ) {
+            delay(10)
+        }
+    }
+}
+
+/** One scripted read-only tool round that advances the Director to the next model call. */
+private fun toolRoundCompletion(round: Int): KimiCompletion = KimiCompletion(
+    content = null,
+    reasoning = "Round $round: reviewing the document index.",
+    toolCalls = listOf(
+        KimiToolCall(
+            id = "call_$round",
+            name = "document_list",
+            arguments = "{}",
+        ),
+    ),
+    usage = TokenUsage(
+        promptTokens = 100 + round,
+        completionTokens = 10,
+        totalTokens = 110 + round,
+    ),
+    finishReason = "tool_calls",
+)
+
+/**
+ * Shared stores for DirectorEngine round-budget tests. [engine] and [engineIn] keep the production
+ * round parameters so the tests exercise the shipped defaults.
+ */
+private class DirectorEngineFixture {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val pendingDao = FakePendingPromptDao()
+    val triggerDao = FakeTriggerDao()
+    val contextDao = EngineFakeContextDao()
+    val chat = ChatStore(FakeTimelineDao(), pendingDao, triggerDao, InlineTestRunner) { 100L }
+    val context = ContextStore(contextDao, InlineTestRunner) { 100L }
+    val settings = SettingsStore(
+        FakeSettingsDao(),
+        SecretBox(JvmAesGcmCipher(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())),
+    )
+
+    fun tools(kimi: KimiGateway): DirectorTools = DirectorTools(
+        todos = TodoStore(FakeTodoDao()) { 100L },
+        documents = DocumentStore(FakeDocumentDao(), InlineTestRunner) { 100L },
+        settings = settings,
+        cache = FakeNodeDataStore(paired = null),
+        gateway = FakeNodeGateway(),
+        kimi = kimi,
+        chat = chat,
+        clock = { 100L },
+    )
+
+    fun engine(kimi: KimiGateway, tools: DirectorTools): DirectorEngine =
+        engineIn(scope, kimi, tools)
+
+    fun engineIn(scope: CoroutineScope, kimi: KimiGateway, tools: DirectorTools): DirectorEngine =
+        DirectorEngine(
+            scope = scope,
+            chat = chat,
+            contextStore = context,
+            settings = settings,
+            tools = tools,
+            kimi = kimi,
+            clock = { 100L },
+        )
+
+    fun engineWithBudget(
+        kimi: KimiGateway,
+        tools: DirectorTools,
+        maxRounds: Int,
+        maxTotalRounds: Int,
+    ): DirectorEngine = DirectorEngine(
+        scope = scope,
+        chat = chat,
+        contextStore = context,
+        settings = settings,
+        tools = tools,
+        kimi = kimi,
+        clock = { 100L },
+        maxRounds = maxRounds,
+        maxTotalRounds = maxTotalRounds,
+    )
+
+    fun close() {
+        scope.cancel()
     }
 }
 

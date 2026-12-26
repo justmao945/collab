@@ -2,6 +2,9 @@ package app.collab
 
 import app.collab.data.IdempotencyStore
 import app.collab.data.NodeDataStore
+import app.collab.db.ContextCheckpointEntity
+import app.collab.db.ContextDao
+import app.collab.db.ContextEventEntity
 import app.collab.db.DirectorTriggerDao
 import app.collab.db.DirectorTriggerEntity
 import app.collab.db.DocumentDao
@@ -150,6 +153,35 @@ class FakeTimelineDao : TimelineDao {
     }
     override suspend fun deleteAll() {
         flow.value = emptyList()
+    }
+}
+
+class FakeContextStoreDao : ContextDao {
+    private var checkpoint: ContextCheckpointEntity? = null
+    private val events = mutableListOf<ContextEventEntity>()
+    private var nextSeq = 1L
+
+    override suspend fun getCheckpoint(): ContextCheckpointEntity? = checkpoint
+
+    override suspend fun putCheckpoint(checkpoint: ContextCheckpointEntity) {
+        this.checkpoint = checkpoint
+    }
+
+    override suspend fun getEvents(): List<ContextEventEntity> = events.sortedBy { it.seq }
+
+    override suspend fun insertEvent(event: ContextEventEntity): Long {
+        if (event.localId != null && events.any { it.localId == event.localId }) return -1L
+        val stored = event.copy(seq = nextSeq++)
+        events += stored
+        return stored.seq
+    }
+
+    override suspend fun deleteEventsUpTo(seq: Long) {
+        events.removeAll { it.seq <= seq }
+    }
+
+    override suspend fun deleteAllEvents() {
+        events.clear()
     }
 }
 

@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -27,6 +28,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.collab.data.SyncCursor
 import app.collab.model.ChildProfile
+import app.collab.model.DEFAULT_AGENT_PROMPT
 import app.collab.model.KimiCompletion
 import app.collab.model.KimiDelta
 import app.collab.model.ModelInfo
@@ -146,7 +148,7 @@ class PolishRegressionUiTest {
         composeRule.waitForIdle()
         waitForContentDescription("Send message")
         composeRule.onNodeWithTag("composer_action_button").performClick()
-        CollabTestSupport.waitFor("director running") { viewModel.uiState.value.directorRunning }
+        CollabTestSupport.waitFor("director running") { viewModel.uiState.value.directorActive }
         CollabTestSupport.waitFor("kimi stream started") { kimi.started.isCompleted }
         waitForContentDescription("Stop Super Agent")
         assertTrue("draft cleared on send", inputText("composer_input").isEmpty())
@@ -157,7 +159,7 @@ class PolishRegressionUiTest {
         composeRule.waitForIdle()
         waitForContentDescription("Stop Super Agent")
         composeRule.onNodeWithTag("composer_action_button").performClick()
-        CollabTestSupport.waitFor("director stopped") { !viewModel.uiState.value.directorRunning }
+        CollabTestSupport.waitFor("director stopped") { !viewModel.uiState.value.directorActive }
         waitForContentDescription("Send message")
         assertEquals("keep this draft", inputText("composer_input"))
         kimi.release.complete(Unit)
@@ -351,7 +353,7 @@ class PolishRegressionUiTest {
     }
 
     @Test
-    fun workerSteerAndAgentDraftsSurviveActivityRecreation() {
+    fun workerSteerAndAgentEffortSurviveActivityRecreation() {
         val gateway = FakeUiNodeGateway().apply {
             projects = listOf(project)
             models = listOf(model)
@@ -383,17 +385,28 @@ class PolishRegressionUiTest {
 
         runOnMain { viewModel.navigate(AppRoute.Agent) }
         waitForTag("settings_agent_screen")
+        waitForTag("agent_prompt_text")
+        // The Director prompt is the built-in read-only text: there is no editable field, even
+        // after expanding the full prompt.
+        composeRule.onNodeWithTag("agent_prompt_text").assertTextContains(DEFAULT_AGENT_PROMPT)
+        assertTrue(
+            "Agent prompt must not be editable",
+            composeRule.onAllNodesWithTag("agent_prompt_input").fetchSemanticsNodes().isEmpty(),
+        )
         composeRule.onNodeWithTag("agent_prompt_toggle").performClick()
-        waitForTag("agent_prompt_input")
-        composeRule.onNodeWithTag("agent_prompt_input").performTextReplacement("Custom prompt draft")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("agent_prompt_text").assertTextContains(DEFAULT_AGENT_PROMPT)
+        assertTrue(
+            "Expanded agent prompt must stay read-only",
+            composeRule.onAllNodesWithTag("agent_prompt_input").fetchSemanticsNodes().isEmpty(),
+        )
         composeRule.onNodeWithTag("agent_effort_max").performScrollTo().performClick()
         composeRule.waitForIdle()
         scenario!!.recreate()
         attachViewModel()
         waitForTag("settings_agent_screen")
-        waitForTag("agent_prompt_input")
-        waitForInput("agent_prompt_input", "Custom prompt draft")
         composeRule.onNodeWithTag("agent_effort_max").assertIsSelected()
+        composeRule.onNodeWithTag("agent_prompt_text").assertTextContains(DEFAULT_AGENT_PROMPT)
     }
 
     @Test

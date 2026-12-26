@@ -101,7 +101,7 @@ class TaskCancelUiTest {
             viewModel.uiState.value.timeline.any { it.content == "Declined safely" }
         }
         CollabTestSupport.waitFor("director idle after decline") {
-            !viewModel.uiState.value.directorRunning && viewModel.uiState.value.pendingTaskCancel == null
+            !viewModel.uiState.value.directorActive && viewModel.uiState.value.pendingTaskCancel == null
         }
         assertTrue("decline must not call abort", gateway.abortAttempts.isEmpty())
 

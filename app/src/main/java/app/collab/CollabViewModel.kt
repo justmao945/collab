@@ -106,11 +106,9 @@ class CollabViewModel(
                         timeline = UiLogic.mergeTimeline(
                             messages = messages,
                             streamingText = directorState.streamingText,
-                            streamingReasoning = directorState.streamingReasoning,
                         ),
-                        directorRunning = directorState.running,
+                        directorActive = directorState.active,
                         streamingText = directorState.streamingText,
-                        streamingReasoning = directorState.streamingReasoning,
                     )
                 }
             }
@@ -184,7 +182,7 @@ class CollabViewModel(
     fun sendDraft() {
         val state = _uiState.value
         val text = state.draft.trim()
-        if (text.isEmpty() || state.directorRunning) return
+        if (text.isEmpty() || state.directorActive) return
         if (!state.kimiKeyPresent) {
             setMessage(UiText(R.string.error_no_api_key))
             return
@@ -358,9 +356,9 @@ class CollabViewModel(
         }
     }
 
-    fun saveAgentSettings(prompt: String, effort: String, thresholdPercent: Int) {
+    fun saveAgentSettings(effort: String, thresholdPercent: Int) {
         viewModelScope.launch {
-            val result = container.saveAgentSettings(prompt, effort, thresholdPercent)
+            val result = container.saveAgentSettings(effort, thresholdPercent)
             if (result.isSuccess) setMessage(UiText(R.string.agent_saved)) else setMessage(errorText(result.exceptionOrNull()))
         }
     }

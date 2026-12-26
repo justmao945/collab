@@ -55,11 +55,14 @@ class ChatStore(
         }
     }
 
+    /**
+     * Persists one visible assistant row. Model reasoning stays in the encrypted Director context
+     * and is never written to the visible timeline.
+     */
     suspend fun upsertAssistantMessage(
         id: String,
         content: String,
         status: String = STATUS_COMPLETE,
-        reasoning: String? = null,
         createdAt: Long = clock(),
     ) {
         timelineDao.upsert(
@@ -70,7 +73,6 @@ class ChatStore(
                 createdAt = createdAt,
                 status = status,
                 kind = KIND_CHAT,
-                reasoning = reasoning,
             ),
         )
     }
@@ -124,17 +126,48 @@ class ChatStore(
 
     suspend fun getPrompt(id: String): PendingPromptEntity? = pendingPromptDao.getById(id)
 
-    /** Returns true only for the first caller that records this completion key. */
-    suspend fun recordDirectorTrigger(key: String, workerId: String, payloadJson: String): Boolean {
-        val rowId = triggerDao.insertIgnore(
-            DirectorTriggerEntity(
-                key = key,
-                workerId = workerId,
-                payloadJson = payloadJson,
-                createdAt = clock(),
-            ),
-        )
-        return rowId != -1L
+    /**
+     * Records the durable one-shot worker-completion trigger and, on first acceptance, the visible
+     * "received worker completion" notice in the timeline.
+     *
+     * Dedupe is the trigger's own primary key (worker id + turn + terminal status), so repeated
+     * sync deliveries, duplicate events and recovery replays never insert a second notice. Only
+     * the worker's display name is stored: the raw completion payload stays in the internal
+     * trigger row and is never shown. The notice id sorts before the Director's
+     * `assistant:worker:...` summary id, so a same-millisecond acceptance still renders in order.
+     */
+    suspend fun recordWorkerCompletion(
+        key: String,
+        workerId: String,
+        workerName: String,
+        payloadJson: String,
+    ): Boolean {
+        val now = clock()
+        var accepted = false
+        transactions.run {
+            accepted = triggerDao.insertIgnore(
+                DirectorTriggerEntity(
+                    key = key,
+                    workerId = workerId,
+                    payloadJson = payloadJson,
+                    createdAt = now,
+                ),
+            ) != -1L
+            if (accepted) {
+                timelineDao.upsert(
+                    TimelineMessageEntity(
+                        id = workerNoticeId(key),
+                        role = ROLE_EVENT,
+                        content = workerName,
+                        createdAt = now,
+                        status = STATUS_COMPLETE,
+                        kind = KIND_WORKER_EVENT,
+                        refId = workerId,
+                    ),
+                )
+            }
+        }
+        return accepted
     }
 
     suspend fun listUnconsumedTriggers(): List<DirectorTriggerEntity> = triggerDao.listUnconsumed()
@@ -145,9 +178,11 @@ class ChatStore(
         const val ROLE_USER = "user"
         const val ROLE_ASSISTANT = "assistant"
         const val ROLE_TASK = "task"
+        const val ROLE_EVENT = "event"
 
         const val KIND_CHAT = "chat"
         const val KIND_TASK = "task"
+        const val KIND_WORKER_EVENT = "worker_event"
 
         const val STATUS_COMPLETE = "complete"
         const val STATUS_STREAMING = "streaming"
@@ -161,6 +196,9 @@ class ChatStore(
         const val PROMPT_CANCELLED = "cancelled"
 
         fun workerCardId(workerId: String): String = "worker:$workerId"
+
+        /** Sorts before `assistant:worker:...` for the same creation millisecond. */
+        fun workerNoticeId(triggerKey: String): String = "ack:$triggerKey"
 
         fun newPromptId(): String = UUID.randomUUID().toString()
     }

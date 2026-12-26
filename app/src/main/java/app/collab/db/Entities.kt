@@ -8,11 +8,11 @@ import androidx.room.PrimaryKey
 @Entity(tableName = "timeline_messages", indices = [Index("createdAt")])
 data class TimelineMessageEntity(
     @PrimaryKey val id: String,
-    val role: String, // user | assistant | task
+    val role: String, // user | assistant | task | event
     val content: String,
     val createdAt: Long,
     val status: String = "complete", // complete | error | error_no_key | stopped | streaming
-    val kind: String = "chat", // chat | task
+    val kind: String = "chat", // chat | task | worker_event
     val refId: String? = null,
     val title: String? = null,
     val reasoning: String? = null,

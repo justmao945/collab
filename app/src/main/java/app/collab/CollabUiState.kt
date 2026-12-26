@@ -3,6 +3,7 @@ package app.collab
 import app.collab.db.DocumentEntity
 import app.collab.db.DocumentSummary
 import app.collab.db.TimelineMessageEntity
+import app.collab.data.ChatStore
 import app.collab.data.SyncCursor
 import app.collab.db.TodoEntity
 import app.collab.director.PendingTaskCancelRequest
@@ -143,7 +144,6 @@ data class TimelineItem(
     val status: String,
     val refId: String? = null,
     val title: String? = null,
-    val reasoning: String? = null,
     val streaming: Boolean = false,
 )
 
@@ -152,8 +152,9 @@ enum class ComposerAction { FUNCTIONS, SEND, STOP }
 enum class FunctionItem { TASKS, DOCUMENTS, SETTINGS }
 
 object UiLogic {
-    fun composerAction(draft: String, directorRunning: Boolean): ComposerAction = when {
-        directorRunning -> ComposerAction.STOP
+    /** The composer action follows the Director's activity, not only its in-flight model call. */
+    fun composerAction(draft: String, directorActive: Boolean): ComposerAction = when {
+        directorActive -> ComposerAction.STOP
         draft.isNotBlank() -> ComposerAction.SEND
         else -> ComposerAction.FUNCTIONS
     }
@@ -205,10 +206,17 @@ object UiLogic {
         return "$displayName · $effectiveEffort"
     }
 
+    /**
+     * Persisted timeline rows plus at most one incremental `__streaming__` row for nonblank
+     * streamed text. Model reasoning is never mapped into the visible timeline.
+     *
+     * The streaming row is suppressed only by the final assistant row for the *same* text
+     * (same content, status complete), so a persisted stopped/error row can never hide live
+     * streaming of the retried or continued answer.
+     */
     fun mergeTimeline(
         messages: List<TimelineMessageEntity>,
         streamingText: String,
-        streamingReasoning: String,
     ): List<TimelineItem> {
         val items = messages.map { message ->
             TimelineItem(
@@ -220,26 +228,31 @@ object UiLogic {
                 status = message.status,
                 refId = message.refId,
                 title = message.title,
-                reasoning = message.reasoning,
             )
         }.toMutableList()
-        if (streamingText.isNotEmpty() || streamingReasoning.isNotEmpty()) {
+        if (streamingText.isNotBlank()) {
             val last = items.lastOrNull()
-            if (last == null || last.role != "assistant" || last.content != streamingText) {
+            val persistedFinal = last != null &&
+                last.role == ChatStore.ROLE_ASSISTANT &&
+                last.status == ChatStore.STATUS_COMPLETE &&
+                last.content == streamingText
+            if (!persistedFinal) {
                 items += TimelineItem(
-                    id = "__streaming__",
-                    role = "assistant",
-                    kind = "chat",
+                    id = STREAMING_ITEM_ID,
+                    role = ChatStore.ROLE_ASSISTANT,
+                    kind = ChatStore.KIND_CHAT,
                     content = streamingText,
                     createdAt = Long.MAX_VALUE,
-                    status = "streaming",
-                    reasoning = streamingReasoning,
+                    status = ChatStore.STATUS_STREAMING,
                     streaming = true,
                 )
             }
         }
         return items
     }
+
+    /** Id of the single transient streaming row; persisted rows never use this id. */
+    const val STREAMING_ITEM_ID = "__streaming__"
 }
 
 data class CollabUiState(
@@ -248,9 +261,9 @@ data class CollabUiState(
     val route: AppRoute = AppRoute.Chat,
     val draft: String = "",
     val timeline: List<TimelineItem> = emptyList(),
-    val directorRunning: Boolean = false,
+    /** Actual Director activity: a running round, a pending trigger, or a queued handoff. */
+    val directorActive: Boolean = false,
     val streamingText: String = "",
-    val streamingReasoning: String = "",
     val todo: List<TodoEntity> = emptyList(),
     val documents: List<DocumentEntity> = emptyList(),
     val documentsLoaded: Boolean = false,

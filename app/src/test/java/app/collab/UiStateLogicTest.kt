@@ -1,22 +1,29 @@
 package app.collab
 
 import app.collab.db.TimelineMessageEntity
+import app.collab.data.ChatStore
+import app.collab.director.DirectorState
 import app.collab.model.ChildProfile
 import app.collab.model.ModelInfo
 import app.collab.model.WorkerSnapshot
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UiStateLogicTest {
     @Test
-    fun composerActionFollowsBlankSendAndRunningStopRules() {
-        assertEquals(ComposerAction.FUNCTIONS, UiLogic.composerAction("", directorRunning = false))
-        assertEquals(ComposerAction.FUNCTIONS, UiLogic.composerAction("   ", directorRunning = false))
-        assertEquals(ComposerAction.SEND, UiLogic.composerAction("hello", directorRunning = false))
-        assertEquals(ComposerAction.STOP, UiLogic.composerAction("", directorRunning = true))
-        assertEquals(ComposerAction.STOP, UiLogic.composerAction("typed while running", directorRunning = true))
+    fun composerActionFollowsBlankSendAndDirectorActivityRules() {
+        assertEquals(ComposerAction.FUNCTIONS, UiLogic.composerAction("", directorActive = false))
+        assertEquals(ComposerAction.FUNCTIONS, UiLogic.composerAction("   ", directorActive = false))
+        assertEquals(ComposerAction.SEND, UiLogic.composerAction("hello", directorActive = false))
+        assertEquals(ComposerAction.STOP, UiLogic.composerAction("", directorActive = true))
+        assertEquals(ComposerAction.STOP, UiLogic.composerAction("typed while active", directorActive = true))
+        // A queued trigger with no in-flight model call still keeps STOP and blocks new sends.
+        assertTrue(DirectorState(running = false, pendingTriggers = 1).active)
+        assertTrue(DirectorState(running = true, pendingTriggers = 0).active)
+        assertFalse(DirectorState(running = false, pendingTriggers = 0).active)
     }
 
     @Test
@@ -146,16 +153,19 @@ class UiStateLogicTest {
                 status = "complete",
             ),
         )
-        val streaming = UiLogic.mergeTimeline(messages, "partial answer", "thought")
+        val streaming = UiLogic.mergeTimeline(messages, "partial answer")
         assertEquals(2, streaming.size)
         val temp = streaming.last()
         assertTrue(temp.streaming)
         assertEquals("partial answer", temp.content)
-        assertEquals("thought", temp.reasoning)
         assertEquals("__streaming__", temp.id)
 
-        assertTrue(UiLogic.mergeTimeline(messages, "", "").size == 1)
+        // Blank or absent streaming text never adds a row (and never a reasoning-only bubble).
+        assertEquals(1, UiLogic.mergeTimeline(messages, "").size)
+        assertEquals(1, UiLogic.mergeTimeline(messages, "   \n ").size)
+        assertTrue(UiLogic.mergeTimeline(emptyList(), "").isEmpty())
 
+        // Only the final persisted assistant row for the same text replaces the streaming row.
         val persisted = messages + TimelineMessageEntity(
             id = "a1",
             role = "assistant",
@@ -163,6 +173,53 @@ class UiStateLogicTest {
             createdAt = 2,
             status = "complete",
         )
-        assertEquals(2, UiLogic.mergeTimeline(persisted, "partial answer", "").size)
+        assertEquals(2, UiLogic.mergeTimeline(persisted, "partial answer").size)
+        assertTrue(UiLogic.mergeTimeline(persisted, "partial answer").none { it.streaming })
+    }
+
+    @Test
+    fun sameTextNonCompleteRowNeverSuppressesLiveStreaming() {
+        val stopped = TimelineMessageEntity(
+            id = "stopped:assistant:p1:0",
+            role = "assistant",
+            content = "partial answer",
+            createdAt = 2,
+            status = "stopped",
+        )
+        val error = stopped.copy(id = "error:p1", status = "error")
+        val complete = stopped.copy(id = "assistant:p1:0", status = "complete")
+        for (row in listOf(stopped, error)) {
+            val merged = UiLogic.mergeTimeline(listOf(row), "partial answer")
+            assertEquals(2, merged.size)
+            assertTrue("${row.status} row must not hide live streaming", merged.last().streaming)
+            assertEquals("__streaming__", merged.last().id)
+        }
+        // A persisted complete row with different text also keeps the live streaming row.
+        val otherComplete = complete.copy(content = "earlier answer")
+        val mergedOther = UiLogic.mergeTimeline(listOf(otherComplete), "partial answer")
+        assertEquals(2, mergedOther.size)
+        assertTrue(mergedOther.last().streaming)
+        assertEquals(1, UiLogic.mergeTimeline(listOf(complete), "partial answer").size)
+    }
+
+    @Test
+    fun workerCompletionNoticeIsAVisibleEventRowThatKeepsStreamingOrder() {
+        val notice = TimelineMessageEntity(
+            id = "ack:worker_done:w1:0:idle",
+            role = ChatStore.ROLE_EVENT,
+            content = "Builder",
+            createdAt = 5,
+            status = "complete",
+            kind = ChatStore.KIND_WORKER_EVENT,
+            refId = "w1",
+        )
+        val merged = UiLogic.mergeTimeline(listOf(notice), "Worker finished.")
+        assertEquals(2, merged.size)
+        val item = merged.first()
+        assertEquals(ChatStore.ROLE_EVENT, item.role)
+        assertEquals(ChatStore.KIND_WORKER_EVENT, item.kind)
+        assertEquals("Builder", item.content)
+        assertEquals("w1", item.refId)
+        assertTrue("live streaming follows the notice", merged.last().streaming)
     }
 }

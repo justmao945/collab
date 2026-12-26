@@ -34,10 +34,6 @@ class SettingsStore(
 
     suspend fun getAgentSettings(): AgentSettings = toAgentSettings(dao.observeAll().first())
 
-    suspend fun saveAgentPrompt(prompt: String) {
-        dao.put(SettingEntity(KEY_AGENT_PROMPT, prompt.trim()))
-    }
-
     suspend fun saveEffort(effort: String) {
         require(effort in THINKING_EFFORTS) { "Unsupported thinking effort: $effort" }
         dao.put(SettingEntity(KEY_AGENT_EFFORT, effort))
@@ -49,7 +45,8 @@ class SettingsStore(
     }
 
     suspend fun saveAgentSettings(settings: AgentSettings) {
-        saveAgentPrompt(settings.prompt)
+        // The Director prompt is always the built-in DEFAULT_AGENT_PROMPT, so only effort and the
+        // context threshold are persisted. No agent_prompt row is ever written.
         saveEffort(settings.effort)
         saveThresholdPercent(settings.contextThresholdPercent)
     }
@@ -83,13 +80,18 @@ class SettingsStore(
         val threshold = byKey[KEY_THRESHOLD_PERCENT]?.toIntOrNull()
             ?.coerceIn(MIN_THRESHOLD_PERCENT, MAX_THRESHOLD_PERCENT)
             ?: DEFAULT_THRESHOLD_PERCENT
-        val prompt = byKey[KEY_AGENT_PROMPT]?.takeIf { it.isNotBlank() } ?: DEFAULT_AGENT_PROMPT
+        val prompt = DEFAULT_AGENT_PROMPT
         return AgentSettings(prompt = prompt, effort = effort, contextThresholdPercent = threshold)
     }
 
     companion object {
         const val KEY_KIMI_API_KEY = "kimi_api_key_wrapped"
         const val KEY_PAIRING_RESET_FOR_HTTP = "pairing_reset_for_http"
+
+        /**
+         * Legacy key for a user-edited Director prompt. It is never written and always ignored:
+         * stale rows left in the database are harmless because the built-in prompt always wins.
+         */
         const val KEY_AGENT_PROMPT = "agent_prompt"
         const val KEY_AGENT_EFFORT = "agent_effort"
         const val KEY_THRESHOLD_PERCENT = "context_threshold_percent"

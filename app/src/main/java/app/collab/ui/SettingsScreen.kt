@@ -407,7 +407,6 @@ fun AgentSettingsScreen(
     state: CollabUiState,
     viewModel: CollabViewModel,
 ) {
-    var prompt by rememberSaveable { mutableStateOf(state.agentSettings.prompt) }
     var effort by rememberSaveable { mutableStateOf(state.agentSettings.effort) }
     var thresholdPercent by rememberSaveable {
         mutableIntStateOf(state.agentSettings.contextThresholdPercent)
@@ -447,13 +446,19 @@ fun AgentSettingsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = stringResource(R.string.agent_prompt_label),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f),
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.agent_prompt_label),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = stringResource(R.string.agent_prompt_readonly_note),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                             TextButton(
                                 onClick = { promptExpanded = !promptExpanded },
                                 modifier = Modifier
@@ -464,9 +469,9 @@ fun AgentSettingsScreen(
                                 Text(
                                     text = stringResource(
                                         if (promptExpanded) {
-                                            R.string.agent_prompt_done
+                                            R.string.agent_prompt_collapse
                                         } else {
-                                            R.string.agent_prompt_edit
+                                            R.string.agent_prompt_expand
                                         },
                                     ),
                                     style = MaterialTheme.typography.labelLarge,
@@ -475,36 +480,21 @@ fun AgentSettingsScreen(
                                 )
                             }
                         }
-                        if (promptExpanded) {
-                            OutlinedTextField(
-                                value = prompt,
-                                onValueChange = { prompt = it },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 8.dp)
-                                    .heightIn(min = 176.dp, max = 340.dp)
-                                    .testTag("agent_prompt_input"),
-                                label = { Text(stringResource(R.string.agent_prompt_label)) },
-                                minLines = 6,
-                                maxLines = 12,
-                                shape = CollabFieldShape,
-                                colors = collabTextFieldColors(),
-                            )
-                        } else {
-                            Text(
-                                text = prompt.ifBlank { stringResource(R.string.agent_prompt_label) },
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontSize = 14.sp,
-                                lineHeight = 21.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 2.dp, end = 2.dp, bottom = 10.dp)
-                                    .testTag("agent_prompt_preview"),
-                            )
-                        }
+                        // The Director prompt is the built-in DEFAULT_AGENT_PROMPT and is never
+                        // editable; the toggle only reveals the full read-only text.
+                        Text(
+                            text = DEFAULT_AGENT_PROMPT,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontSize = 14.sp,
+                            lineHeight = 21.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = if (promptExpanded) Int.MAX_VALUE else 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 2.dp, end = 2.dp, bottom = 10.dp)
+                                .testTag("agent_prompt_text"),
+                        )
                     }
                 }
 
@@ -576,10 +566,7 @@ fun AgentSettingsScreen(
                 CollabPrimaryButton(
                     text = stringResource(R.string.agent_save_action),
                     onClick = {
-                        val cleanPrompt = prompt.trim().ifBlank { DEFAULT_AGENT_PROMPT }
-                        prompt = cleanPrompt
-                        promptExpanded = false
-                        viewModel.saveAgentSettings(cleanPrompt, effort, thresholdPercent)
+                        viewModel.saveAgentSettings(effort, thresholdPercent)
                     },
                     modifier = Modifier
                         .fillMaxWidth()

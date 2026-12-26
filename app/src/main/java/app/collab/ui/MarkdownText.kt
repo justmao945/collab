@@ -35,6 +35,10 @@ private data class MarkdownRenderKey(
 /**
  * Native Markwon rendering inside a TextView. No WebView and no HTML shell are involved.
  * Theme colors, block spacing, bullet tone and line height follow the active light/dark palette.
+ *
+ * The TextView is natively selectable/copyable. `setTextIsSelectable` must be applied before the
+ * movement method because it installs the arrow-key method, which would drop link taps; keeping
+ * `LinkMovementMethod` after it preserves both link clicks and long-press selection/copy.
  */
 @Composable
 fun MarkdownText(
@@ -109,6 +113,7 @@ fun MarkdownText(
                 )
                 setPadding(0, 0, 0, 0)
                 setBackgroundColor(AndroidColor.TRANSPARENT)
+                setTextIsSelectable(true)
                 movementMethod = LinkMovementMethod.getInstance()
                 linksClickable = true
                 includeFontPadding = false

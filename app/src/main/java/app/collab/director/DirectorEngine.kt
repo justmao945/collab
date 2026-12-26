@@ -34,31 +34,31 @@ import kotlinx.serialization.json.JsonArray
 data class DirectorState(
     val running: Boolean = false,
     val streamingText: String = "",
-    val streamingReasoning: String = "",
     val pendingTriggers: Int = 0,
 ) {
+    /** True for the whole Director activity: pending, running or handing off between triggers. */
     val active: Boolean get() = running || pendingTriggers > 0
 }
 
-/** Thread-safe coalescing buffer between OkHttp SSE callbacks and UI state updates. */
+/**
+ * Thread-safe coalescing buffer between OkHttp SSE callbacks and UI state updates. Only visible
+ * answer text is buffered: model reasoning deltas stay in the encrypted Director context and are
+ * never published to the UI.
+ */
 class StreamBuffer {
     private val lock = Any()
     private val content = StringBuilder()
-    private val reasoning = StringBuilder()
 
     fun append(delta: KimiDelta) {
         synchronized(lock) {
             if (delta.content.isNotEmpty()) content.append(delta.content)
-            if (delta.reasoning.isNotEmpty()) reasoning.append(delta.reasoning)
         }
     }
 
-    fun drain(): Pair<String, String> = synchronized(lock) {
+    fun drain(): String = synchronized(lock) {
         val c = content.toString()
-        val r = reasoning.toString()
         content.setLength(0)
-        reasoning.setLength(0)
-        c to r
+        c
     }
 }
 
@@ -76,7 +76,10 @@ class DirectorEngine(
     private val tools: DirectorTools,
     private val kimi: KimiGateway,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Rounds per checkpoint continuation segment. Reaching it no longer stops the task. */
     private val maxRounds: Int = DEFAULT_MAX_ROUNDS,
+    /** Overall runaway guard: the total model/tool rounds one trigger may spend. */
+    private val maxTotalRounds: Int = DEFAULT_MAX_TOTAL_ROUNDS,
 ) {
     private sealed interface Trigger {
         data class Prompt(val promptId: String) : Trigger
@@ -106,17 +109,18 @@ class DirectorEngine(
     init {
         consumerJob = scope.launch {
             for (trigger in channel) {
-                synchronized(counterLock) {
-                    pendingCount = (pendingCount - 1).coerceAtLeast(0)
-                }
-                updatePendingState()
                 val job = launch { runTrigger(trigger) }
                 currentJob = job
                 job.join()
                 currentJob = null
-                _state.update {
-                    it.copy(running = false, streamingText = "", streamingReasoning = "")
+                // The trigger is released only after its rounds, tools and streaming flush
+                // finished, so a queued successor keeps the Director active without an idle gap
+                // between triggers.
+                synchronized(counterLock) {
+                    pendingCount = (pendingCount - 1).coerceAtLeast(0)
+                    publishPendingCount()
                 }
+                _state.update { it.copy(running = false, streamingText = "") }
             }
         }
     }
@@ -148,7 +152,10 @@ class DirectorEngine(
         val payload = runCatching {
             SyncPayloadParser.json.encodeToString(WorkerSnapshot.serializer(), worker)
         }.getOrDefault("{}")
-        if (chat.recordDirectorTrigger(key, worker.id, payload)) {
+        val displayName = worker.name.takeIf { it.isNotBlank() } ?: worker.id
+        // Accepting the completion persists the visible notice together with the one-shot
+        // trigger; the Director's summary stays a separate later assistant message.
+        if (chat.recordWorkerCompletion(key, worker.id, displayName, payload)) {
             enqueue(Trigger.WorkerDone(key, worker.id))
         }
     }
@@ -164,7 +171,7 @@ class DirectorEngine(
             job.cancelAndJoin()
         }
         contextStore.clear()
-        _state.update { it.copy(streamingText = "", streamingReasoning = "") }
+        _state.update { it.copy(streamingText = "") }
     }
 
     fun stopConsumer() {
@@ -173,27 +180,23 @@ class DirectorEngine(
     }
 
     private fun enqueue(trigger: Trigger) {
-        synchronized(counterLock) { pendingCount++ }
-        if (channel.trySend(trigger).isFailure) {
-            synchronized(counterLock) { pendingCount = (pendingCount - 1).coerceAtLeast(0) }
-            return
+        synchronized(counterLock) {
+            pendingCount++
+            if (channel.trySend(trigger).isFailure) {
+                pendingCount = (pendingCount - 1).coerceAtLeast(0)
+            }
+            publishPendingCount()
         }
-        updatePendingState()
     }
 
-    private fun updatePendingState() {
-        val count = synchronized(counterLock) { pendingCount }
+    /** Must be called while holding [counterLock] so published counts stay monotonic per change. */
+    private fun publishPendingCount() {
+        val count = pendingCount
         _state.update { it.copy(pendingTriggers = count) }
     }
 
     private suspend fun runTrigger(trigger: Trigger) {
-        _state.update {
-            it.copy(
-                running = true,
-                streamingText = "",
-                streamingReasoning = "",
-            )
-        }
+        _state.update { it.copy(running = true, streamingText = "") }
         try {
             when (trigger) {
                 is Trigger.Prompt -> processPrompt(trigger.promptId)
@@ -207,9 +210,7 @@ class DirectorEngine(
         } finally {
             activePrefix = ""
             activeRound = 0
-            _state.update {
-                it.copy(running = false, streamingText = "", streamingReasoning = "")
-            }
+            _state.update { it.copy(running = false, streamingText = "") }
         }
     }
 
@@ -258,7 +259,7 @@ class DirectorEngine(
         } else {
             chat.upsertAssistantMessage(
                 id = "error:$promptId",
-                content = "Stopped after $maxRounds tool rounds.",
+                content = "Stopped after ${totalRoundBudget()} tool rounds.",
                 status = ChatStore.STATUS_ERROR,
                 createdAt = clock(),
             )
@@ -303,7 +304,7 @@ class DirectorEngine(
         if (!finished) {
             chat.upsertAssistantMessage(
                 id = "error:worker:$key",
-                content = "Stopped after $maxRounds tool rounds.",
+                content = "Stopped after ${totalRoundBudget()} tool rounds.",
                 status = ChatStore.STATUS_ERROR,
                 createdAt = clock(),
             )
@@ -311,8 +312,11 @@ class DirectorEngine(
     }
 
     /**
-     * Runs Kimi tool rounds. Returns true when a final assistant message without tool calls was
-     * persisted, false when the bounded round limit was reached.
+     * Runs Kimi tool rounds until a final assistant message without tool calls was persisted
+     * (returns true), or until the overall runaway guard of [totalRoundBudget] rounds is spent
+     * (returns false). Rounds run in segments of [maxRounds]; when a segment is exhausted the task
+     * automatically continues from the persisted checkpoint at the next unpersisted round index,
+     * so the original prompt/worker_done message is neither re-appended nor re-run.
      */
     private suspend fun runAgentLoop(
         work: WorkingContext,
@@ -321,11 +325,47 @@ class DirectorEngine(
         prefix: String,
         startRound: Int,
     ): Boolean {
+        val totalBudget = totalRoundBudget()
+        val segmentSize = maxRounds.coerceAtLeast(1)
+        var current = work
+        var nextStart = startRound
+        var roundsSpent = 0
+        while (roundsSpent < totalBudget) {
+            val segment = runRoundSegment(
+                work = current,
+                agentSettings = agentSettings,
+                apiKey = apiKey,
+                prefix = prefix,
+                startRound = nextStart,
+                roundBudget = minOf(segmentSize, totalBudget - roundsSpent),
+            )
+            roundsSpent += segment.roundsRun
+            if (segment.finished) return true
+            if (roundsSpent >= totalBudget) break
+            // Automatic continuation past the segment boundary: reload the persisted context and
+            // resume at the next unpersisted round instead of stopping the task.
+            current = loadWorkingContext()
+            nextStart = nextRound(current.messages, prefix)
+        }
+        saveCheckpoint(current)
+        return false
+    }
+
+    private data class RoundSegmentOutcome(val finished: Boolean, val roundsRun: Int)
+
+    private suspend fun runRoundSegment(
+        work: WorkingContext,
+        agentSettings: AgentSettings,
+        apiKey: String,
+        prefix: String,
+        startRound: Int,
+        roundBudget: Int,
+    ): RoundSegmentOutcome {
         var round = startRound
-        while (round < startRound + maxRounds) {
+        while (round < startRound + roundBudget) {
             activePrefix = prefix
             activeRound = round
-            _state.update { it.copy(streamingText = "", streamingReasoning = "") }
+            _state.update { it.copy(streamingText = "") }
             val wireMessages = ModelMessageCodec.toWireMessages(
                 systemPrompt = agentSettings.prompt,
                 digest = work.digest,
@@ -365,16 +405,15 @@ class DirectorEngine(
                     id = assistantLocalId,
                     content = visibleContent,
                     status = ChatStore.STATUS_COMPLETE,
-                    reasoning = assistantMessage.reasoningContent,
                     createdAt = assistantMessage.createdAt,
                 )
             }
-            _state.update { it.copy(streamingText = "", streamingReasoning = "") }
+            _state.update { it.copy(streamingText = "") }
 
             if (toolCalls.isEmpty()) {
                 saveCheckpoint(work)
                 maybeCompact(work, agentSettings)
-                return true
+                return RoundSegmentOutcome(finished = true, roundsRun = round - startRound + 1)
             }
 
             for (call in toolCalls) {
@@ -392,8 +431,10 @@ class DirectorEngine(
             round++
         }
         saveCheckpoint(work)
-        return false
+        return RoundSegmentOutcome(finished = false, roundsRun = round - startRound)
     }
+
+    private fun totalRoundBudget(): Int = maxTotalRounds.coerceAtLeast(maxRounds.coerceAtLeast(1))
 
     private suspend fun streamRound(
         apiKey: String,
@@ -403,17 +444,13 @@ class DirectorEngine(
     ): KimiCompletion = coroutineScope {
         val buffer = StreamBuffer()
         var text = ""
-        var reasoning = ""
         val flushJob = launch {
             while (isActive) {
                 delay(STREAM_COALESCE_MS)
-                val (contentDelta, reasoningDelta) = buffer.drain()
-                if (contentDelta.isNotEmpty() || reasoningDelta.isNotEmpty()) {
+                val contentDelta = buffer.drain()
+                if (contentDelta.isNotEmpty()) {
                     text += contentDelta
-                    reasoning += reasoningDelta
-                    _state.update {
-                        it.copy(streamingText = text, streamingReasoning = reasoning)
-                    }
+                    _state.update { it.copy(streamingText = text) }
                 }
             }
         }
@@ -427,13 +464,10 @@ class DirectorEngine(
             )
         } finally {
             flushJob.cancel()
-            val (contentDelta, reasoningDelta) = buffer.drain()
-            if (contentDelta.isNotEmpty() || reasoningDelta.isNotEmpty()) {
+            val contentDelta = buffer.drain()
+            if (contentDelta.isNotEmpty()) {
                 text += contentDelta
-                reasoning += reasoningDelta
-                _state.update {
-                    it.copy(streamingText = text, streamingReasoning = reasoning)
-                }
+                _state.update { it.copy(streamingText = text) }
             }
         }
     }
@@ -513,7 +547,6 @@ class DirectorEngine(
             id = id,
             content = message.content.orEmpty(),
             status = ChatStore.STATUS_COMPLETE,
-            reasoning = message.reasoningContent,
             createdAt = message.createdAt.takeIf { it > 0 } ?: clock(),
         )
     }
@@ -604,7 +637,14 @@ class DirectorEngine(
     }
 
     companion object {
+        /**
+         * Rounds between automatic checkpoint continuations. A task that keeps making tool calls
+         * is no longer stopped here; it continues from its persisted context.
+         */
         const val DEFAULT_MAX_ROUNDS = 16
+
+        /** Overall runaway guard for a single Director trigger. */
+        const val DEFAULT_MAX_TOTAL_ROUNDS = 64
         const val STREAM_COALESCE_MS = 40L
     }
 }

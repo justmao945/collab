@@ -18,14 +18,12 @@
     <string name="composer_functions_description">打开功能</string>
     <string name="composer_send_description">发送消息</string>
     <string name="composer_stop_description">停止超级智能体</string>
-    <string name="composer_thinking">思考中…</string>
     <string name="message_error_label">出错了：%1$s</string>
     <string name="message_error_generic">发生错误。</string>
     <string name="message_stopped">已停止</string>
     <string name="task_card_title">任务</string>
-    <string name="agent_reasoning_label">思考过程</string>
-    <string name="agent_reasoning_show">显示思考过程</string>
-    <string name="agent_reasoning_hide">隐藏思考过程</string>
+    <string name="director_working">处理中…</string>
+    <string name="timeline_worker_completion">收到子代理完成通知：%1$s</string>
 
     <string name="task_cancel_dialog_title">取消子任务？</string>
     <string name="task_cancel_dialog_worker">子任务：%1$s</string>
@@ -162,8 +160,9 @@
     <string name="kimi_test_failed">连接测试失败：%1$s</string>
     <string name="kimi_test_no_key">请先输入或保存 API 密钥。</string>
     <string name="agent_prompt_label">超级智能体提示词</string>
-    <string name="agent_prompt_edit">编辑</string>
-    <string name="agent_prompt_done">完成</string>
+    <string name="agent_prompt_readonly_note">内置提示词 · 只读</string>
+    <string name="agent_prompt_expand">展开完整提示词</string>
+    <string name="agent_prompt_collapse">收起</string>
     <string name="agent_model_label">模型</string>
     <string name="agent_model_fixed">k3.1-pro（固定）</string>
     <string name="agent_effort_label">思考强度</string>

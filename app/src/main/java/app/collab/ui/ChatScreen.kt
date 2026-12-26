@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.CircularProgressIndicator
@@ -46,17 +48,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -75,10 +77,12 @@ import app.collab.CollabViewModel
 import app.collab.ComposerAction
 import app.collab.FunctionItem
 import app.collab.R
+import app.collab.TimelineFollow
 import app.collab.TimelineItem
 import app.collab.UiLogic
 import app.collab.data.ChatStore
 import app.collab.model.WorkerSnapshot
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -90,34 +94,56 @@ fun ChatScreen(
 ) {
     var showFunctions by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
-    var initialScrolled by rememberSaveable { mutableStateOf(false) }
     val timeline = state.timeline
-    val lastIndex = timeline.lastIndex
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val followThresholdPx = with(density) { TimelineFollow.BOTTOM_THRESHOLD_DP.dp.roundToPx() }
 
-    LaunchedEffect(timeline.size, lastIndex) {
-        if (lastIndex < 0) return@LaunchedEffect
-        if (!initialScrolled) {
-            listState.scrollToItem(lastIndex)
-            initialScrolled = true
-        } else {
-            val visible = listState.layoutInfo.visibleItemsInfo
-            val total = listState.layoutInfo.totalItemsCount
-            val nearBottom = visible.isEmpty() ||
-                (visible.last().index >= total - 2)
-            if (nearBottom) {
-                listState.animateScrollToItem(lastIndex)
+    // Single stick-to-bottom mechanism for the timeline. The latch is re-evaluated only when a
+    // scroll settles, so streaming growth never disengages it, while a user scroll away from the
+    // end releases it until the user scrolls back. New rows, streaming length, composer growth
+    // and IME insets all arrive here as layout changes and are followed only while latched.
+    LaunchedEffect(listState, followThresholdPx) {
+        var following = true
+        var wasScrolling = false
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()
+            FollowFrame(
+                lastItemIndex = info.totalItemsCount - 1,
+                lastVisibleIndex = lastVisible?.index,
+                bottomGapPx = lastVisible?.let { info.viewportEndOffset - (it.offset + it.size) }
+                    ?: 0,
+                afterContentPaddingPx = info.afterContentPadding,
+                canScrollForward = listState.canScrollForward,
+                scrolling = listState.isScrollInProgress,
+            )
+        }
+            .distinctUntilChanged()
+            .collect { frame ->
+                if (wasScrolling && !frame.scrolling) {
+                    following = TimelineFollow.isNearBottom(
+                        lastVisibleIndex = frame.lastVisibleIndex,
+                        lastItemIndex = frame.lastItemIndex,
+                        bottomGapPx = frame.bottomGapPx,
+                        canScrollForward = frame.canScrollForward,
+                        thresholdPx = followThresholdPx,
+                    )
+                }
+                if (following && !frame.scrolling) {
+                    val delta = TimelineFollow.scrollToBottomDeltaPx(
+                        lastVisibleIndex = frame.lastVisibleIndex,
+                        lastItemIndex = frame.lastItemIndex,
+                        bottomGapPx = frame.bottomGapPx,
+                        afterContentPaddingPx = frame.afterContentPaddingPx,
+                    )
+                    when {
+                        delta == null -> listState.scrollToItem(frame.lastItemIndex)
+                        delta > 0 -> listState.scrollBy(delta.toFloat())
+                    }
+                }
+                wasScrolling = frame.scrolling
             }
-        }
-    }
-    LaunchedEffect(state.streamingText.isNotEmpty(), state.streamingText.length) {
-        if (state.streamingText.isEmpty()) return@LaunchedEffect
-        val visible = listState.layoutInfo.visibleItemsInfo
-        val total = listState.layoutInfo.totalItemsCount
-        val nearBottom = visible.isEmpty() || visible.last().index >= total - 3
-        if (nearBottom && timeline.isNotEmpty()) {
-            listState.scrollToItem(timeline.lastIndex)
-        }
     }
 
     Box(
@@ -137,39 +163,53 @@ fun ChatScreen(
                     .weight(1f)
                     .fillMaxWidth(),
             ) {
-                if (timeline.isEmpty() && !state.directorRunning && state.streamingText.isEmpty()) {
-                    EmptyChatState(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .widthIn(max = 360.dp)
-                            .fillMaxWidth(),
-                    )
-                } else {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .widthIn(max = 720.dp)
-                            .fillMaxSize()
-                            .testTag("timeline_list"),
-                        contentPadding = PaddingValues(
-                            start = 16.dp,
-                            end = 16.dp,
-                            top = 16.dp,
-                            bottom = 12.dp,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(20.dp),
-                    ) {
-                        items(items = timeline, key = { it.id }) { item ->
-                            TimelineRow(
-                                item = item,
-                                worker = item.refId?.let { state.worker(it) },
-                                onOpenWorker = { id -> viewModel.navigate(AppRoute.WorkerDetail(id)) },
+                if (timeline.isEmpty() && !state.directorActive && state.streamingText.isEmpty()) {
+                    SelectionContainer(modifier = Modifier.fillMaxSize()) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            EmptyChatState(
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .widthIn(max = 360.dp)
+                                    .fillMaxWidth(),
                             )
+                        }
+                    }
+                } else {
+                    SelectionContainer(modifier = Modifier.fillMaxSize()) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .widthIn(max = 720.dp)
+                                    .fillMaxSize()
+                                    .testTag("timeline_list"),
+                                contentPadding = PaddingValues(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    top = 16.dp,
+                                    bottom = 12.dp,
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(20.dp),
+                            ) {
+                                items(items = timeline, key = { it.id }) { item ->
+                                    TimelineRow(
+                                        item = item,
+                                        worker = item.refId?.let { state.worker(it) },
+                                        onOpenWorker = { id ->
+                                            viewModel.navigate(AppRoute.WorkerDetail(id))
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
+            // One fixed slot outside the list: the working indicator never enters the timeline and
+            // never depends on streaming text, so tool calls, round boundaries and queued trigger
+            // handoffs cannot flicker it.
+            WorkingIndicator(active = state.directorActive)
             ComposerBar(
                 state = state,
                 onDraftChange = viewModel::onDraftChange,
@@ -198,6 +238,51 @@ fun ChatScreen(
                 }
             },
         )
+    }
+}
+
+/** Snapshot of what the auto-follow decision needs from one timeline layout pass. */
+private data class FollowFrame(
+    val lastItemIndex: Int,
+    val lastVisibleIndex: Int?,
+    val bottomGapPx: Int,
+    val afterContentPaddingPx: Int,
+    val canScrollForward: Boolean,
+    val scrolling: Boolean,
+)
+
+/**
+ * Fixed working slot between the timeline and the composer. It is always present so the list
+ * height never jumps, and it is driven only by [active], never by streaming text.
+ */
+@Composable
+private fun WorkingIndicator(active: Boolean, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(28.dp)
+            .testTag("working_indicator_slot"),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (active) {
+            Row(
+                modifier = Modifier.testTag("working_indicator"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(13.dp),
+                    strokeWidth = 1.7.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.director_working),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontSize = 12.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 
@@ -242,7 +327,28 @@ private fun TimelineRow(
     when (item.role) {
         ChatStore.ROLE_USER -> UserBubble(item)
         ChatStore.ROLE_TASK -> TaskCard(item, worker, onOpenWorker)
+        ChatStore.ROLE_EVENT -> WorkerEventRow(item)
         else -> AssistantRow(item)
+    }
+}
+
+/** Subtle system/event row for an accepted worker completion notice (name only, no payload). */
+@Composable
+private fun WorkerEventRow(item: TimelineItem) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("timeline_worker_event"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = stringResource(R.string.timeline_worker_completion, item.content),
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
@@ -299,12 +405,6 @@ private fun AssistantRow(item: TimelineItem) {
             )
         }
         Spacer(Modifier.height(6.dp))
-        if (!item.reasoning.isNullOrBlank() && item.status != ChatStore.STATUS_ERROR_NO_KEY &&
-            item.status != ChatStore.STATUS_ERROR
-        ) {
-            ReasoningDisclosure(itemId = item.id, reasoning = item.reasoning)
-            Spacer(Modifier.height(2.dp))
-        }
         when {
             item.status == ChatStore.STATUS_ERROR_NO_KEY -> {
                 ErrorMessage(text = stringResource(R.string.error_no_api_key))
@@ -335,26 +435,6 @@ private fun AssistantRow(item: TimelineItem) {
                 )
             }
 
-            item.streaming && item.content.isBlank() -> {
-                Row(
-                    modifier = Modifier.heightIn(min = 28.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(14.dp),
-                        strokeWidth = 1.8.dp,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Spacer(Modifier.width(9.dp))
-                    Text(
-                        text = stringResource(R.string.composer_thinking),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
             else -> {
                 MarkdownText(
                     markdown = item.content,
@@ -382,60 +462,6 @@ private fun ErrorMessage(text: String) {
             lineHeight = 21.sp,
             modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
         )
-    }
-}
-
-@Composable
-private fun ReasoningDisclosure(itemId: String, reasoning: String) {
-    var expanded by rememberSaveable(itemId) { mutableStateOf(false) }
-    val label = stringResource(R.string.agent_reasoning_label)
-    val description = stringResource(
-        if (expanded) R.string.agent_reasoning_hide else R.string.agent_reasoning_show,
-    )
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .clickable(role = Role.Button) { expanded = !expanded }
-                .semantics { contentDescription = description }
-                .testTag("agent_reasoning_toggle")
-                .padding(end = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_chevron_right),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier
-                    .size(15.dp)
-                    .rotate(if (expanded) 90f else 0f),
-            )
-            Spacer(Modifier.width(4.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = FontWeight.Medium,
-            )
-        }
-        if (expanded) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                tonalElevation = 0.dp,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    text = reasoning,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontSize = 12.5.sp,
-                    lineHeight = 19.5.sp,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                )
-            }
-        }
     }
 }
 
@@ -567,7 +593,7 @@ private fun ComposerBar(
     onStop: () -> Unit,
     onHeightChanged: (Int) -> Unit,
 ) {
-    val action = UiLogic.composerAction(state.draft, state.directorRunning)
+    val action = UiLogic.composerAction(state.draft, state.directorActive)
     val actionDescription = when (action) {
         ComposerAction.FUNCTIONS -> stringResource(R.string.composer_functions_description)
         ComposerAction.SEND -> stringResource(R.string.composer_send_description)

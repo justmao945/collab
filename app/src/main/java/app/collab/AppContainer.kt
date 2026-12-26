@@ -19,7 +19,6 @@ import app.collab.director.DirectorTools
 import app.collab.director.TaskCancelConfirmationCoordinator
 import app.collab.model.AgentSettings
 import app.collab.model.ChildProfile
-import app.collab.model.DEFAULT_AGENT_PROMPT
 import app.collab.model.ModelWriteRequest
 import app.collab.model.NodeDevice
 import app.collab.model.NodeLimits
@@ -333,7 +332,7 @@ class AppContainer(private val app: Application) {
         engine.resetContext()
     }
 
-    suspend fun saveAgentSettings(prompt: String, effort: String, thresholdPercent: Int): Result<Unit> =
+    suspend fun saveAgentSettings(effort: String, thresholdPercent: Int): Result<Unit> =
         runSuspending {
             val stores = requireStores()
             if (effort !in THINKING_EFFORTS) {
@@ -341,7 +340,6 @@ class AppContainer(private val app: Application) {
             }
             stores.settings.saveAgentSettings(
                 AgentSettings(
-                    prompt = prompt.trim().ifBlank { DEFAULT_AGENT_PROMPT },
                     effort = effort,
                     contextThresholdPercent = thresholdPercent,
                 ),
