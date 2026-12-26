@@ -1,18 +1,20 @@
 # Collab Node API
 
-This document describes the current HTTP and WebSocket contract for `collab-node` and the Android **Node Config** client. The protocol and SQLite schema are latest-only: there are no legacy routes, flags, config files, or database migrations. The node rejects unsupported old SQLite schemas and never automatically deletes its database; Android Room v6 uses `fallbackToDestructiveMigration`, so an older app database is recreated on open and local chat, documents, and pairing are lost. Back up `<dataDir>/collab.db` and `<dataDir>/credentials.key` before upgrading; re-pairing may be required.
+This document describes the current HTTP/WebSocket contract for `collab-node` and the Android **Node Config** client, plus the local-only Unix control socket used by `collab-node qr`. The protocol and SQLite schema are latest-only: there are no legacy routes, flags, config files, or database migrations. The node rejects unsupported old SQLite schemas and never automatically deletes its database; Android Room v6 uses `fallbackToDestructiveMigration`, so an older app database is recreated on open and local chat, documents, and pairing are lost. Back up `<dataDir>/collab.db` and `<dataDir>/credentials.key` before upgrading; re-pairing may be required.
 
-## Transport and listener
+## Transport and listeners
 
-`collab-node` runs **one plaintext HTTP listener** with strict authentication:
+`collab-node serve` runs one plaintext LAN HTTP listener with strict authentication and one private local Unix-domain control socket for fresh pairing QR requests:
 
 | Listener | Default | Configuration | Serves |
 | --- | --- | --- | --- |
-| Node LAN listener | `0.0.0.0:7443` | `-listen` | `GET /healthz`, `POST /v1/pair`, authenticated `/v1/*`, and `GET /v1/ws` (WebSocket upgrade) |
+| Node LAN listener | `0.0.0.0:7443` | `-listen` (`collab-node serve`) | `GET /healthz`, `POST /v1/pair`, authenticated `/v1/*`, and `GET /v1/ws` (WebSocket upgrade) |
+| Local control socket | `<dataDir>/control.sock` | fixed under `-dataDir` (`serve` and `qr`), data directory mode `0700`, socket mode `0600` | `POST /pairing` only (fresh pairing code and QR data; current OS user only) |
 
 - There is no browser console or separate config listener. **Node Config** runs in the Android app and uses the same authenticated `/v1` API.
-- All traffic is plaintext HTTP/WS. There is no transport encryption, certificate generation, certificate pinning, or HTTPS listener.
-- Common response headers include `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a self-only Content Security Policy.
+- The local control socket is a Unix-domain socket, not a LAN listener. It is accessible only to the current OS user, is never exposed on the LAN, and is not part of `/v1`. It returns only fresh pairing data (`{code,expiresAt,payload,qr}`), never device tokens, provider keys, or Node Config data.
+- All LAN traffic is plaintext HTTP/WS. There is no transport encryption, certificate generation, certificate pinning, or HTTPS listener.
+- Common LAN API response headers include `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a self-only Content Security Policy.
 
 ### Trusted-LAN warning
 
@@ -22,18 +24,47 @@ Node pairing, Node Config, device API requests, bearer tokens, and WebSocket tra
 
 All mutable runtime configuration is stored in SQLite at `<dataDir>/collab.db`; there is no JSON runtime configuration file. Provider API keys are configured only through the Android Node Config `/v1` API, stored AES-GCM encrypted in SQLite, and write-only. The random encryption key is the separate runtime file `<dataDir>/credentials.key` (mode `0600`, not user configuration); a database backup needs that file to restore saved credentials. There are no environment-variable or config-file provider credentials and no `source` field.
 
-### CLI flags
+### CLI subcommands and flags
 
-- `-dataDir`: persistent data directory. Default is `$XDG_DATA_HOME/collab` or `~/.local/share/collab`.
-- `-listen`: node HTTP listen address (default `0.0.0.0:7443`).
-- `-publicOrigin`: bootstrap LAN `http://` public origin used only when creating the SQLite node row on first startup.
-- `-version`: print `collab-node <version>` and exit.
+CLI commands are explicit: there is no implicit `serve` command and no legacy flag alias.
 
-### Startup and terminal QR pairing
+- `collab-node serve [-dataDir DIR] [-listen HOST:PORT] [-publicOrigin URL]` starts the foreground Node service inside that process; this is the systemd `ExecStart` target. It never creates or prints a pairing QR on startup and has no TTY requirement or Enter handler.
+  - `-dataDir`: persistent data directory. Default is `$XDG_DATA_HOME/collab` or `~/.local/share/collab`. `serve` creates/tightens it to mode `0700`.
+  - `-listen`: node HTTP listen address (default `0.0.0.0:7443`).
+  - `-publicOrigin`: bootstrap LAN `http://` public origin used only when creating the SQLite node row on first startup.
+- `collab-node qr [-dataDir DIR]` requests a fresh pairing code/QR from the already-running Node over `<dataDir>/control.sock` using a bounded HTTP timeout, prints the compact Unicode QR, expiry, and pairing instructions to stdout, then exits. `-dataDir` defaults to the same path as `serve`. It does not start, stop, or restart the Node, does not require a TTY, and closing its terminal/window does not affect the Node or its Workers. Errors when the Node is not running or the socket is stale identify the missing/stale control socket and suggest starting `collab-node serve`.
+- `collab-node -version` (or `--version`): print `collab-node <version>` and exit.
+- `collab-node help` / `-h` / `--help`: print concise usage and exit.
 
-Start the node with one command (`./bin/collab-node`, optionally with the flags above). On startup `collab-node` prints a compact Unicode terminal QR code, its expiry, and pairing instructions to stdout. Scan it in the Android app to pair and open **Node Config**; the phone receives a device token once and the node stores only its SHA-256 hash. When stdin is a TTY, press Enter to print a fresh QR code (replacing the previous one-time code) without restarting Workers; non-interactive runs print the QR once.
+### Startup and QR pairing
 
-The QR text is exactly:
+Start the Node service with `collab-node serve`. It binds the LAN listener and the private local control socket, opens SQLite, seeds built-ins, and serves until a signal or fatal listener error; it does **not** create or print a pairing QR on startup.
+
+To pair, run `collab-node qr` as a separate process/terminal while the Node is running. It prints a compact Unicode QR code, its expiry, and pairing instructions to stdout. Scan it in the Android app to pair and open **Node Config**; the phone receives a device token once and the node stores only its SHA-256 hash. Each `qr` request creates a fresh one-time code via `Node.CreatePairingCode` over the local control socket, replacing and invalidating any previous code without restarting Workers. `qr` exits immediately after printing; closing the QR terminal or its window never stops the Node or its Workers.
+
+### Local control socket endpoint
+
+`collab-node serve` serves only this endpoint on the Unix-domain control socket at `<dataDir>/control.sock` (socket mode `0600` inside a data directory mode `0700`):
+
+`POST /pairing`
+
+- No device bearer token is used; access control is the current-user-only Unix socket permissions. No request body is required.
+- Success `200` returns the fresh pairing data from `Node.CreatePairingCode()`:
+
+```json
+{
+  "code": "one-time-code",
+  "expiresAt": "2026-01-01T00:05:00Z",
+  "payload": "{\"v\":1,\"origin\":\"http://192.168.1.20:7443\",\"code\":\"one-time-code\",\"name\":\"Node Name\"}",
+  "qr": "<compact Unicode QR>"
+}
+```
+
+- Errors use the same `{"error":{"code":"...","message":"..."}}` shape: `404 not_found` for other paths, `405 method_not_allowed` for non-POST, and `500 internal_error` if pairing-code creation fails.
+- Calling `POST /pairing` again creates a fresh code and invalidates the previous one; each `collab-node qr` command makes one such request and then exits. This endpoint is never available on LAN `/v1` and never returns device tokens or provider credentials.
+- Socket lifecycle: `serve` binds the control socket before opening/mutating SQLite so a duplicate Node cannot touch a live Node's database. An existing non-socket path is refused and never unlinked. An existing socket is probed with a bounded dial: a live listener causes startup to fail without hijacking it; a stale socket (connection refused after a crash) is removed and replaced. Graceful shutdown stops both LAN and local control listeners, removes only the socket owned by this process, and permits service restart; a crash leaves a stale socket that the next start safely replaces.
+
+The QR payload text is exactly:
 
 ```json
 {"v":1,"origin":"http://192.168.1.20:7443","code":"one-time-code","name":"Node Name"}
@@ -41,9 +72,9 @@ The QR text is exactly:
 
 Field order is `v`, `origin`, `code`, `name`. `origin` is the node `publicOrigin` and is also the base URL for `/v1` and `/v1/ws`. It must match a device listener the phone can reach; changing it does not rebind listeners, and existing paired devices may need to re-pair if the origin or address changed. The QR contains no device token or provider API keys.
 
-- Pairing codes live in node memory only, are single-use, and expire after `limits.pairingCodeTTLSeconds` (default 300 seconds); TTL changes apply to new codes. Printing a fresh QR or restarting the node invalidates the previous code.
-- On first startup the node creates the SQLite settings row with node name = host name (or `collab-node`), default limits, and `publicOrigin` = `-publicOrigin` when supplied, otherwise an auto-derived `http://<LAN IPv4>:<listen-port>` origin.
-- Startup validates settings and seeds built-in Models/Profiles once. Later startups use the stored SQLite settings; `-publicOrigin` only bootstraps first-run settings, and a differing later value is ignored with a log note. Listener flags remain startup flags.
+- Pairing codes live in node memory only, are single-use, and expire after `limits.pairingCodeTTLSeconds` (default 300 seconds); TTL changes apply to new codes. Each `collab-node qr` request, printing a fresh QR, or restarting the node invalidates the previous code.
+- On first `serve` startup the node creates the SQLite settings row with node name = host name (or `collab-node`), default limits, and `publicOrigin` = `-publicOrigin` when supplied, otherwise an auto-derived `http://<LAN IPv4>:<listen-port>` origin.
+- `serve` validates settings and seeds built-in Models/Profiles once. Later startups use the stored SQLite settings; `-publicOrigin` only bootstraps first-run settings, and a differing later value is ignored with a log note. Listener flags remain startup flags.
 
 ### Limits
 

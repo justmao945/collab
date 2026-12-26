@@ -7,20 +7,27 @@ Android app (one Super Agent + Node Config)
   ├─ Director: Kimi K3.1 Pro, fixed Kimi Code endpoints; Director key encrypted on device
   ├─ Node Config: Projects, Models, Profiles, Provider keys, Settings, read-only Devices/Logs
   ├─ Tasks: Workers, steer/abort, progress tracking
-  └─ Node client: terminal QR pairing, Bearer token, plaintext HTTP + WebSocket on trusted LAN
+  └─ Node client: pairing QR from `collab-node qr`, Bearer token, plaintext HTTP + WebSocket on trusted LAN
         │
         ▼
-collab-node (single Go binary; SQLite + runtime credentials.key)
+collab-node serve (background Agent Node service; SQLite + runtime credentials.key)
   ├─ Node listener: http://0.0.0.0:7443 -> /healthz, /v1/*, /v1/ws
+  ├─ Local Unix control socket: <dataDir>/control.sock (0600; dataDir 0700)
+  │    -> POST /pairing only (fresh pairing QR data)
   ├─ SQLite: <dataDir>/collab.db (settings, projects, models, profiles,
   │          encrypted provider credentials, workers, devices, events, logs, meta)
   ├─ Native Worker runtime: supervisor + fixed tools + in-process model/tool loop
   ├─ provider: allowlisted HTTPS Chat Completions + SSE client
   └─ runtime key: <dataDir>/credentials.key (mode 0600, not user configuration)
+
+collab-node qr (separate one-shot CLI client)
+  └─ POST /pairing over <dataDir>/control.sock -> prints fresh QR and exits;
+     its process/window lifetime is independent of the Node and its Workers
 ```
 
-- `collab-node` is the entire Agent Node: one Go binary with an embedded route surface, SQLite persistence, native Worker runtime, and terminal QR pairing. There is no browser console or separate config listener.
-- **Node Config** is part of the Android app and talks to the same authenticated `/v1` API as device operations. The node prints a pairing QR code in the terminal on startup; scanning it in Android pairs the phone and exposes Node Config.
+- `collab-node serve` runs the entire Agent Node as an independent foreground service suitable for systemd: one Go binary with the LAN route surface, SQLite persistence, native Worker runtime, and a private local control socket. It never creates or prints a pairing QR on startup. There is no browser console or separate config listener.
+- `collab-node qr` is a separate one-shot CLI process that asks the running Node for a fresh pairing QR over `<dataDir>/control.sock`, prints it to the terminal, and exits. Closing the QR terminal or its window does not stop or restart the Node or its Workers.
+- **Node Config** is part of the Android app and talks to the same authenticated `/v1` API as device operations. Scanning the QR printed by `collab-node qr` in Android pairs the phone and exposes Node Config.
 
 ## Components
 
@@ -34,7 +41,7 @@ collab-node (single Go binary; SQLite + runtime credentials.key)
 
 ### Agent Node (`node/`)
 
-- `cmd/collab-node`: CLI flags, data-directory and listener setup, current-schema SQLite open, first-run settings bootstrap, built-in seeding, startup Worker reconciliation, provider/supervisor construction, HTTP listener, terminal QR pairing output, signal handling, and graceful shutdown.
+- `cmd/collab-node`: explicit `serve` and `qr` subcommands plus top-level `-version`/help. `serve` handles flags, `0700` data-directory setup, private local control socket binding, current-schema SQLite open, first-run settings bootstrap, built-in seeding, startup Worker reconciliation, provider/supervisor construction, LAN HTTP listener, signal handling, and graceful shutdown of both listeners and Workers. `qr` is a bounded local-control client that prints a fresh QR and exits; neither path has a TTY requirement or Enter handler.
 - `cmd/collab-node-fixture`: test-only in-process fake-provider launcher for Android emulator integration tests (`node/cmd/collab-node-fixture`). It runs the node handler and deterministic fake provider in-process rather than spawning a `collab-node` binary, creates a fixture Project and a one-time pairing QR payload, and never calls a real model provider. Its readiness descriptor contains `origin`, `listen`, `qrPayload`, `pairingExpiresAt`, `nodeName`, `projectId`, `projectRoot`, `profileId`, `modelAlias`, `dataDir`, `fakeProvider`, and `note`.
 - `internal/config`: defaults, listener/origin validation, limits, Project/Model/Profile/Node validation, and built-in defaults.
 - `internal/store`: SQLite persistence, current-only schema creation, seeding, event journal, idempotency, Worker snapshots/history, devices, steers, logs, and encrypted provider credentials.
@@ -42,15 +49,19 @@ collab-node (single Go binary; SQLite + runtime credentials.key)
 - `internal/provider`: code-owned allowlisted provider/model registry, craft-compatible Chat Completions wire conversion, bounded HTTPS/SSE client, cancellation, and credential lookup for the allowlisted providers.
 - `internal/tools`: fixed native tool registry and bounded root-scoped file tools, grep/glob, atomic edit/write, and process-group bash.
 - `internal/agent`: Worker Supervisor and single-threaded runtime, durable steer boundaries, abort, context repair/compaction, activity/result/evidence mapping.
-- `internal/api`: authenticated `/v1` HTTP handlers (Node Config, device operations, Workers, Providers), QR pairing, WebSocket replay, route handling, and log redaction.
+- `internal/api`: authenticated `/v1` HTTP handlers (Node Config, device operations, Workers, Providers), pairing code creation/consumption, QR payload and terminal QR rendering, WebSocket replay, route handling, and log redaction.
+- `internal/control`: private local Unix-domain control socket (`<dataDir>/control.sock`, mode `0600`) serving only `POST /pairing` via `Node.CreatePairingCode`, safe stale/live socket lifecycle, and the bounded-timeout `qr` HTTP client.
 - `internal/fakeprovider`: deterministic test-only `provider.Streamer`; excluded from production builds.
 
-## Listener and route boundary
+## Listeners and route boundaries
 
-- **Node listener**: plaintext HTTP, default `0.0.0.0:7443` (`-listen`). Serves `GET /healthz`, `POST /v1/pair`, authenticated `/v1/*`, and WebSocket `/v1/ws`. There is no separate config listener and no static SPA.
-- All `/v1/*` routes except `POST /v1/pair` require `Authorization: Bearer <deviceToken>`. The same paired device token authenticates Android Node Config and device operations.
-- There is no account, password, login, session, cookie, or API-key header. Access control is the one-time pairing code plus per-device bearer token. Pairing codes are in memory, single-use, and expire.
-- There is no transport encryption or certificate pinning anywhere in the node. The node listener, pairing QR, bearer tokens, Node Config, and WebSocket run over plaintext HTTP/WS and must remain on a trusted LAN only.
+- **Node LAN listener**: plaintext HTTP, default `0.0.0.0:7443` (`-listen`). Serves `GET /healthz`, `POST /v1/pair`, authenticated `/v1/*`, and WebSocket `/v1/ws`. There is no separate config listener and no static SPA.
+- **Local control socket**: Unix-domain socket at `<dataDir>/control.sock`, created by `collab-node serve` with mode `0600` inside a `0700` data directory so only the current OS user can connect. It serves only `POST /pairing`, which calls `Node.CreatePairingCode` and returns fresh pairing data `{code,expiresAt,payload,qr}`. It is not part of `/v1`, is never exposed on the LAN, and exposes no device tokens, provider keys, Node Config, or other Node operations.
+- `collab-node serve` binds the local control socket before opening or mutating SQLite: a live Node's socket makes a duplicate start fail without touching the database, non-socket paths are refused without unlinking, and a stale socket left by a crash is removed only after a bounded probe confirms no live listener (connection refused). Graceful shutdown stops both listeners, removes only the socket owned by this process, and preserves existing Worker interruption semantics; a crash leaves a stale socket that the next start safely replaces.
+- `collab-node qr` connects to `<dataDir>/control.sock` with a bounded HTTP timeout, prints the compact Unicode QR, expiry, and pairing instructions, then exits. Its lifetime is independent of the Node: exiting or closing the QR terminal/window does not stop the Node or its Workers, and each request creates a fresh one-time code that invalidates the previous one.
+- All LAN `/v1/*` routes except `POST /v1/pair` require `Authorization: Bearer <deviceToken>`. The same paired device token authenticates Android Node Config and device operations.
+- There is no account, password, login, session, cookie, or API-key header. Access control on the LAN is the one-time pairing code plus per-device bearer token; local control relies on current-user Unix socket permissions. Pairing codes are in memory, single-use, and expire.
+- There is no transport encryption or certificate pinning anywhere on the LAN. The node listener, pairing QR, bearer tokens, Node Config, and WebSocket run over plaintext HTTP/WS and must remain on a trusted LAN only.
 
 ## Persistence and data model
 
@@ -105,7 +116,7 @@ SQLite (`<dataDir>/collab.db`, WAL mode, single connection serialized by the sto
 ## Security and trust boundaries
 
 - **Trusted LAN only**: node traffic is plaintext HTTP/WS. Bearer tokens and payloads can be observed on the network; there is no transport encryption or pinning. Do not expose the node listener publicly or use untrusted networks.
-- **Authentication boundary**: all `/v1/*` routes except `POST /v1/pair` require the per-device bearer token. There is no account, password, browser console, or config listener. Node Config uses the same authenticated API as device operations.
+- **Authentication boundary**: all LAN `/v1/*` routes except `POST /v1/pair` require the per-device bearer token. There is no account, password, browser console, or config listener. Node Config uses the same authenticated API as device operations. The local Unix control socket is a separate current-user-only boundary (`0700` data directory, `0600` socket) that exposes only fresh pairing code/QR data; it is not proxied to the LAN.
 - **Device boundary**: each device has a random bearer token stored only as a SHA-256 hash; revocation takes effect immediately and closes live WebSocket subscribers. Pairing codes are one-time, short-lived, in memory, and contain no credentials.
 - **Provider credentials**: configured only through Android Node Config `/v1/providers` and stored AES-GCM encrypted in SQLite with the random runtime key `<dataDir>/credentials.key` (mode `0600`, not user configuration). No environment variables or config files provide provider credentials, and there is no `source` field. Saved keys are write-only and never returned by any API or placed in QR codes, events, or logs. Back up `credentials.key` with `collab.db` to restore saved credentials. Raw credential values are removed from surfaced provider errors, and bash child processes receive a filtered environment. This is not a credential sandbox: other processes as the same OS user may read accessible files/memory.
 - **No client-controlled roots or commands**: Project roots and Model definitions are configured through the authenticated `/v1` Node Config API. Device clients only reference configured IDs/models and create Workers/steers with bounded payloads.
@@ -114,15 +125,15 @@ SQLite (`<dataDir>/collab.db`, WAL mode, single connection serialized by the sto
 
 ## Configuration precedence and startup validation
 
-1. Parse flags and validate the node listener address; reject invalid values. There is no config listener.
+1. Parse explicit `serve` flags and validate the node listener address and bootstrap origin; reject invalid values. There is no config listener. Prepare the data directory with mode `0700` and bind the private local control socket (`0600`) before opening SQLite; a live control socket fails startup without touching the database, non-socket paths are refused, and stale sockets are replaced safely.
 2. Open SQLite at the current schema; unsupported older schemas fail startup without deleting the database, and there is no migration compatibility for older data. If existing data is incompatible, use a fresh data directory after backing up live data and re-pair.
 3. Load the settings row. If absent, create it from host defaults, `-publicOrigin` or derived LAN IPv4 origin, and default limits. If present, validate stored settings and ignore a differing `-publicOrigin` with a log note. Stored limits must match the current schema; no normalization/backfill occurs.
 4. Apply limits, seed built-ins once, start a fresh event epoch, reconcile active Workers to `interrupted`.
-5. Construct the native provider/Supervisor; bind the node listener, log startup information, print the compact Unicode terminal pairing QR code (in a TTY, Enter prints a fresh one-time QR without restarting Workers; non-TTY prints once), and serve until signal or fatal listener error.
-6. On exit, gracefully shut down HTTP and all native Workers, then close SQLite.
+5. Construct the native provider/Supervisor; bind the node LAN listener, log startup information (including the local control socket path and `collab-node qr` hint), and serve the LAN and local control listeners until signal or fatal listener error. `serve` never creates or prints a pairing QR on startup.
+6. On exit, gracefully shut down the local control listener (removing the owned socket), gracefully shut down the LAN HTTP listener, shut down all native Workers preserving existing interruption semantics, then close SQLite.
 
 ## Verification strategy
 
-- Go tests cover config/origin/listener validation, current-schema store behavior, seeding/idempotency/startup recovery/events, project read containment, native provider wire/SSE compatibility, truncation rejection and cancellation, root-contained tools and bash cancellation including escaped-pipe wait bounds, Worker loop/steer/abort/queued-start race/context recovery, full authenticated `/v1` API integration (pairing, Node Config, devices, projects, models, profiles, providers, Workers, replay/reset, limits), and single-binary smoke/restart behavior using the compile-time fake provider.
+- Go tests cover config/origin/listener validation, current-schema store behavior, seeding/idempotency/startup recovery/events, project read containment, native provider wire/SSE compatibility, truncation rejection and cancellation, root-contained tools and bash cancellation including escaped-pipe wait bounds, Worker loop/steer/abort/queued-start race/context recovery, full authenticated `/v1` API integration (pairing, Node Config, devices, projects, models, profiles, providers, Workers, replay/reset, limits), local control socket permissions/live-vs-stale/non-socket/cleanup behavior, CLI subcommand and usage errors, fresh QR delivery from a separate client/process, QR-client exit leaving the Node and running Workers unaffected, and single-binary smoke/restart behavior using the compile-time fake provider.
 - Android tests cover QR payload validation, Node Config API payloads, sync, encrypted local storage, and UI behavior; Room v6 uses `fallbackToDestructiveMigration`, so older app databases are recreated on open and local chat, documents, and pairing are lost.
 - No automated test makes real provider/model calls or requires live credentials.

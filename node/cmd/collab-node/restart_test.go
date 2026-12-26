@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"collab/node/internal/config"
+	"collab/node/internal/control"
 	"collab/node/internal/store"
 )
 
@@ -29,6 +31,7 @@ func TestSingleBinaryRestartReconcilesActiveWorkerWithoutReplay(t *testing.T) {
 	seedPairedDevice(t, dataDir, "restart phone", token)
 	deviceHeaders := authHeaders(token)
 	baseArgs := []string{
+		"serve",
 		"-dataDir", dataDir,
 		"-listen", fmt.Sprintf("127.0.0.1:%d", devicePort),
 	}
@@ -38,7 +41,7 @@ func TestSingleBinaryRestartReconcilesActiveWorkerWithoutReplay(t *testing.T) {
 		args := append(append([]string{}, baseArgs...), extra...)
 		cmd, logs, waitCh := startNodeProcess(t, nodeBin, args...)
 		waitHTTPReady(t, deviceBase+"/healthz", 15*time.Second)
-		waitForOutput(t, logs, "Pairing QR expires", 10*time.Second)
+		waitForOutput(t, logs, "local control unix:", 10*time.Second)
 		return cmd, logs, waitCh
 	}
 
@@ -81,8 +84,13 @@ func TestSingleBinaryRestartReconcilesActiveWorkerWithoutReplay(t *testing.T) {
 	if res.status != 201 {
 		t.Fatalf("create project = %d %s", res.status, res.body)
 	}
-	if !strings.Contains(logs.String(), "█") {
-		t.Fatalf("initial terminal pairing QR missing:\n%s", logs.String())
+	for _, forbidden := range []string{"█", "Scan this QR", "Pairing QR expires", "Press Enter"} {
+		if strings.Contains(logs.String(), forbidden) {
+			t.Fatalf("serve output contained %q:\n%s", forbidden, logs.String())
+		}
+	}
+	if _, err := os.Lstat(control.SocketPath(dataDir)); err != nil {
+		t.Fatalf("control socket missing after serve start: %v", err)
 	}
 
 	mkWorker := func(reqID, brief string) string {
@@ -147,6 +155,9 @@ func TestSingleBinaryRestartReconcilesActiveWorkerWithoutReplay(t *testing.T) {
 		t.Fatal("node did not die after SIGKILL")
 	}
 	time.Sleep(150 * time.Millisecond)
+	if info, err := os.Lstat(control.SocketPath(dataDir)); err != nil || info.Mode()&os.ModeSocket == 0 {
+		t.Fatalf("stale control socket missing after SIGKILL: info=%v err=%v", info, err)
+	}
 
 	// Simulate crashes that left unfinished idempotency rows for create,
 	// steer, and abort request IDs. The next Store.Open must clear only these
@@ -214,8 +225,13 @@ func TestSingleBinaryRestartReconcilesActiveWorkerWithoutReplay(t *testing.T) {
 		!strings.Contains(string(res.body), `"id":"designer"`) {
 		t.Fatalf("profiles did not persist across restart: %d %s", res.status, res.body)
 	}
-	if !strings.Contains(logs2.String(), "█") || strings.Contains(logs2.String(), "Press Enter") {
-		t.Fatalf("restart terminal pairing QR output unexpected:\n%s", logs2.String())
+	for _, forbidden := range []string{"█", "Scan this QR", "Pairing QR expires", "Press Enter"} {
+		if strings.Contains(logs2.String(), forbidden) {
+			t.Fatalf("restart serve output contained %q:\n%s", forbidden, logs2.String())
+		}
+	}
+	if info, err := os.Lstat(control.SocketPath(dataDir)); err != nil || info.Mode()&os.ModeSocket == 0 || info.Mode().Perm() != 0o600 {
+		t.Fatalf("control socket after restart/in-place stale replacement = %v err=%v", info, err)
 	}
 
 	// Persistent device token and worker records survive; active worker is
@@ -308,5 +324,8 @@ func TestSingleBinaryRestartReconcilesActiveWorkerWithoutReplay(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatalf("second node did not shut down\nlogs:\n%s", logs2.String())
+	}
+	if _, err := os.Lstat(control.SocketPath(dataDir)); !os.IsNotExist(err) {
+		t.Fatalf("control socket remained after second shutdown: %v", err)
 	}
 }

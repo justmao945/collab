@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,7 @@ import (
 
 	"collab/node/internal/api"
 	"collab/node/internal/config"
+	"collab/node/internal/control"
 	"collab/node/internal/fakeprovider"
 	"collab/node/internal/store"
 )
@@ -27,11 +29,17 @@ func TestSingleBinarySmokeWithFakeProvider(t *testing.T) {
 	nodeBin := buildTestBinaries(t)
 	for _, alias := range []string{"-data-dir", "-deviceListen", "-device-listen", "-public-origin"} {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		out, err := exec.CommandContext(ctx, nodeBin, alias, "x", "-version").CombinedOutput()
+		out, err := exec.CommandContext(ctx, nodeBin, "serve", alias, "x").CombinedOutput()
 		cancel()
 		if err == nil || !strings.Contains(string(out), "flag provided but not defined") {
 			t.Fatalf("removed compatibility alias %s accepted: err=%v out=%s", alias, err, out)
 		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	legacyOut, legacyErr := exec.CommandContext(ctx, nodeBin, "-dataDir", "x").CombinedOutput()
+	cancel()
+	if legacyErr == nil || !strings.Contains(string(legacyOut), "unknown command") {
+		t.Fatalf("legacy implicit serve accepted: err=%v out=%s", legacyErr, legacyOut)
 	}
 	base := t.TempDir()
 	devicePort := freeTCPPort(t, "127.0.0.1")
@@ -44,6 +52,7 @@ func TestSingleBinarySmokeWithFakeProvider(t *testing.T) {
 	deviceHeaders := authHeaders(token)
 
 	args := []string{
+		"serve",
 		"-dataDir", dataDir,
 		"-listen", fmt.Sprintf("127.0.0.1:%d", devicePort),
 		"-publicOrigin", publicOrigin,
@@ -58,17 +67,36 @@ func TestSingleBinarySmokeWithFakeProvider(t *testing.T) {
 	})
 
 	waitHTTPReady(t, deviceBase+"/healthz", 15*time.Second)
-	waitForOutput(t, logs, "Pairing QR expires", 10*time.Second)
+	waitForOutput(t, logs, "local control unix:", 10*time.Second)
 	output := logs.String()
-	if !strings.Contains(output, "Scan this QR with the Collab Android app on the same LAN.") ||
-		!strings.Contains(output, "█") {
-		t.Fatalf("terminal pairing QR missing from startup output:\n%s", output)
-	}
-	if strings.Contains(output, "Press Enter") {
-		t.Fatalf("non-interactive startup advertised Enter refresh:\n%s", output)
+	for _, forbidden := range []string{"█", "Scan this QR", "Pairing QR expires", "Press Enter"} {
+		if strings.Contains(output, forbidden) {
+			t.Fatalf("serve startup output contained %q:\n%s", forbidden, output)
+		}
 	}
 	if strings.Contains(output, token) {
 		t.Fatalf("device token leaked into node output:\n%s", output)
+	}
+	if info, err := os.Lstat(control.SocketPath(dataDir)); err != nil || info.Mode()&os.ModeSocket == 0 || info.Mode().Perm() != 0o600 {
+		t.Fatalf("local control socket = %v err=%v", info, err)
+	}
+
+	qrOut := runNodeCLI(t, nodeBin, "qr", "-dataDir", dataDir)
+	for _, want := range []string{
+		"Scan this QR with the Collab Android app on the same LAN.",
+		"Pairing QR expires",
+		"█",
+	} {
+		if !strings.Contains(qrOut, want) {
+			t.Fatalf("qr output missing %q:\n%s", want, qrOut)
+		}
+	}
+	if strings.Contains(qrOut, "Press Enter") || strings.Contains(qrOut, token) {
+		t.Fatalf("qr output advertised Enter or leaked token:\n%s", qrOut)
+	}
+	qrOut2 := runNodeCLI(t, nodeBin, "qr", "-dataDir", dataDir)
+	if qrOut == qrOut2 {
+		t.Fatalf("qr command did not print a fresh QR:\n%s", qrOut)
 	}
 
 	// The single listener serves only /healthz, /v1/pair, and /v1/*.
@@ -193,6 +221,9 @@ func TestSingleBinarySmokeWithFakeProvider(t *testing.T) {
 	if err := freePortError(t, "127.0.0.1", devicePort); err != nil {
 		t.Fatalf("device port leaked after shutdown: %v", err)
 	}
+	if _, err := os.Lstat(control.SocketPath(dataDir)); !os.IsNotExist(err) {
+		t.Fatalf("control socket remained after shutdown: %v", err)
+	}
 }
 
 func TestTerminalPairingOutputPairAndDeviceCRUD(t *testing.T) {
@@ -260,7 +291,7 @@ func TestTerminalPairingOutputPairAndDeviceCRUD(t *testing.T) {
 		t.Fatal(err)
 	}
 	var firstOut bytes.Buffer
-	printPairingOutput(&firstOut, first, false)
+	printPairingOutput(&firstOut, first)
 	if !strings.Contains(firstOut.String(), "Pairing QR expires") || !strings.Contains(firstOut.String(), "█") ||
 		!strings.Contains(firstOut.String(), "Scan this QR with the Collab Android app on the same LAN.") {
 		t.Fatalf("terminal pairing output = %q", firstOut.String())
@@ -279,7 +310,7 @@ func TestTerminalPairingOutputPairAndDeviceCRUD(t *testing.T) {
 		t.Fatal(err)
 	}
 	var secondOut bytes.Buffer
-	printPairingOutput(&secondOut, second, false)
+	printPairingOutput(&secondOut, second)
 	if !strings.Contains(secondOut.String(), "█") || second.Code == first.Code {
 		t.Fatalf("refreshed terminal output = %q", secondOut.String())
 	}

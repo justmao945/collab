@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -103,7 +104,7 @@ func authHeaders(token string) map[string]string {
 
 // seedPairedDevice writes one active device token hash before the binary
 // starts, so binary smoke tests can exercise authenticated /v1 routes without
-// needing to decode the terminal QR code.
+// needing to decode a pairing QR code.
 func seedPairedDevice(t *testing.T, dataDir, name, token string) {
 	t.Helper()
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
@@ -160,6 +161,17 @@ func decodeBody[T any](t *testing.T, raw []byte) T {
 		t.Fatalf("decode body %s: %v", raw, err)
 	}
 	return out
+}
+
+func runNodeCLI(t *testing.T, nodeBin string, args ...string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, nodeBin, args...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("collab-node %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	return string(out)
 }
 
 func freePortError(t *testing.T, host string, port int) error {

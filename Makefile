@@ -19,9 +19,10 @@ gofmt:
 		echo "gofmt needed:"; echo "$$unformatted"; exit 1; \
 	fi
 
-# Run the fake-provider single-binary smoke and terminal pairing/CRUD tests.
+# Run the fake-provider single-binary smoke, CLI/QR, local control socket,
+# restart, and pairing/CRUD tests.
 smoke: build
-	cd node && go test -count=1 ./cmd/collab-node -run 'TestSingleBinarySmokeWithFakeProvider|TestTerminalPairingOutputPairAndDeviceCRUD'
+	cd node && go test -count=1 ./cmd/collab-node -run 'Test(CLIUsageAndErrors|QRWithoutRunningNode|ServeAndQRProcessLifecycle|SingleBinarySmokeWithFakeProvider|SingleBinaryRestartReconcilesActiveWorkerWithoutReplay|TerminalPairingOutputPairAndDeviceCRUD)'
 
 clean:
 	rm -f $(BIN)
