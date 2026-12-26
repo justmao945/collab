@@ -1,0 +1,164 @@
+// Package agent implements the in-process native Worker runtime. A Supervisor
+// owns one goroutine per active Worker; each Worker runs a single-threaded
+// model/tool loop and persists public state through the SQLite store.
+package agent
+
+import (
+	"context"
+	"errors"
+	"sync"
+
+	"collab/node/internal/config"
+	"collab/node/internal/model"
+	"collab/node/internal/provider"
+	"collab/node/internal/store"
+)
+
+// ErrNotRunning means the Worker is not currently accepting steer commands.
+var ErrNotRunning = errors.New("worker is not running")
+
+// Supervisor owns all native Worker runtimes for one node process.
+type Supervisor struct {
+	st       *store.Store
+	streamer provider.Streamer
+	settings func() config.Settings
+	logf     func(level, source, message string)
+
+	mu       sync.Mutex
+	workers  map[string]*workerRuntime
+	shutting bool
+
+	// beforeStartHook is a test-only barrier invoked at the top of the Worker
+	// goroutine before the queued->running transition.
+	beforeStartHook func()
+}
+
+// NewSupervisor constructs the native runtime supervisor.
+func NewSupervisor(st *store.Store, streamer provider.Streamer, settings func() config.Settings, logf func(level, source, message string)) *Supervisor {
+	if logf == nil {
+		logf = func(string, string, string) {}
+	}
+	if settings == nil {
+		settings = func() config.Settings { return config.Settings{Limits: config.DefaultLimits()} }
+	}
+	return &Supervisor{
+		st:       st,
+		streamer: streamer,
+		settings: settings,
+		logf:     logf,
+		workers:  map[string]*workerRuntime{},
+	}
+}
+
+// Start launches a newly created queued Worker asynchronously. Repeated calls
+// for the same Worker are ignored.
+func (s *Supervisor) Start(workerID string) {
+	// Registration and the queued check are one critical section with Abort:
+	// an immediate abort either sees this runtime or cancels the queued row
+	// before Start can register it.
+	s.mu.Lock()
+	if s.shutting {
+		s.mu.Unlock()
+		return
+	}
+	if _, ok := s.workers[workerID]; ok {
+		s.mu.Unlock()
+		return
+	}
+	rec, err := s.st.GetWorker(workerID)
+	if err != nil {
+		s.mu.Unlock()
+		s.logf("error", "worker", "load worker for start: "+err.Error())
+		return
+	}
+	if rec.Status != "queued" {
+		s.mu.Unlock()
+		return
+	}
+	run := newWorkerRuntime(s, rec)
+	s.workers[workerID] = run
+	s.mu.Unlock()
+
+	go func() {
+		run.run()
+		s.mu.Lock()
+		if s.workers[workerID] == run {
+			delete(s.workers, workerID)
+		}
+		s.mu.Unlock()
+	}()
+}
+
+// Steer accepts a native steer while the Worker is running (Node Config path, no
+// HTTP idempotency record). Acceptance is durable but application occurs only
+// at a safe model boundary.
+func (s *Supervisor) Steer(ctx context.Context, workerID, requestID, message string) (model.Worker, error) {
+	s.mu.Lock()
+	run := s.workers[workerID]
+	s.mu.Unlock()
+	if run == nil {
+		return model.Worker{}, ErrNotRunning
+	}
+	return run.steer(ctx, requestID, message)
+}
+
+// SteerIdempotent accepts a device steer and atomically persists its accepted
+// event, HTTP 200 response, and idempotency completion.
+func (s *Supervisor) SteerIdempotent(ctx context.Context, workerID, requestID, message string) (model.Worker, []byte, error) {
+	s.mu.Lock()
+	run := s.workers[workerID]
+	s.mu.Unlock()
+	if run == nil {
+		return model.Worker{}, nil, ErrNotRunning
+	}
+	return run.steerIdempotent(ctx, requestID, message)
+}
+
+// Abort stops active HTTP/tool work for a Worker. Terminal Workers return
+// their current snapshot unchanged.
+func (s *Supervisor) Abort(ctx context.Context, workerID string) (model.Worker, error) {
+	s.mu.Lock()
+	run := s.workers[workerID]
+	if run == nil {
+		// Keep the supervisor lock across the no-runtime fallback so Start
+		// cannot register a runtime between this check and the conditional
+		// queued cancellation.
+		worker, applied, err := s.st.CancelQueuedWorker(workerID)
+		s.mu.Unlock()
+		if err != nil {
+			return model.Worker{}, err
+		}
+		if applied {
+			return worker, nil
+		}
+		switch worker.Status {
+		case "running":
+			return model.Worker{}, ErrNotRunning
+		default:
+			return worker, nil
+		}
+	}
+	s.mu.Unlock()
+	return run.abort(ctx)
+}
+
+// Shutdown cancels every active Worker, marks active rows interrupted, kills
+// tool process groups through their contexts, and waits for runtimes to exit.
+func (s *Supervisor) Shutdown() {
+	s.mu.Lock()
+	s.shutting = true
+	active := make([]*workerRuntime, 0, len(s.workers))
+	for _, run := range s.workers {
+		active = append(active, run)
+	}
+	s.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, run := range active {
+		wg.Add(1)
+		go func(run *workerRuntime) {
+			defer wg.Done()
+			run.shutdown()
+		}(run)
+	}
+	wg.Wait()
+}

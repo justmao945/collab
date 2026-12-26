@@ -156,7 +156,7 @@ fun TasksScreen(
                     Spacer(Modifier.height(2.dp))
                     SectionTitle(stringResource(R.string.workers_section_title))
                 }
-                if (state.pairedServer == null) {
+                if (state.pairedNode == null) {
                     item(key = "workers_unpaired") {
                         BannerMessage(
                             text = stringResource(R.string.worker_unpaired_hint),
@@ -673,7 +673,7 @@ fun WorkerDetailScreen(
                         .fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (state.pairedServer == null) {
+                    if (state.pairedNode == null) {
                         BannerMessage(
                             text = stringResource(R.string.worker_unpaired_hint),
                             isError = false,

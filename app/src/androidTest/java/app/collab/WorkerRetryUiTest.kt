@@ -62,13 +62,13 @@ class WorkerRetryUiTest {
 
     @Test
     fun steerAndAbortRetriesReuseRequestIdsAndEditingStartsNewIntent() {
-        val gateway = FakeUiServerGateway().apply {
+        val gateway = FakeUiNodeGateway().apply {
             workers = listOf(worker)
         }
         assertTrue(runBlocking { app.container.resetForTests(gateway, FakeUiKimiGateway()) })
         runBlocking {
             app.container.stores!!.cache.replaceWorkers(listOf(worker))
-            app.container.stores!!.cache.savePaired(CollabTestSupport.pairedServer())
+            app.container.stores!!.cache.savePaired(CollabTestSupport.pairedNode())
         }
         val launched = ActivityScenario.launch(MainActivity::class.java)
         scenario = launched

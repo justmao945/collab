@@ -4,7 +4,7 @@ import app.collab.data.ChatStore
 import app.collab.data.DocumentConflictException
 import app.collab.data.DocumentNotFoundException
 import app.collab.data.DocumentStore
-import app.collab.data.ServerDataStore
+import app.collab.data.NodeDataStore
 import app.collab.data.SettingsStore
 import app.collab.data.TodoStore
 import app.collab.data.mergeMutationWorker
@@ -19,10 +19,10 @@ import app.collab.model.ProfileWriteRequest
 import app.collab.model.ToolSpec
 import app.collab.model.WorkerCreateRequest
 import app.collab.model.WorkerSnapshot
-import app.collab.net.ServerConnection
-import app.collab.net.ServerException
-import app.collab.net.ServerGateway
-import app.collab.net.ServerTransportException
+import app.collab.net.NodeConnection
+import app.collab.net.NodeException
+import app.collab.net.NodeGateway
+import app.collab.net.NodeTransportException
 import app.collab.net.KimiGateway
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
@@ -41,7 +41,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 
 private class MissingApiKeyException : Exception("No Kimi Code API key is saved.")
-private class MissingPairingException : Exception("No collab server is paired.")
+private class MissingPairingException : Exception("No Agent Node is paired.")
 
 /**
  * Strict allowlisted native Director tools. Every result is a JSON object string; failures are
@@ -52,8 +52,8 @@ class DirectorTools(
     private val todos: TodoStore,
     private val documents: DocumentStore,
     private val settings: SettingsStore,
-    private val cache: ServerDataStore,
-    private val gateway: ServerGateway,
+    private val cache: NodeDataStore,
+    private val gateway: NodeGateway,
     private val kimi: KimiGateway,
     private val chat: ChatStore,
     private val clock: () -> Long = System::currentTimeMillis,
@@ -167,12 +167,12 @@ class DirectorTools(
         ),
         ToolSpec(
             name = "project_list",
-            description = "List projects available on the paired collab server.",
+            description = "List projects available on the paired Agent Node.",
             parameters = objectSchema(buildJsonObject {}, emptyList()),
         ),
         ToolSpec(
             name = "project_read",
-            description = "Read a directory listing or a line range of a project file through the paired server.",
+            description = "Read a directory listing or a line range of a project file through the paired Agent Node.",
             parameters = objectSchema(
                 properties = buildJsonObject {
                     put("projectId", stringProp("Project id."))
@@ -185,12 +185,12 @@ class DirectorTools(
         ),
         ToolSpec(
             name = "worker_profile_list",
-            description = "List child agent profiles from the paired server.",
+            description = "List child agent profiles from the paired Agent Node.",
             parameters = objectSchema(buildJsonObject {}, emptyList()),
         ),
         ToolSpec(
             name = "delegate_task",
-            description = "Create a child agent worker on the paired server for a project and profile.",
+            description = "Create a child agent worker on the paired Agent Node for a project and profile.",
             parameters = objectSchema(
                 properties = buildJsonObject {
                     put("projectId", stringProp("Project id."))
@@ -204,7 +204,7 @@ class DirectorTools(
         ),
         ToolSpec(
             name = "task_status",
-            description = "Get the current worker snapshot from the paired server.",
+            description = "Get the current worker snapshot from the paired Agent Node.",
             parameters = objectSchema(
                 properties = buildJsonObject { put("workerId", stringProp("Worker id.")) },
                 required = listOf("workerId"),
@@ -220,7 +220,7 @@ class DirectorTools(
         ),
         ToolSpec(
             name = "task_steer",
-            description = "Send a steering message to a running worker (native server steer).",
+            description = "Send a steering message to a running worker (native Agent Node steer).",
             parameters = objectSchema(
                 properties = buildJsonObject {
                     put("workerId", stringProp("Worker id."))
@@ -231,7 +231,7 @@ class DirectorTools(
         ),
         ToolSpec(
             name = "task_cancel",
-            description = "Abort a worker through the paired server.",
+            description = "Abort a worker through the paired Agent Node.",
             parameters = objectSchema(
                 properties = buildJsonObject { put("workerId", stringProp("Worker id.")) },
                 required = listOf("workerId"),
@@ -288,10 +288,10 @@ class DirectorTools(
             error("kimi_error", e.message ?: "Kimi error")
         } catch (e: KimiSchemaException) {
             error("kimi_error", e.message ?: "Kimi schema error")
-        } catch (e: ServerException) {
-            error(e.code ?: "server_error", e.message)
-        } catch (e: ServerTransportException) {
-            error("server_transport_error", e.message ?: "Server transport error")
+        } catch (e: NodeException) {
+            error(e.code ?: "node_error", e.message)
+        } catch (e: NodeTransportException) {
+            error("node_transport_error", e.message ?: "Agent Node transport error")
         } catch (e: IllegalArgumentException) {
             error("invalid_arguments", e.message ?: "Invalid tool arguments.")
         } catch (e: Exception) {
@@ -612,11 +612,11 @@ class DirectorTools(
     private suspend fun apiKey(): String =
         settings.readApiKey()?.takeIf { it.isNotBlank() } ?: throw MissingApiKeyException()
 
-    private suspend fun connection(): ServerConnection {
+    private suspend fun connection(): NodeConnection {
         val paired = cache.getPaired() ?: throw MissingPairingException()
-        return ServerConnection(
+        return NodeConnection(
             origin = paired.origin,
-            serverName = paired.serverName,
+            nodeName = paired.nodeName,
             deviceId = paired.deviceId,
             token = paired.token,
         )

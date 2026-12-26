@@ -20,7 +20,7 @@ enum class TaskCancelDecision { CONFIRMED, DECLINED }
 /**
  * Native confirmation bridge for model-initiated worker cancellation. The Director tool call
  * suspends here; only an explicit user confirm returns CONFIRMED and allows the abort request.
- * Declining, dismissing the dialog, or cancelling the coroutine never reaches the server abort.
+ * Declining, dismissing the dialog, or cancelling the coroutine never reaches the Agent Node abort.
  */
 interface TaskCancelConfirmation {
     suspend fun request(worker: WorkerSnapshot): TaskCancelDecision

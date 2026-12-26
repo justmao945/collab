@@ -40,7 +40,7 @@ class EncryptedDatabaseTest {
 
     @Test
     fun databaseIsSqlCipherEncryptedPersistsAcrossReopenAndEnforcesDocumentVersions() {
-        assertTrue(runBlocking { app.container.resetForTests(FakeUiServerGateway(), FakeUiKimiGateway()) })
+        assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), FakeUiKimiGateway()) })
         val stores = app.container.stores!!
         val dbFile = app.getDatabasePath("collab.db")
         assertTrue(dbFile.isFile)
@@ -67,7 +67,7 @@ class EncryptedDatabaseTest {
             assertTrue(conflict is DocumentConflictException)
             assertEquals(listOf(2, 1), stores.documents.versions(doc.id).map { it.version })
             stores.settings.saveApiKey("super-secret-kimi-api-key")
-            stores.cache.replaceProjects(listOf(ProjectInfo("p1", "Project One", true)))
+            stores.cache.replaceProjects(listOf(ProjectInfo("p1", "Project One")))
             stores.cache.replaceModels(
                 listOf(ModelInfo("kimi", "Kimi K2", "kimi", "k2", listOf("low", "high"), "high")),
             )
@@ -105,12 +105,12 @@ class EncryptedDatabaseTest {
                     ),
                 ),
             )
-            stores.cache.savePaired(CollabTestSupport.pairedServer())
+            stores.cache.savePaired(CollabTestSupport.pairedNode())
         }
-        // Keep the fake server's authoritative snapshot aligned with what was seeded so the
+        // Keep the fake Agent Node's authoritative snapshot aligned with what was seeded so the
         // post-reopen background sync cannot replace the cached snapshots with empty lists.
-        (app.container.serverGateway as FakeUiServerGateway).apply {
-            projects = listOf(ProjectInfo("p1", "Project One", true))
+        (app.container.nodeGateway as FakeUiNodeGateway).apply {
+            projects = listOf(ProjectInfo("p1", "Project One"))
             models = listOf(ModelInfo("kimi", "Kimi K2", "kimi", "k2", listOf("low", "high"), "high"))
             profiles = listOf(
                 ChildProfile(
@@ -176,10 +176,10 @@ class EncryptedDatabaseTest {
         val passphraseBytes = passphraseFile.readBytes()
         assertFalse(String(passphraseBytes, Charsets.ISO_8859_1).contains("SQLite"))
 
-        // Schema version is explicit and exported migrations remain versioned (Room version 4).
+        // One current encrypted schema is explicit and exported (Room version 6).
         app.container.database!!.openHelper.readableDatabase.query("PRAGMA user_version").use { cursor ->
             assertTrue(cursor.moveToFirst())
-            assertEquals(4, cursor.getInt(0))
+            assertEquals(6, cursor.getInt(0))
         }
 
         // Close and reopen with the Keystore-wrapped passphrase; all encrypted data persists.
@@ -203,7 +203,7 @@ class EncryptedDatabaseTest {
             assertEquals("Secret worker brief", worker.brief)
             assertEquals("Finished", worker.result)
             assertEquals(listOf("a.kt"), worker.changedPaths)
-            assertEquals(CollabTestSupport.pairedServer(), reopened.cache.getPaired())
+            assertEquals(CollabTestSupport.pairedNode(), reopened.cache.getPaired())
         }
 
         // Context checkpoint + tail survive process death and repair incomplete tool calls.
@@ -260,7 +260,7 @@ class EncryptedDatabaseTest {
 
     @Test
     fun workerListOrdinalPersistsSameMillisecondOrderAcrossEventsAndRestart() {
-        assertTrue(runBlocking { app.container.resetForTests(FakeUiServerGateway(), FakeUiKimiGateway()) })
+        assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), FakeUiKimiGateway()) })
         val stores = app.container.stores!!
         val first = WorkerSnapshot(
             id = "w-z",
@@ -337,7 +337,7 @@ class EncryptedDatabaseTest {
 
     @Test
     fun corruptedPassphraseFailsClosedAndExplicitResetClearsOnlyNativeCollabData() {
-        assertTrue(runBlocking { app.container.resetForTests(FakeUiServerGateway(), FakeUiKimiGateway()) })
+        assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), FakeUiKimiGateway()) })
         val dbFile = app.getDatabasePath("collab.db")
         val passphraseFile = File(app.filesDir, "collab_db_passphrase.enc")
         runBlocking {
@@ -353,7 +353,7 @@ class EncryptedDatabaseTest {
             )
             stores.todos.add("Reset me")
             stores.documents.create("Doc", "Reset doc")
-            stores.cache.savePaired(CollabTestSupport.pairedServer())
+            stores.cache.savePaired(CollabTestSupport.pairedNode())
         }
         runBlocking { app.container.closeForTests() }
         assertTrue(passphraseFile.isFile)
@@ -396,7 +396,7 @@ class EncryptedDatabaseTest {
 
     @Test
     fun plaintextDatabaseFileRejectedWhenPassphraseIsValid() {
-        assertTrue(runBlocking { app.container.resetForTests(FakeUiServerGateway(), FakeUiKimiGateway()) })
+        assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), FakeUiKimiGateway()) })
         val dbFile = app.getDatabasePath("collab.db")
         runBlocking { app.container.closeForTests() }
         // Replace the encrypted database with an unencrypted SQLite header file.

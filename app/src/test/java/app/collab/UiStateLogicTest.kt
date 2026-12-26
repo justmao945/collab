@@ -39,7 +39,7 @@ class UiStateLogicTest {
 
     @Test
     fun workersStayInAuthoritativeCreationOrderRegardlessOfStatusOrTimestamps() {
-        // Order is authoritative server/cache order, including same-millisecond timestamps where
+        // Order is authoritative Agent Node/cache order, including same-millisecond timestamps where
         // id order may differ from nanosecond creation order; status updates never reorder.
         val workers = listOf(
             WorkerSnapshot(id = "z", status = "idle", createdAt = 1000, updatedAt = 2000),
@@ -93,7 +93,17 @@ class UiStateLogicTest {
             AppRoute.ChildAgents,
             AppRoute.ChildProfileEdit(null),
             AppRoute.ChildProfileEdit("p1"),
-            AppRoute.Server,
+            AppRoute.Node,
+            AppRoute.NodeProjects,
+            AppRoute.NodeProjectEdit(null),
+            AppRoute.NodeProjectEdit("p1"),
+            AppRoute.NodeModels,
+            AppRoute.NodeModelEdit(null),
+            AppRoute.NodeModelEdit("m1"),
+            AppRoute.NodeProviders,
+            AppRoute.NodeConfig,
+            AppRoute.NodeDevices,
+            AppRoute.NodeLogs,
             AppRoute.PairScanner,
         )
         for (route in routes) {
@@ -110,8 +120,18 @@ class UiStateLogicTest {
         assertEquals(AppRoute.Settings, RouteCodec.parent(AppRoute.Agent))
         assertEquals(AppRoute.Agent, RouteCodec.parent(AppRoute.ChildAgents))
         assertEquals(AppRoute.ChildAgents, RouteCodec.parent(AppRoute.ChildProfileEdit(null)))
-        assertEquals(AppRoute.Settings, RouteCodec.parent(AppRoute.Server))
-        assertEquals(AppRoute.Server, RouteCodec.parent(AppRoute.PairScanner))
+        assertEquals(AppRoute.Settings, RouteCodec.parent(AppRoute.Node))
+        assertEquals(AppRoute.Node, RouteCodec.parent(AppRoute.NodeProjects))
+        assertEquals(AppRoute.NodeProjects, RouteCodec.parent(AppRoute.NodeProjectEdit(null)))
+        assertEquals(AppRoute.NodeProjects, RouteCodec.parent(AppRoute.NodeProjectEdit("p1")))
+        assertEquals(AppRoute.Node, RouteCodec.parent(AppRoute.NodeModels))
+        assertEquals(AppRoute.NodeModels, RouteCodec.parent(AppRoute.NodeModelEdit(null)))
+        assertEquals(AppRoute.NodeModels, RouteCodec.parent(AppRoute.NodeModelEdit("m1")))
+        assertEquals(AppRoute.Node, RouteCodec.parent(AppRoute.NodeProviders))
+        assertEquals(AppRoute.Node, RouteCodec.parent(AppRoute.NodeConfig))
+        assertEquals(AppRoute.Node, RouteCodec.parent(AppRoute.NodeDevices))
+        assertEquals(AppRoute.Node, RouteCodec.parent(AppRoute.NodeLogs))
+        assertEquals(AppRoute.Node, RouteCodec.parent(AppRoute.PairScanner))
         assertEquals(AppRoute.Chat, RouteCodec.decode("unknown-route"))
     }
 

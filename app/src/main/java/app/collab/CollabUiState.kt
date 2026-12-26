@@ -9,7 +9,13 @@ import app.collab.director.PendingTaskCancelRequest
 import app.collab.model.AgentSettings
 import app.collab.model.ChildProfile
 import app.collab.model.ModelInfo
-import app.collab.model.PairedServer
+import app.collab.model.NodeDevice
+import app.collab.model.NodeLogEntry
+import app.collab.model.NodeModel
+import app.collab.model.NodeProvider
+import app.collab.model.NodeSettings
+import app.collab.model.PairedNode
+import app.collab.model.ProjectDetail
 import app.collab.model.ProjectInfo
 import app.collab.model.WorkerSnapshot
 import app.collab.model.STATUS_RUNNING
@@ -27,7 +33,15 @@ sealed interface AppRoute {
     data object Agent : AppRoute
     data object ChildAgents : AppRoute
     data class ChildProfileEdit(val profileId: String?) : AppRoute
-    data object Server : AppRoute
+    data object Node : AppRoute
+    data object NodeProjects : AppRoute
+    data class NodeProjectEdit(val projectId: String?) : AppRoute
+    data object NodeModels : AppRoute
+    data class NodeModelEdit(val alias: String?) : AppRoute
+    data object NodeProviders : AppRoute
+    data object NodeConfig : AppRoute
+    data object NodeDevices : AppRoute
+    data object NodeLogs : AppRoute
     data object PairScanner : AppRoute
 }
 
@@ -44,7 +58,15 @@ object RouteCodec {
         AppRoute.Agent -> "settings:agent"
         AppRoute.ChildAgents -> "settings:agents"
         is AppRoute.ChildProfileEdit -> "settings:agent-edit:${route.profileId.orEmpty()}"
-        AppRoute.Server -> "settings:server"
+        AppRoute.Node -> "settings:node"
+        AppRoute.NodeProjects -> "settings:node-projects"
+        is AppRoute.NodeProjectEdit -> "settings:node-project:${route.projectId.orEmpty()}"
+        AppRoute.NodeModels -> "settings:node-models"
+        is AppRoute.NodeModelEdit -> "settings:node-model:${route.alias.orEmpty()}"
+        AppRoute.NodeProviders -> "settings:node-providers"
+        AppRoute.NodeConfig -> "settings:node-config"
+        AppRoute.NodeDevices -> "settings:node-devices"
+        AppRoute.NodeLogs -> "settings:node-logs"
         AppRoute.PairScanner -> "pair"
     }
 
@@ -65,7 +87,19 @@ object RouteCodec {
             raw.startsWith("settings:agent-edit:") -> AppRoute.ChildProfileEdit(
                 raw.removePrefix("settings:agent-edit:").takeIf { it.isNotEmpty() },
             )
-            raw == "settings:server" -> AppRoute.Server
+            raw == "settings:node" -> AppRoute.Node
+            raw == "settings:node-projects" -> AppRoute.NodeProjects
+            raw.startsWith("settings:node-project:") -> AppRoute.NodeProjectEdit(
+                raw.removePrefix("settings:node-project:").takeIf { it.isNotEmpty() },
+            )
+            raw == "settings:node-models" -> AppRoute.NodeModels
+            raw.startsWith("settings:node-model:") -> AppRoute.NodeModelEdit(
+                raw.removePrefix("settings:node-model:").takeIf { it.isNotEmpty() },
+            )
+            raw == "settings:node-providers" -> AppRoute.NodeProviders
+            raw == "settings:node-config" -> AppRoute.NodeConfig
+            raw == "settings:node-devices" -> AppRoute.NodeDevices
+            raw == "settings:node-logs" -> AppRoute.NodeLogs
             raw == "pair" -> AppRoute.PairScanner
             else -> AppRoute.Chat
         }
@@ -87,8 +121,16 @@ object RouteCodec {
         AppRoute.Agent -> AppRoute.Settings
         AppRoute.ChildAgents -> AppRoute.Agent
         is AppRoute.ChildProfileEdit -> AppRoute.ChildAgents
-        AppRoute.Server -> AppRoute.Settings
-        AppRoute.PairScanner -> AppRoute.Server
+        AppRoute.Node -> AppRoute.Settings
+        AppRoute.NodeProjects -> AppRoute.Node
+        is AppRoute.NodeProjectEdit -> AppRoute.NodeProjects
+        AppRoute.NodeModels -> AppRoute.Node
+        is AppRoute.NodeModelEdit -> AppRoute.NodeModels
+        AppRoute.NodeProviders -> AppRoute.Node
+        AppRoute.NodeConfig -> AppRoute.Node
+        AppRoute.NodeDevices -> AppRoute.Node
+        AppRoute.NodeLogs -> AppRoute.Node
+        AppRoute.PairScanner -> AppRoute.Node
     }
 }
 
@@ -127,7 +169,7 @@ object UiLogic {
         workers.count { it.status == STATUS_RUNNING }
 
     /**
-     * Workers arrive in the server's immutable creation/list order (persisted by cache ordinal).
+     * Workers arrive in the Agent Node's immutable creation/list order (persisted by cache ordinal).
      * Never re-sort by millisecond timestamps or ids: same-millisecond workers must keep their
      * authoritative order through snapshots, events, Room and UI.
      */
@@ -216,7 +258,19 @@ data class CollabUiState(
     val profiles: List<ChildProfile> = emptyList(),
     val models: List<ModelInfo> = emptyList(),
     val projects: List<ProjectInfo> = emptyList(),
-    val pairedServer: PairedServer? = null,
+    val pairedNode: PairedNode? = null,
+    val nodeSettings: NodeSettings? = null,
+    val nodeSettingsLoading: Boolean = false,
+    val nodeProjects: List<ProjectDetail> = emptyList(),
+    val nodeProjectsLoading: Boolean = false,
+    val nodeModels: List<NodeModel> = emptyList(),
+    val nodeModelsLoading: Boolean = false,
+    val nodeProviders: List<NodeProvider> = emptyList(),
+    val nodeProvidersLoading: Boolean = false,
+    val nodeDevices: List<NodeDevice> = emptyList(),
+    val nodeDevicesLoading: Boolean = false,
+    val nodeLogs: List<NodeLogEntry> = emptyList(),
+    val nodeLogsLoading: Boolean = false,
     val syncStatus: SyncStatus = SyncStatus(),
     val syncCursor: SyncCursor = SyncCursor(),
     val agentSettings: AgentSettings = AgentSettings(),

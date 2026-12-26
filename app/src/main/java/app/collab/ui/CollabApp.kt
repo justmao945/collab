@@ -132,7 +132,23 @@ fun CollabApp(viewModel: CollabViewModel) {
                         state = state,
                         viewModel = viewModel,
                     )
-                    AppRoute.Server -> ServerSettingsScreen(state = state, viewModel = viewModel)
+                    AppRoute.Node -> NodeSettingsScreen(state = state, viewModel = viewModel)
+                    AppRoute.NodeProjects -> NodeProjectsScreen(state = state, viewModel = viewModel)
+                    is AppRoute.NodeProjectEdit -> NodeProjectEditScreen(
+                        projectId = route.projectId,
+                        state = state,
+                        viewModel = viewModel,
+                    )
+                    AppRoute.NodeModels -> NodeModelsScreen(state = state, viewModel = viewModel)
+                    is AppRoute.NodeModelEdit -> NodeModelEditScreen(
+                        alias = route.alias,
+                        state = state,
+                        viewModel = viewModel,
+                    )
+                    AppRoute.NodeProviders -> NodeProvidersScreen(state = state, viewModel = viewModel)
+                    AppRoute.NodeConfig -> NodeConfigScreen(state = state, viewModel = viewModel)
+                    AppRoute.NodeDevices -> NodeDevicesScreen(state = state, viewModel = viewModel)
+                    AppRoute.NodeLogs -> NodeLogsScreen(state = state, viewModel = viewModel)
                     AppRoute.PairScanner -> PairScannerScreen(state = state, viewModel = viewModel)
                 }
             }

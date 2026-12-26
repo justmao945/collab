@@ -2,8 +2,8 @@ package app.collab.director
 
 import app.collab.FakeDocumentDao
 import app.collab.FakePendingPromptDao
-import app.collab.FakeServerDataStore
-import app.collab.FakeServerGateway
+import app.collab.FakeNodeDataStore
+import app.collab.FakeNodeGateway
 import app.collab.FakeSettingsDao
 import app.collab.FakeTimelineDao
 import app.collab.FakeTodoDao
@@ -28,7 +28,7 @@ import app.collab.model.KimiDelta
 import app.collab.model.KimiToolCall
 import app.collab.model.ModelMessage
 import app.collab.model.ModelToolCall
-import app.collab.model.PairedServer
+import app.collab.model.PairedNode
 import app.collab.model.TokenUsage
 import app.collab.model.ToolSpec
 import app.collab.model.WorkerSnapshot
@@ -78,8 +78,8 @@ class DirectorEngineTest {
             val documentDao = FakeDocumentDao()
             val documents = DocumentStore(documentDao, InlineTestRunner) { 100L }
             val todos = TodoStore(FakeTodoDao()) { 100L }
-            val serverData = FakeServerDataStore(paired = null)
-            val serverGateway = FakeServerGateway()
+            val nodeData = FakeNodeDataStore(paired = null)
+            val nodeGateway = FakeNodeGateway()
             val kimi = ScriptedKimiGateway(
                 listOf(
                     KimiCompletion(
@@ -108,8 +108,8 @@ class DirectorEngineTest {
                 todos = todos,
                 documents = documents,
                 settings = settings,
-                cache = serverData,
-                gateway = serverGateway,
+                cache = nodeData,
+                gateway = nodeGateway,
                 kimi = kimi,
                 chat = chat,
                 clock = { 100L },
@@ -138,7 +138,7 @@ class DirectorEngineTest {
             assertEquals(2, kimi.requests.size)
             val toolsSeen = kimi.requests.first().third
             assertEquals(tools.toolNames, toolsSeen.map { it.name }.toSet())
-            assertEquals("high", kimi.efforts.first())
+            assertEquals("max", kimi.efforts.first())
 
             // The second Kimi request replays the tool-only assistant turn with content:null and reasoning_content.
             val secondMessages = kimi.requests[1].second
@@ -223,8 +223,8 @@ class DirectorEngineTest {
                 todos = TodoStore(FakeTodoDao()) { 10L },
                 documents = DocumentStore(FakeDocumentDao(), InlineTestRunner) { 10L },
                 settings = settings,
-                cache = FakeServerDataStore(paired = null),
-                gateway = FakeServerGateway(),
+                cache = FakeNodeDataStore(paired = null),
+                gateway = FakeNodeGateway(),
                 kimi = kimi,
                 chat = chat,
                 clock = { 10L },
@@ -316,17 +316,17 @@ class DirectorEngineTest {
                 createdAt = 1000,
                 updatedAt = 2000,
             )
-            val serverData = FakeServerDataStore(
-                paired = PairedServer(
+            val nodeData = FakeNodeDataStore(
+                paired = PairedNode(
                     origin = "http://collab.example:7443",
-                    serverName = "Test",
+                    nodeName = "Test",
                     deviceId = "device-1",
                     token = "token-1",
                     pairedAt = 1,
                 ),
             )
-            serverData.workers += worker
-            val gateway = FakeServerGateway().apply { workers = listOf(worker) }
+            nodeData.workers += worker
+            val gateway = FakeNodeGateway().apply { workers = listOf(worker) }
             val confirmation = TaskCancelConfirmationCoordinator()
             val kimi = ScriptedKimiGateway(
                 listOf(
@@ -349,7 +349,7 @@ class DirectorEngineTest {
                 todos = TodoStore(FakeTodoDao()) { 100L },
                 documents = DocumentStore(FakeDocumentDao(), InlineTestRunner) { 100L },
                 settings = settings,
-                cache = serverData,
+                cache = nodeData,
                 gateway = gateway,
                 kimi = kimi,
                 chat = chat,
@@ -428,8 +428,8 @@ class DirectorEngineTest {
                 todos = TodoStore(FakeTodoDao()) { 100L },
                 documents = DocumentStore(FakeDocumentDao(), InlineTestRunner) { 100L },
                 settings = settings,
-                cache = FakeServerDataStore(paired = null),
-                gateway = FakeServerGateway(),
+                cache = FakeNodeDataStore(paired = null),
+                gateway = FakeNodeGateway(),
                 kimi = kimi,
                 chat = chat,
                 clock = { 100L },
@@ -539,8 +539,8 @@ class DirectorEngineTest {
                 todos = TodoStore(FakeTodoDao()) { 1L },
                 documents = documents,
                 settings = settings,
-                cache = FakeServerDataStore(paired = null),
-                gateway = FakeServerGateway(),
+                cache = FakeNodeDataStore(paired = null),
+                gateway = FakeNodeGateway(),
                 kimi = kimi,
                 chat = chat,
                 clock = { 1L },

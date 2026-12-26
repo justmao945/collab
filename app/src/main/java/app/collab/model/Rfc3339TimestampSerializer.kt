@@ -10,7 +10,7 @@ import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 
 /**
- * Server contract times are RFC3339 UTC strings. Internally timestamps are epoch milliseconds so
+ * Agent Node contract times are RFC3339 UTC strings. Internally timestamps are epoch milliseconds so
  * ordering and local display stay trivial; numeric values are also accepted defensively.
  */
 object Rfc3339TimestampSerializer : KSerializer<Long> {

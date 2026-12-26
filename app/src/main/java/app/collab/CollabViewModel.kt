@@ -9,12 +9,15 @@ import app.collab.data.DocumentConflictException
 import app.collab.data.DocumentNotFoundException
 import app.collab.db.DocumentEntity
 import app.collab.director.DirectorEngine
+import app.collab.model.ModelWriteRequest
+import app.collab.model.NodeLimits
 import app.collab.model.ProfileWriteRequest
-import app.collab.net.ServerException
-import app.collab.net.ServerTransportException
+import app.collab.model.ProjectWriteRequest
+import app.collab.net.NodeException
+import app.collab.net.NodeTransportException
 import app.collab.net.QrFormatException
 import app.collab.net.QrPayloadParser
-import app.collab.net.ServerSyncController
+import app.collab.net.NodeSyncController
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -74,6 +77,7 @@ class CollabViewModel(
         if (_uiState.value.route == AppRoute.LargeModels) {
             loadApiKeyForEditing()
         }
+        maybeLoadNodeRoute(_uiState.value.route)
     }
 
     private fun launchCollector(block: suspend () -> Unit) {
@@ -89,7 +93,7 @@ class CollabViewModel(
         }
     }
 
-    private fun attachCollectors(director: DirectorEngine, sync: ServerSyncController) {
+    private fun attachCollectors(director: DirectorEngine, sync: NodeSyncController) {
         val stores = container.stores ?: return
         collectorJobs.forEach { it.cancel() }
         collectorJobs.clear()
@@ -147,7 +151,7 @@ class CollabViewModel(
                 .collect { (paired, status, cursor) ->
                     _uiState.update {
                         it.copy(
-                            pairedServer = paired,
+                            pairedNode = paired,
                             syncStatus = status,
                             syncCursor = cursor,
                         )
@@ -227,6 +231,7 @@ class CollabViewModel(
             route == AppRoute.ChildAgents -> when (previousRoute) {
                 AppRoute.Tasks -> RouteCodec.encode(AppRoute.Tasks)
                 AppRoute.Agent -> RouteCodec.encode(AppRoute.Agent)
+                AppRoute.Node -> RouteCodec.encode(AppRoute.Node)
                 is AppRoute.ChildProfileEdit -> existingChildParent
                 else -> null
             }
@@ -253,9 +258,25 @@ class CollabViewModel(
             if (state.route != AppRoute.LargeModels) loadApiKeyForEditing()
         }
         if (route == AppRoute.ChildAgents || route == AppRoute.ChildProfileEdit(null)) {
-            if (state.pairedServer != null) {
+            if (state.pairedNode != null) {
                 viewModelScope.launch { container.syncNow() }
             }
+        }
+        maybeLoadNodeRoute(route)
+    }
+
+    private fun maybeLoadNodeRoute(route: AppRoute) {
+        if (_uiState.value.pairedNode == null) return
+        when (route) {
+            AppRoute.NodeConfig -> loadNodeSettings()
+            AppRoute.NodeProjects -> loadNodeProjects()
+            is AppRoute.NodeProjectEdit -> if (_uiState.value.nodeProjects.isEmpty()) loadNodeProjects()
+            AppRoute.NodeModels -> loadNodeModels()
+            is AppRoute.NodeModelEdit -> if (_uiState.value.nodeModels.isEmpty()) loadNodeModels()
+            AppRoute.NodeProviders -> loadNodeProviders()
+            AppRoute.NodeDevices -> loadNodeDevices()
+            AppRoute.NodeLogs -> loadNodeLogs()
+            else -> Unit
         }
     }
 
@@ -363,17 +384,23 @@ class CollabViewModel(
                     it.copy(
                         pairing = false,
                         pairingError = null,
-                        message = UiText(R.string.server_pair_success, listOf(paired.serverName)),
+                        nodeSettings = null,
+                        nodeProjects = emptyList(),
+                        nodeModels = emptyList(),
+                        nodeProviders = emptyList(),
+                        nodeDevices = emptyList(),
+                        nodeLogs = emptyList(),
+                        message = UiText(R.string.node_pair_success, listOf(paired.nodeName)),
                     )
                 }
-                navigate(AppRoute.Server)
+                navigate(AppRoute.Node)
             } else {
                 val error = result.exceptionOrNull()
                 val pairingError = if (error is ClientError) {
                     errorText(error)
                 } else {
                     UiText(
-                        R.string.server_pair_failed,
+                        R.string.node_pair_failed,
                         listOf(error?.message?.take(200).orEmpty()),
                     )
                 }
@@ -386,8 +413,21 @@ class CollabViewModel(
         viewModelScope.launch {
             val result = container.revokePairing()
             if (result.isSuccess) {
-                _uiState.update { it.copy(profiles = emptyList(), workers = emptyList(), models = emptyList(), projects = emptyList()) }
-                setMessage(UiText(R.string.server_revoke_done))
+                _uiState.update {
+                    it.copy(
+                        profiles = emptyList(),
+                        workers = emptyList(),
+                        models = emptyList(),
+                        projects = emptyList(),
+                        nodeSettings = null,
+                        nodeProjects = emptyList(),
+                        nodeModels = emptyList(),
+                        nodeProviders = emptyList(),
+                        nodeDevices = emptyList(),
+                        nodeLogs = emptyList(),
+                    )
+                }
+                setMessage(UiText(R.string.node_revoke_done))
             } else {
                 setMessage(errorText(result.exceptionOrNull()))
             }
@@ -398,7 +438,7 @@ class CollabViewModel(
         viewModelScope.launch {
             val result = container.syncNow()
             if (result.isSuccess) {
-                setMessage(UiText(R.string.server_synced))
+                setMessage(UiText(R.string.node_synced))
             } else {
                 val error = result.exceptionOrNull()
                 setMessage(
@@ -406,7 +446,7 @@ class CollabViewModel(
                         errorText(error)
                     } else {
                         UiText(
-                            R.string.server_sync_failed,
+                            R.string.node_sync_failed,
                             listOf(error?.message?.take(200).orEmpty()),
                         )
                     },
@@ -445,7 +485,7 @@ class CollabViewModel(
         viewModelScope.launch {
             val result = container.steerWorker(workerId, clean, intentKey)
             val error = result.exceptionOrNull()
-            if (result.isSuccess || error !is ServerTransportException) {
+            if (result.isSuccess || error !is NodeTransportException) {
                 clearPendingSteer(workerId, intentKey)
             }
             if (result.isSuccess) {
@@ -467,7 +507,7 @@ class CollabViewModel(
         viewModelScope.launch {
             val result = container.abortWorker(workerId, intentKey)
             val error = result.exceptionOrNull()
-            if (result.isSuccess || error !is ServerTransportException) {
+            if (result.isSuccess || error !is NodeTransportException) {
                 synchronized(intentLock) {
                     if (savedStateHandle.get<String>(pendingAbortKey(workerId)) == intentKey) {
                         savedStateHandle.remove<String>(pendingAbortKey(workerId))
@@ -514,7 +554,7 @@ class CollabViewModel(
                 onSaved()
             } else {
                 val error = result.exceptionOrNull()
-                if (error is ServerException && error.code == "revision_conflict") {
+                if (error is NodeException && error.code == "revision_conflict") {
                     setMessage(UiText(R.string.child_profile_conflict))
                     container.syncNow()
                 } else {
@@ -532,7 +572,7 @@ class CollabViewModel(
                 onArchived()
             } else {
                 val error = result.exceptionOrNull()
-                if (error is ServerException && error.code == "revision_conflict") {
+                if (error is NodeException && error.code == "revision_conflict") {
                     setMessage(UiText(R.string.child_profile_conflict))
                     container.syncNow()
                 } else {
@@ -619,6 +659,306 @@ class CollabViewModel(
         }
     }
 
+    fun loadNodeSettings() {
+        if (_uiState.value.pairedNode == null) return
+        _uiState.update { it.copy(nodeSettingsLoading = true) }
+        viewModelScope.launch {
+            val result = container.fetchNodeSettings()
+            if (result.isSuccess) {
+                _uiState.update {
+                    it.copy(nodeSettings = result.getOrThrow(), nodeSettingsLoading = false)
+                }
+            } else {
+                _uiState.update { it.copy(nodeSettingsLoading = false) }
+                setMessage(errorText(result.exceptionOrNull()))
+            }
+        }
+    }
+
+    fun saveNodeSettings(
+        nodeName: String,
+        publicOrigin: String,
+        limits: NodeLimits,
+        onSaved: () -> Unit = {},
+    ) {
+        val revision = _uiState.value.nodeSettings?.revision ?: return
+        viewModelScope.launch {
+            val result = container.saveNodeSettings(nodeName, publicOrigin, limits, revision)
+            if (result.isSuccess) {
+                val saved = result.getOrThrow()
+                _uiState.update { state ->
+                    state.copy(
+                        nodeSettings = saved,
+                        pairedNode = state.pairedNode?.copy(nodeName = saved.nodeName)
+                            ?: state.pairedNode,
+                    )
+                }
+                setMessage(UiText(R.string.node_settings_saved))
+                onSaved()
+            } else {
+                val error = result.exceptionOrNull()
+                if (error is NodeException && error.code == "revision_conflict") {
+                    setMessage(UiText(R.string.node_revision_conflict))
+                    loadNodeSettings()
+                } else {
+                    setMessage(errorText(error))
+                }
+            }
+        }
+    }
+
+    fun loadNodeProjects() {
+        if (_uiState.value.pairedNode == null) return
+        _uiState.update { it.copy(nodeProjectsLoading = true) }
+        viewModelScope.launch {
+            val result = container.fetchNodeProjects()
+            if (result.isSuccess) {
+                _uiState.update {
+                    it.copy(nodeProjects = result.getOrThrow(), nodeProjectsLoading = false)
+                }
+            } else {
+                _uiState.update { it.copy(nodeProjectsLoading = false) }
+                setMessage(errorText(result.exceptionOrNull()))
+            }
+        }
+    }
+
+    fun saveNodeProject(
+        projectId: String?,
+        draft: ProjectWriteRequest,
+        onSaved: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            val result = container.saveNodeProject(projectId, draft)
+            if (result.isSuccess) {
+                val saved = result.getOrThrow()
+                _uiState.update { state ->
+                    val exists = state.nodeProjects.any { it.id == saved.id }
+                    state.copy(
+                        nodeProjects = if (exists) {
+                            state.nodeProjects.map { if (it.id == saved.id) saved else it }
+                        } else {
+                            state.nodeProjects + saved
+                        },
+                    )
+                }
+                setMessage(UiText(R.string.node_project_saved))
+                onSaved()
+                container.syncNow()
+            } else {
+                val error = result.exceptionOrNull()
+                if (error is NodeException && error.code == "revision_conflict") {
+                    setMessage(UiText(R.string.node_revision_conflict))
+                    loadNodeProjects()
+                } else {
+                    setMessage(errorText(error))
+                }
+            }
+        }
+    }
+
+    fun deleteNodeProject(
+        projectId: String,
+        revision: Int,
+        onDeleted: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            val result = container.deleteNodeProject(projectId, revision)
+            if (result.isSuccess) {
+                _uiState.update { state ->
+                    state.copy(nodeProjects = state.nodeProjects.filterNot { it.id == projectId })
+                }
+                setMessage(UiText(R.string.node_project_deleted))
+                onDeleted()
+                container.syncNow()
+            } else {
+                val error = result.exceptionOrNull()
+                if (error is NodeException && error.code == "revision_conflict") {
+                    setMessage(UiText(R.string.node_revision_conflict))
+                    loadNodeProjects()
+                } else {
+                    setMessage(errorText(error))
+                }
+            }
+        }
+    }
+
+    fun loadNodeModels() {
+        if (_uiState.value.pairedNode == null) return
+        _uiState.update { it.copy(nodeModelsLoading = true) }
+        viewModelScope.launch {
+            val result = container.fetchNodeModels()
+            if (result.isSuccess) {
+                _uiState.update {
+                    it.copy(nodeModels = result.getOrThrow(), nodeModelsLoading = false)
+                }
+            } else {
+                _uiState.update { it.copy(nodeModelsLoading = false) }
+                setMessage(errorText(result.exceptionOrNull()))
+            }
+        }
+    }
+
+    fun saveNodeModel(
+        alias: String?,
+        draft: ModelWriteRequest,
+        onSaved: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            val result = container.saveNodeModel(alias, draft)
+            if (result.isSuccess) {
+                val saved = result.getOrThrow()
+                _uiState.update { state ->
+                    val exists = state.nodeModels.any { it.alias == saved.alias }
+                    state.copy(
+                        nodeModels = if (exists) {
+                            state.nodeModels.map { if (it.alias == saved.alias) saved else it }
+                        } else {
+                            state.nodeModels + saved
+                        },
+                    )
+                }
+                setMessage(UiText(R.string.node_model_saved))
+                onSaved()
+                container.syncNow()
+            } else {
+                val error = result.exceptionOrNull()
+                if (error is NodeException && error.code == "revision_conflict") {
+                    setMessage(UiText(R.string.node_revision_conflict))
+                    loadNodeModels()
+                } else {
+                    setMessage(errorText(error))
+                }
+            }
+        }
+    }
+
+    fun deleteNodeModel(
+        alias: String,
+        revision: Int,
+        onDeleted: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            val result = container.deleteNodeModel(alias, revision)
+            if (result.isSuccess) {
+                _uiState.update { state ->
+                    state.copy(nodeModels = state.nodeModels.filterNot { it.alias == alias })
+                }
+                setMessage(UiText(R.string.node_model_deleted))
+                onDeleted()
+                container.syncNow()
+            } else {
+                val error = result.exceptionOrNull()
+                if (error is NodeException && error.code == "revision_conflict") {
+                    setMessage(UiText(R.string.node_revision_conflict))
+                    loadNodeModels()
+                } else {
+                    setMessage(errorText(error))
+                }
+            }
+        }
+    }
+
+    fun loadNodeProviders() {
+        if (_uiState.value.pairedNode == null) return
+        _uiState.update { it.copy(nodeProvidersLoading = true) }
+        viewModelScope.launch {
+            val result = container.fetchNodeProviders()
+            if (result.isSuccess) {
+                _uiState.update {
+                    it.copy(nodeProviders = result.getOrThrow(), nodeProvidersLoading = false)
+                }
+            } else {
+                _uiState.update { it.copy(nodeProvidersLoading = false) }
+                setMessage(errorText(result.exceptionOrNull()))
+            }
+        }
+    }
+
+    fun saveNodeProviderKey(
+        providerId: String,
+        rawKey: String,
+        onSaved: () -> Unit = {},
+    ) {
+        val clean = rawKey.trim()
+        if (clean.isEmpty()) {
+            setMessage(UiText(R.string.node_provider_key_required))
+            return
+        }
+        viewModelScope.launch {
+            val result = container.setNodeProviderKey(providerId, clean)
+            if (result.isSuccess) {
+                val saved = result.getOrThrow()
+                _uiState.update { state ->
+                    state.copy(
+                        nodeProviders = state.nodeProviders.map {
+                            if (it.id == saved.id) saved else it
+                        },
+                    )
+                }
+                setMessage(UiText(R.string.node_provider_key_saved))
+                onSaved()
+            } else {
+                setMessage(errorText(result.exceptionOrNull()))
+            }
+        }
+    }
+
+    fun clearNodeProviderKey(
+        providerId: String,
+        onCleared: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            val result = container.clearNodeProviderKey(providerId)
+            if (result.isSuccess) {
+                val cleared = result.getOrThrow()
+                _uiState.update { state ->
+                    state.copy(
+                        nodeProviders = state.nodeProviders.map {
+                            if (it.id == cleared.id) cleared else it
+                        },
+                    )
+                }
+                setMessage(UiText(R.string.node_provider_key_cleared))
+                onCleared()
+            } else {
+                setMessage(errorText(result.exceptionOrNull()))
+            }
+        }
+    }
+
+    fun loadNodeDevices() {
+        if (_uiState.value.pairedNode == null) return
+        _uiState.update { it.copy(nodeDevicesLoading = true) }
+        viewModelScope.launch {
+            val result = container.fetchNodeDevices()
+            if (result.isSuccess) {
+                _uiState.update {
+                    it.copy(nodeDevices = result.getOrThrow(), nodeDevicesLoading = false)
+                }
+            } else {
+                _uiState.update { it.copy(nodeDevicesLoading = false) }
+                setMessage(errorText(result.exceptionOrNull()))
+            }
+        }
+    }
+
+    fun loadNodeLogs() {
+        if (_uiState.value.pairedNode == null) return
+        _uiState.update { it.copy(nodeLogsLoading = true) }
+        viewModelScope.launch {
+            val result = container.fetchNodeLogs()
+            if (result.isSuccess) {
+                _uiState.update {
+                    it.copy(nodeLogs = result.getOrThrow(), nodeLogsLoading = false)
+                }
+            } else {
+                _uiState.update { it.copy(nodeLogsLoading = false) }
+                setMessage(errorText(result.exceptionOrNull()))
+            }
+        }
+    }
+
     fun resetLocalData() {
         viewModelScope.launch {
             collectorJobs.forEach { it.cancel() }
@@ -638,7 +978,13 @@ class CollabViewModel(
                         profiles = emptyList(),
                         models = emptyList(),
                         projects = emptyList(),
-                        pairedServer = null,
+                        pairedNode = null,
+                        nodeSettings = null,
+                        nodeProjects = emptyList(),
+                        nodeModels = emptyList(),
+                        nodeProviders = emptyList(),
+                        nodeDevices = emptyList(),
+                        nodeLogs = emptyList(),
                         pairingOrigin = null,
                         pairingResetRequired = false,
                         pendingTaskCancel = null,
@@ -672,10 +1018,10 @@ class CollabViewModel(
         is ClientError -> when (error.code) {
             "missing_api_key" -> UiText(R.string.error_no_api_key)
             "not_paired" -> UiText(R.string.error_not_paired)
-            "invalid_qr" -> UiText(R.string.server_pair_invalid_qr)
+            "invalid_qr" -> UiText(R.string.node_pair_invalid_qr)
             else -> UiText(R.string.error_request_failed, listOf(error.message.take(200)))
         }
-        is QrFormatException -> UiText(R.string.server_pair_invalid_qr)
+        is QrFormatException -> UiText(R.string.node_pair_invalid_qr)
         is DocumentNotFoundException -> UiText(R.string.error_not_found)
         is CancellationException -> UiText(R.string.error_request_failed, listOf(""))
         is IllegalArgumentException -> {

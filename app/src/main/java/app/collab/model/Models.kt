@@ -2,13 +2,121 @@ package app.collab.model
 
 import kotlinx.serialization.Serializable
 
-/** Shared server contract DTOs. All decoding is lenient via Json { ignoreUnknownKeys = true }. */
+/** Shared Agent Node contract DTOs. All decoding is lenient via Json { ignoreUnknownKeys = true }. */
 
 @Serializable
 data class ProjectInfo(
     val id: String = "",
     val name: String = "",
-    val allowWrite: Boolean = false,
+)
+
+@Serializable
+data class ProjectDetail(
+    val id: String = "",
+    val name: String = "",
+    val root: String = "",
+    val maxWorkers: Int = 0,
+    val activeWorkers: Int = 0,
+    val revision: Int = 0,
+)
+
+@Serializable
+data class ProjectWriteRequest(
+    val id: String? = null,
+    val name: String = "",
+    val root: String = "",
+    val maxWorkers: Int = 0,
+    val revision: Int? = null,
+)
+
+@Serializable
+data class NodeModel(
+    val alias: String = "",
+    val name: String = "",
+    val provider: String = "",
+    val modelId: String = "",
+    val efforts: List<String> = emptyList(),
+    val defaultEffort: String = "",
+    val revision: Int = 0,
+)
+
+@Serializable
+data class ModelWriteRequest(
+    val alias: String? = null,
+    val name: String = "",
+    val provider: String = "",
+    val modelId: String = "",
+    val efforts: List<String> = emptyList(),
+    val defaultEffort: String = "",
+    val revision: Int? = null,
+)
+
+@Serializable
+data class NodeLimits(
+    val maxActiveWorkers: Int = 0,
+    val maxRequestBytes: Long = 0,
+    val maxBriefBytes: Long = 0,
+    val maxMessageBytes: Long = 0,
+    val maxPromptBytes: Long = 0,
+    val maxReadBytes: Long = 0,
+    val maxReadLines: Int = 0,
+    val maxReadFileBytes: Long = 0,
+    val maxDirectoryEntries: Int = 0,
+    val eventRetention: Int = 0,
+    val eventReplayLimit: Int = 0,
+    val pairingCodeTTLSeconds: Int = 0,
+    val toolTimeoutSeconds: Int = 0,
+    val abortGraceSeconds: Int = 0,
+    val logRetention: Int = 0,
+    val maxDevices: Int = 0,
+    val maxProfiles: Int = 0,
+)
+
+@Serializable
+data class NodeSettings(
+    val nodeName: String = "",
+    val publicOrigin: String = "",
+    val limits: NodeLimits = NodeLimits(),
+    val revision: Int = 0,
+    val version: String = "",
+    val listen: String = "",
+    val dataDir: String = "",
+    val startedAt: String = "",
+    val epoch: String = "",
+    val headSeq: Long = 0,
+)
+
+data class NodeSettingsWriteRequest(
+    val nodeName: String,
+    val publicOrigin: String,
+    val limits: NodeLimits,
+    val revision: Int,
+)
+
+@Serializable
+data class NodeProvider(
+    val id: String = "",
+    val name: String = "",
+    val configured: Boolean = false,
+)
+
+@Serializable
+data class NodeDevice(
+    val id: String = "",
+    val name: String = "",
+    val createdAt: String = "",
+    val lastSeenAt: String = "",
+    val revokedAt: String = "",
+    val connected: Boolean = false,
+)
+
+@Serializable
+data class NodeLogEntry(
+    val id: Long = 0,
+    val ts: String = "",
+    val level: String = "",
+    val source: String = "",
+    val message: String = "",
 )
 
 @Serializable
@@ -101,11 +209,11 @@ data class PairRequest(
 data class PairResponse(
     val deviceId: String = "",
     val deviceToken: String = "",
-    val serverName: String = "",
+    val nodeName: String = "",
 )
 
 @Serializable
-data class ServerEvent(
+data class NodeEvent(
     val epoch: String = "",
     val seq: Long = 0,
     val type: String = "",
@@ -125,9 +233,9 @@ data class AgentSettings(
         get() = CONTEXT_WINDOW_TOKENS * contextThresholdPercent.coerceIn(MIN_THRESHOLD_PERCENT, MAX_THRESHOLD_PERCENT) / 100
 }
 
-data class PairedServer(
+data class PairedNode(
     val origin: String,
-    val serverName: String,
+    val nodeName: String,
     val deviceId: String,
     val token: String,
     val pairedAt: Long,
@@ -147,7 +255,7 @@ const val CONTEXT_WINDOW_TOKENS = 1_048_576L
 const val DEFAULT_THRESHOLD_PERCENT = 50
 const val MIN_THRESHOLD_PERCENT = 10
 const val MAX_THRESHOLD_PERCENT = 95
-const val DEFAULT_EFFORT = "high"
+const val DEFAULT_EFFORT = "max"
 val THINKING_EFFORTS = listOf("low", "high", "max")
 
 const val STATUS_QUEUED = "queued"

@@ -1,33 +1,27 @@
-SHELL := /bin/bash
-BIN := bin/collab-server
+# Go-only Agent Node build and tests. There is no web console build.
+BIN := bin/collab-node
 
-.PHONY: build server web test test-web test-server vet gofmt smoke clean
+.PHONY: build test vet gofmt smoke clean
 
-build: web server
-
-web:
-	cd web && npm ci --no-audit --no-fund && npm test && npm run build
-
-server:
+build:
 	mkdir -p bin
-	cd server && go build -o ../$(BIN) ./cmd/collab-server
+	cd node && go build -o ../$(BIN) ./cmd/collab-node
 
-test: test-web test-server
-
-test-web:
-	cd web && npm ci --no-audit --no-fund && npm test && npm run build
+test: gofmt vet
+	cd node && go test ./...
 
 vet:
-	cd server && go vet ./...
+	cd node && go vet ./...
 
 gofmt:
-	cd server && test -z "$$(gofmt -l .)" || { echo "gofmt needed:"; gofmt -l .; exit 1; }
+	@unformatted="$$(cd node && gofmt -l .)"; \
+	if [ -n "$$unformatted" ]; then \
+		echo "gofmt needed:"; echo "$$unformatted"; exit 1; \
+	fi
 
-test-server: gofmt vet
-	cd server && go test ./...
-
-smoke:
-	cd server && go test ./cmd/collab-server -run TestSingleBinarySmokeWithFakeProvider -v
+# Run the fake-provider single-binary smoke and terminal pairing/CRUD tests.
+smoke: build
+	cd node && go test -count=1 ./cmd/collab-node -run 'TestSingleBinarySmokeWithFakeProvider|TestTerminalPairingOutputPairAndDeviceCRUD'
 
 clean:
-	rm -rf bin
+	rm -f $(BIN)

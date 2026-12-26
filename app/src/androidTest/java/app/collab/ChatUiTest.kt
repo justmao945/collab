@@ -142,7 +142,8 @@ class ChatUiTest {
         waitForTag("settings_screen")
         composeRule.onNodeWithTag("settings_large_models").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_agent").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_server").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_node").assertIsDisplayed()
+        composeRule.onNodeWithText("Agent Node").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_agent").performClick()
         waitForTag("settings_agent_screen")
         composeRule.onNodeWithText("k3.1-pro (fixed)").assertIsDisplayed()
@@ -150,8 +151,8 @@ class ChatUiTest {
 
     @Test
     fun runningTaskBadgeAppearsOnlyWhenRunningWorkersExist() {
-        val server = FakeUiServerGateway()
-        reset(server)
+        val node = FakeUiNodeGateway()
+        reset(node)
         runBlocking {
             val cache = app.container.stores!!.cache
             cache.upsertWorker(
@@ -217,8 +218,8 @@ class ChatUiTest {
     fun systemDarkAndLightThemeFollowTheDevice() {
         CollabTestSupport.setNightMode("yes")
         try {
-            val server = FakeUiServerGateway()
-            runBlocking { app.container.resetForTests(server, FakeUiKimiGateway()) }
+            val node = FakeUiNodeGateway()
+            runBlocking { app.container.resetForTests(node, FakeUiKimiGateway()) }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 activeScenario = scenario
                 scenario.onActivity { activity ->
@@ -234,7 +235,7 @@ class ChatUiTest {
             }
             runBlocking { app.container.closeForTests() }
             CollabTestSupport.setNightMode("no")
-            runBlocking { app.container.resetForTests(server, FakeUiKimiGateway()) }
+            runBlocking { app.container.resetForTests(node, FakeUiKimiGateway()) }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 activeScenario = scenario
                 scenario.onActivity { activity ->
@@ -253,10 +254,10 @@ class ChatUiTest {
         }
     }
 
-    private fun reset(server: FakeUiServerGateway = FakeUiServerGateway()) {
+    private fun reset(node: FakeUiNodeGateway = FakeUiNodeGateway()) {
         assertTrue(
             runBlocking {
-                app.container.resetForTests(server, FakeUiKimiGateway())
+                app.container.resetForTests(node, FakeUiKimiGateway())
             },
         )
     }

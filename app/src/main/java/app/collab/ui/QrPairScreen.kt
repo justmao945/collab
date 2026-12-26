@@ -116,7 +116,7 @@ fun PairScannerScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp)
                 .testTag("pair_http_warning"),
         )
-        val shownOrigin = state.pairingOrigin ?: state.pairedServer?.origin
+        val shownOrigin = state.pairingOrigin ?: state.pairedNode?.origin
         Text(
             text = if (shownOrigin != null) {
                 stringResource(R.string.pair_http_origin_label, shownOrigin)

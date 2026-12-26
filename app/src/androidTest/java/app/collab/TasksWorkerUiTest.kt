@@ -59,7 +59,7 @@ class TasksWorkerUiTest {
         revision = 2,
         archived = false,
     )
-    private val project = ProjectInfo(id = "proj", name = "Collab App", allowWrite = true)
+    private val project = ProjectInfo(id = "proj", name = "Collab App")
     private val worker = WorkerSnapshot(
         id = "w1",
         projectId = "proj",
@@ -96,7 +96,7 @@ class TasksWorkerUiTest {
 
     @Test
     fun tasksShowTodoAndWorkersWithSeparateSteerAndAbortAndProfileEditing() {
-        val gateway = FakeUiServerGateway().apply {
+        val gateway = FakeUiNodeGateway().apply {
             projects = listOf(project)
             models = listOf(model)
             profiles = listOf(profile)
@@ -110,7 +110,7 @@ class TasksWorkerUiTest {
             stores.cache.replaceProjects(listOf(project))
             stores.cache.replaceWorkers(listOf(worker))
             stores.todos.add("Ship release")
-            stores.cache.savePaired(CollabTestSupport.pairedServer())
+            stores.cache.savePaired(CollabTestSupport.pairedNode())
         }
 
         val launched = ActivityScenario.launch(MainActivity::class.java)

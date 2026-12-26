@@ -66,7 +66,7 @@ class PolishRegressionUiTest {
         efforts = listOf("low", "high"),
         defaultEffort = "high",
     )
-    private val project = ProjectInfo(id = "proj", name = "Collab App", allowWrite = true)
+    private val project = ProjectInfo(id = "proj", name = "Collab App")
     private val profile = ChildProfile(
         id = "p1",
         slug = "builder",
@@ -111,7 +111,7 @@ class PolishRegressionUiTest {
     @Test
     fun composerThreeStatesTouchTargetsAndSnackbarPlacement() {
         val kimi = GatedKimiGateway()
-        assertTrue(runBlocking { app.container.resetForTests(FakeUiServerGateway(), kimi) })
+        assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), kimi) })
         runBlocking {
             app.container.stores!!.settings.saveApiKey("test-key")
         }
@@ -165,7 +165,7 @@ class PolishRegressionUiTest {
 
     @Test
     fun functionGridGeometryAndChildAgentsBackReturnsToTasks() {
-        val gateway = FakeUiServerGateway().apply {
+        val gateway = FakeUiNodeGateway().apply {
             projects = listOf(project)
             models = listOf(model)
             profiles = listOf(profile)
@@ -181,7 +181,7 @@ class PolishRegressionUiTest {
                 workers = listOf(worker),
                 cursor = SyncCursor(epoch = "e-ui", lastSeq = 0, headSeq = 0),
             )
-            stores.cache.savePaired(CollabTestSupport.pairedServer())
+            stores.cache.savePaired(CollabTestSupport.pairedNode())
             stores.todos.add("Ship release")
         }
         launchAndWait { it.workers.isNotEmpty() && it.todo.isNotEmpty() }
@@ -233,7 +233,7 @@ class PolishRegressionUiTest {
 
     @Test
     fun documentEditorRotationConflictReloadAndMissingDocumentState() {
-        assertTrue(runBlocking { app.container.resetForTests(FakeUiServerGateway(), FakeUiKimiGateway()) })
+        assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), FakeUiKimiGateway()) })
         val docId: String
         val goneId: String
         runBlocking {
@@ -261,16 +261,16 @@ class PolishRegressionUiTest {
         waitForInput("document_title_input", "Spec draft")
         assertEquals("Draft body v2", inputText("document_content_input"))
 
-        // Server-side update after the editor started: saving conflicts and reload adopts it.
+        // Agent Node-side update after the editor started: saving conflicts and reload adopts it.
         runBlocking {
-            app.container.stores!!.documents.update(docId, "Server title", "Server body v2", expectedVersion = 1)
+            app.container.stores!!.documents.update(docId, "Node title", "Node body v2", expectedVersion = 1)
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("document_save_button").performClick()
         waitForTag("document_conflict_reload")
         composeRule.onNodeWithTag("document_conflict_reload").performClick()
-        waitForInput("document_title_input", "Server title")
-        assertEquals("Server body v2", inputText("document_content_input"))
+        waitForInput("document_title_input", "Node title")
+        assertEquals("Node body v2", inputText("document_content_input"))
 
         composeRule.onNodeWithTag("document_content_input").performTextReplacement("Merged body v3")
         composeRule.onNodeWithTag("document_save_button").performClick()
@@ -298,7 +298,7 @@ class PolishRegressionUiTest {
 
     @Test
     fun profileRevisionConflictRefreshesRevisionAndRetriesSave() {
-        val gateway = FakeUiServerGateway().apply {
+        val gateway = FakeUiNodeGateway().apply {
             projects = listOf(project)
             models = listOf(model)
             profiles = listOf(profile)
@@ -313,9 +313,9 @@ class PolishRegressionUiTest {
                 workers = emptyList(),
                 cursor = SyncCursor(epoch = "e-ui", lastSeq = 0, headSeq = 0),
             )
-            stores.cache.savePaired(CollabTestSupport.pairedServer())
+            stores.cache.savePaired(CollabTestSupport.pairedNode())
         }
-        launchAndWait { it.profiles.isNotEmpty() && it.pairedServer != null }
+        launchAndWait { it.profiles.isNotEmpty() && it.pairedNode != null }
 
         openFunctions()
         composeRule.onNodeWithTag("function_item_settings").performClick()
@@ -352,7 +352,7 @@ class PolishRegressionUiTest {
 
     @Test
     fun workerSteerAndAgentDraftsSurviveActivityRecreation() {
-        val gateway = FakeUiServerGateway().apply {
+        val gateway = FakeUiNodeGateway().apply {
             projects = listOf(project)
             models = listOf(model)
             profiles = listOf(profile)
@@ -368,7 +368,7 @@ class PolishRegressionUiTest {
                 workers = listOf(worker),
                 cursor = SyncCursor(epoch = "e-ui", lastSeq = 0, headSeq = 0),
             )
-            stores.cache.savePaired(CollabTestSupport.pairedServer())
+            stores.cache.savePaired(CollabTestSupport.pairedNode())
         }
         launchAndWait { it.workers.isNotEmpty() }
 
@@ -398,8 +398,8 @@ class PolishRegressionUiTest {
 
     @Test
     fun largeModelsBlankSaveIsDisabledAndMissingKeyTestIsLocalized() {
-        assertTrue(runBlocking { app.container.resetForTests(FakeUiServerGateway(), FakeUiKimiGateway()) })
-        launchAndWait { it.pairedServer == null }
+        assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), FakeUiKimiGateway()) })
+        launchAndWait { it.pairedNode == null }
 
         openFunctions()
         composeRule.onNodeWithTag("function_item_settings").performClick()

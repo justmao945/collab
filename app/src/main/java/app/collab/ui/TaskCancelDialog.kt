@@ -18,7 +18,7 @@ import app.collab.director.PendingTaskCancelRequest
 
 /**
  * Single native confirmation dialog shown before a model-initiated task_cancel reaches the
- * server. Dismissing or declining always returns without side effects.
+ * Agent Node. Dismissing or declining always returns without side effects.
  */
 @Composable
 fun TaskCancelConfirmationDialog(

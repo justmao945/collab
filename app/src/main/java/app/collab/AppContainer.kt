@@ -7,7 +7,7 @@ import androidx.annotation.VisibleForTesting
 import app.collab.data.ChatStore
 import app.collab.data.ContextStore
 import app.collab.data.DocumentStore
-import app.collab.data.ServerCacheStore
+import app.collab.data.NodeCacheStore
 import app.collab.data.SettingsStore
 import app.collab.data.TodoStore
 import app.collab.data.mergeMutationWorker
@@ -20,18 +20,28 @@ import app.collab.director.TaskCancelConfirmationCoordinator
 import app.collab.model.AgentSettings
 import app.collab.model.ChildProfile
 import app.collab.model.DEFAULT_AGENT_PROMPT
-import app.collab.model.PairedServer
+import app.collab.model.ModelWriteRequest
+import app.collab.model.NodeDevice
+import app.collab.model.NodeLimits
+import app.collab.model.NodeLogEntry
+import app.collab.model.NodeModel
+import app.collab.model.NodeProvider
+import app.collab.model.NodeSettings
+import app.collab.model.NodeSettingsWriteRequest
+import app.collab.model.PairedNode
 import app.collab.model.ProfileWriteRequest
+import app.collab.model.ProjectDetail
+import app.collab.model.ProjectWriteRequest
 import app.collab.model.THINKING_EFFORTS
 import app.collab.model.WorkerSnapshot
-import app.collab.net.HttpServerClient
+import app.collab.net.HttpNodeClient
 import app.collab.net.KimiClient
 import app.collab.net.KimiGateway
 import app.collab.net.QrFormatException
 import app.collab.net.QrPayloadParser
-import app.collab.net.ServerConnection
-import app.collab.net.ServerGateway
-import app.collab.net.ServerSyncController
+import app.collab.net.NodeConnection
+import app.collab.net.NodeGateway
+import app.collab.net.NodeSyncController
 import app.collab.session.DirectorForegroundService
 import app.collab.storage.AndroidKeystoreCipher
 import app.collab.storage.DbPassphraseStore
@@ -63,7 +73,7 @@ class AppStores(
     val todos: TodoStore,
     val documents: DocumentStore,
     val settings: SettingsStore,
-    val cache: ServerCacheStore,
+    val cache: NodeCacheStore,
     val tools: DirectorTools,
 )
 
@@ -86,7 +96,7 @@ class AppContainer(private val app: Application) {
         private set
 
     @Volatile
-    var sync: ServerSyncController? = null
+    var sync: NodeSyncController? = null
         private set
 
     @Volatile
@@ -110,7 +120,7 @@ class AppContainer(private val app: Application) {
     }
 
     @VisibleForTesting
-    var serverGateway: ServerGateway = HttpServerClient.create()
+    var nodeGateway: NodeGateway = HttpNodeClient.create()
 
     @VisibleForTesting
     var kimiGateway: KimiGateway = KimiClient.create()
@@ -154,13 +164,13 @@ class AppContainer(private val app: Application) {
             val contextStore = ContextStore(db.contextDao(), tx, clock)
             val todoStore = TodoStore(db.todoDao(), clock)
             val documentStore = DocumentStore(db.documentDao(), tx, clock)
-            val cacheStore = ServerCacheStore(db, clock)
+            val cacheStore = NodeCacheStore(db, clock)
             val tools = DirectorTools(
                 todos = todoStore,
                 documents = documentStore,
                 settings = settingsStore,
                 cache = cacheStore,
-                gateway = serverGateway,
+                gateway = nodeGateway,
                 kimi = kimiGateway,
                 chat = chatStore,
                 clock = clock,
@@ -179,10 +189,10 @@ class AppContainer(private val app: Application) {
                 kimi = kimiGateway,
                 clock = clock,
             )
-            val syncController = ServerSyncController(
+            val syncController = NodeSyncController(
                 scope = scope,
                 cache = cacheStore,
-                gateway = serverGateway,
+                gateway = nodeGateway,
                 onWorkerTerminal = { worker -> directorEngine.onWorkerCompletion(worker) },
                 clock = clock,
             )
@@ -285,12 +295,12 @@ class AppContainer(private val app: Application) {
 
     @VisibleForTesting
     suspend fun resetForTests(
-        server: ServerGateway = HttpServerClient.create(),
+        node: NodeGateway = HttpNodeClient.create(),
         kimi: KimiGateway = KimiClient.create(),
     ): Boolean = openMutex.withLock {
         closeLocked()
         deleteLocalFilesAndKeys()
-        serverGateway = server
+        nodeGateway = node
         kimiGateway = kimi
         lastOpenError = null
         openLocked()
@@ -363,17 +373,17 @@ class AppContainer(private val app: Application) {
         }
     }
 
-    suspend fun pair(rawQr: String): Result<PairedServer> = runSuspending {
+    suspend fun pair(rawQr: String): Result<PairedNode> = runSuspending {
         val stores = requireStores()
         val qr = try {
             QrPayloadParser.parse(rawQr)
         } catch (e: QrFormatException) {
             throw ClientError("invalid_qr", e.message ?: "Invalid pairing QR code.")
         }
-        val connection = serverGateway.pair(qr, deviceName())
-        val paired = PairedServer(
+        val connection = nodeGateway.pair(qr, deviceName())
+        val paired = PairedNode(
             origin = connection.origin,
-            serverName = connection.serverName,
+            nodeName = connection.nodeName,
             deviceId = connection.deviceId,
             token = connection.token,
             pairedAt = clock(),
@@ -386,7 +396,7 @@ class AppContainer(private val app: Application) {
     suspend fun revokePairing(): Result<Unit> = runSuspending {
         val stores = requireStores()
         stores.cache.clearPaired()
-        stores.cache.clearServerCaches()
+        stores.cache.clearNodeCaches()
     }
 
     suspend fun syncNow(): Result<Unit> {
@@ -411,7 +421,7 @@ class AppContainer(private val app: Application) {
             "ui:steer:$workerId:${UUID.randomUUID()}"
         }
         val requestId = stores.cache.requestIdForKey(key, "worker_steer")
-        val worker = serverGateway.steerWorker(connection, workerId, requestId, clean)
+        val worker = nodeGateway.steerWorker(connection, workerId, requestId, clean)
         // HTTP mutation responses never overwrite newer ordered WS/event state.
         val current = stores.cache.mergeMutationWorker(worker)
         stores.chat.upsertWorkerCard(current)
@@ -430,7 +440,7 @@ class AppContainer(private val app: Application) {
             "ui:cancel:$workerId:${UUID.randomUUID()}"
         }
         val requestId = stores.cache.requestIdForKey(key, "worker_abort")
-        val worker = serverGateway.abortWorker(connection, workerId, requestId)
+        val worker = nodeGateway.abortWorker(connection, workerId, requestId)
         val current = stores.cache.mergeMutationWorker(worker)
         stores.chat.upsertWorkerCard(current)
         current
@@ -454,10 +464,10 @@ class AppContainer(private val app: Application) {
             throw ClientError("invalid_input", "Name, prompt and model are required.")
         }
         val saved = if (profileId == null) {
-            serverGateway.createProfile(connection, clean.copy(id = null, revision = null))
+            nodeGateway.createProfile(connection, clean.copy(id = null, revision = null))
         } else {
             val revision = clean.revision ?: stores.cache.getProfile(profileId)?.revision ?: 0
-            serverGateway.updateProfile(
+            nodeGateway.updateProfile(
                 connection,
                 profileId,
                 clean.copy(id = profileId, revision = revision),
@@ -471,10 +481,134 @@ class AppContainer(private val app: Application) {
         runSuspending {
             val stores = requireStores()
             val connection = pairedConnection(stores)
-            val archived = serverGateway.archiveProfile(connection, profileId, revision)
+            val archived = nodeGateway.archiveProfile(connection, profileId, revision)
             stores.cache.upsertProfile(archived)
             archived
         }
+
+    suspend fun fetchNodeSettings(): Result<NodeSettings> = runSuspending {
+        nodeGateway.getNodeSettings(pairedConnection(requireStores()))
+    }
+
+    suspend fun saveNodeSettings(
+        nodeName: String,
+        publicOrigin: String,
+        limits: NodeLimits,
+        revision: Int,
+    ): Result<NodeSettings> = runSuspending {
+        val stores = requireStores()
+        val saved = nodeGateway.updateNodeSettings(
+            pairedConnection(stores),
+            NodeSettingsWriteRequest(
+                nodeName = nodeName.trim(),
+                publicOrigin = publicOrigin.trim(),
+                limits = limits,
+                revision = revision,
+            ),
+        )
+        val paired = stores.cache.getPaired()
+        if (paired != null && paired.nodeName != saved.nodeName) {
+            stores.cache.savePaired(paired.copy(nodeName = saved.nodeName))
+        }
+        saved
+    }
+
+    suspend fun fetchNodeProjects(): Result<List<ProjectDetail>> = runSuspending {
+        nodeGateway.getProjectDetails(pairedConnection(requireStores()))
+    }
+
+    suspend fun saveNodeProject(
+        projectId: String?,
+        draft: ProjectWriteRequest,
+    ): Result<ProjectDetail> = runSuspending {
+        val connection = pairedConnection(requireStores())
+        val clean = draft.copy(
+            id = draft.id?.trim()?.takeIf { it.isNotEmpty() },
+            name = draft.name.trim(),
+            root = draft.root.trim(),
+        )
+        if (clean.name.isEmpty() || clean.root.isEmpty()) {
+            throw ClientError("invalid_input", "Project name and root are required.")
+        }
+        if (clean.maxWorkers < 1) {
+            throw ClientError("invalid_input", "Max workers must be at least 1.")
+        }
+        if (projectId == null) {
+            if (clean.id.isNullOrEmpty()) {
+                throw ClientError("invalid_input", "Project id is required.")
+            }
+            nodeGateway.createProject(connection, clean.copy(revision = null))
+        } else {
+            val revision = clean.revision
+                ?: throw ClientError("invalid_input", "Project revision is missing.")
+            nodeGateway.updateProject(connection, projectId, clean.copy(id = projectId, revision = revision))
+        }
+    }
+
+    suspend fun deleteNodeProject(id: String, revision: Int): Result<Unit> = runSuspending {
+        nodeGateway.deleteProject(pairedConnection(requireStores()), id, revision)
+    }
+
+    suspend fun fetchNodeModels(): Result<List<NodeModel>> = runSuspending {
+        nodeGateway.getModelDetails(pairedConnection(requireStores()))
+    }
+
+    suspend fun saveNodeModel(
+        alias: String?,
+        draft: ModelWriteRequest,
+    ): Result<NodeModel> = runSuspending {
+        val connection = pairedConnection(requireStores())
+        val clean = draft.copy(
+            alias = draft.alias?.trim()?.takeIf { it.isNotEmpty() },
+            name = draft.name.trim(),
+            provider = draft.provider.trim(),
+            modelId = draft.modelId.trim(),
+            efforts = draft.efforts.map { it.trim() }.filter { it.isNotEmpty() },
+            defaultEffort = draft.defaultEffort.trim(),
+        )
+        if (clean.name.isEmpty() || clean.provider.isEmpty() || clean.modelId.isEmpty()) {
+            throw ClientError("invalid_input", "Model name, provider and model id are required.")
+        }
+        if (alias == null) {
+            if (clean.alias.isNullOrEmpty()) {
+                throw ClientError("invalid_input", "Model alias is required.")
+            }
+            nodeGateway.createModel(connection, clean.copy(revision = null))
+        } else {
+            val revision = clean.revision
+                ?: throw ClientError("invalid_input", "Model revision is missing.")
+            nodeGateway.updateModel(connection, alias, clean.copy(alias = alias, revision = revision))
+        }
+    }
+
+    suspend fun deleteNodeModel(alias: String, revision: Int): Result<Unit> = runSuspending {
+        nodeGateway.deleteModel(pairedConnection(requireStores()), alias, revision)
+    }
+
+    suspend fun fetchNodeProviders(): Result<List<NodeProvider>> = runSuspending {
+        nodeGateway.getProviders(pairedConnection(requireStores()))
+    }
+
+    suspend fun setNodeProviderKey(providerId: String, rawKey: String): Result<NodeProvider> =
+        runSuspending {
+            val clean = rawKey.trim()
+            if (clean.isEmpty()) {
+                throw ClientError("invalid_input", "Enter an API key.")
+            }
+            nodeGateway.setProviderKey(pairedConnection(requireStores()), providerId, clean)
+        }
+
+    suspend fun clearNodeProviderKey(providerId: String): Result<NodeProvider> = runSuspending {
+        nodeGateway.clearProviderKey(pairedConnection(requireStores()), providerId)
+    }
+
+    suspend fun fetchNodeDevices(): Result<List<NodeDevice>> = runSuspending {
+        nodeGateway.getDevices(pairedConnection(requireStores()))
+    }
+
+    suspend fun fetchNodeLogs(limit: Int = 200): Result<List<NodeLogEntry>> = runSuspending {
+        nodeGateway.getLogs(pairedConnection(requireStores()), limit)
+    }
 
     suspend fun createDocument(title: String, content: String): Result<app.collab.db.DocumentEntity> =
         runSuspending {
@@ -514,12 +648,12 @@ class AppContainer(private val app: Application) {
     private fun requireStores(): AppStores =
         stores ?: throw ClientError("not_ready", "Local collab data is not ready.")
 
-    private suspend fun pairedConnection(stores: AppStores): ServerConnection {
+    private suspend fun pairedConnection(stores: AppStores): NodeConnection {
         val paired = stores.cache.getPaired()
-            ?: throw ClientError("not_paired", "No collab server is paired.")
-        return ServerConnection(
+            ?: throw ClientError("not_paired", "No Agent Node is paired.")
+        return NodeConnection(
             origin = paired.origin,
-            serverName = paired.serverName,
+            nodeName = paired.nodeName,
             deviceId = paired.deviceId,
             token = paired.token,
         )

@@ -1,6 +1,6 @@
 package app.collab.net
 
-import app.collab.model.ServerEvent
+import app.collab.model.NodeEvent
 import java.time.Instant
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -22,7 +22,7 @@ class SyncEngineTest {
     fun parsesWebSocketSnapshotReadyEventAndHttpGetEnvelope() {
         val snapshotFrame = json.parseToJsonElement(
             """{"type":"snapshot","epoch":"e1","headSeq":4,"reset":true,"snapshot":{""" +
-                """"projects":[{"id":"p1","name":"Proj","allowWrite":true}],""" +
+                """"projects":[{"id":"p1","name":"Proj"}],""" +
                 """"models":[{"alias":"kimi","name":"Kimi K2","provider":"kimi","modelId":"k2","efforts":["low","high"],"defaultEffort":"low"}],""" +
                 """"profiles":[{"id":"prof1","slug":"builder","name":"Builder","intendedUse":"code","prompt":"p","modelAlias":"kimi","effort":"","revision":2,"archived":false}],""" +
                 """"workers":[${workerJson("w1", status = "idle", createdAt = "2026-12-26T00:00:00Z", updatedAt = "2026-12-26T00:00:01Z")}]}}""",
@@ -31,7 +31,8 @@ class SyncEngineTest {
         assertEquals("e1", parsed.snapshot.epoch)
         assertEquals(4L, parsed.snapshot.headSeq)
         assertEquals(1, parsed.snapshot.projects!!.size)
-        assertTrue(parsed.snapshot.projects!![0].allowWrite)
+        assertEquals("p1", parsed.snapshot.projects!![0].id)
+        assertEquals("Proj", parsed.snapshot.projects!![0].name)
         assertEquals(listOf("low", "high"), parsed.snapshot.models!![0].efforts)
         assertEquals(2, parsed.snapshot.profiles!![0].revision)
         val worker = parsed.snapshot.workers!!.single()
@@ -102,7 +103,7 @@ class SyncEngineTest {
         assertEquals("e1", applied.state.epoch)
         assertEquals(0L, applied.state.lastSeq)
 
-        val created = ServerEvent(
+        val created = NodeEvent(
             epoch = "e1",
             seq = 1,
             type = "worker.created",
@@ -210,7 +211,7 @@ class SyncEngineTest {
         )
 
         // Native steer events carry requestId/message only and never change worker fields.
-        val steer = ServerEvent(
+        val steer = NodeEvent(
             epoch = "e1",
             seq = 8,
             type = "worker.steer_applied",
@@ -231,7 +232,7 @@ class SyncEngineTest {
     fun reducerPreservesAuthoritativeSameMillisecondOrderOnSnapshotUpdatesAndNewWorkers() {
         val reducer = SyncReducer()
         // w-z was created first at .000000001Z; w-a second at .000000002Z. Both truncate to the
-        // same epoch millisecond, while server authoritative order is created_at ASC, id ASC.
+        // same epoch millisecond, while Agent Node authoritative order is created_at ASC, id ASC.
         val workers = listOf("w-z", "w-a").map { id ->
             json.decodeFromJsonElement(
                 app.collab.model.WorkerSnapshot.serializer(),
@@ -257,7 +258,7 @@ class SyncEngineTest {
         assertEquals(10L, state.headSeq)
 
         // Status update of the second worker replaces it in place; it must not jump by id or ms.
-        val partial = ServerEvent(
+        val partial = NodeEvent(
             epoch = "e1",
             seq = 11,
             type = "worker.updated",
@@ -276,7 +277,7 @@ class SyncEngineTest {
         assertEquals(listOf("w-z", "w-a"), result.state.workers.map { it.id })
 
         // A genuinely new worker is appended to the existing list even with an earlier timestamp.
-        val created = ServerEvent(
+        val created = NodeEvent(
             epoch = "e1",
             seq = 12,
             type = "worker.created",

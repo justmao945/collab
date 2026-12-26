@@ -36,7 +36,7 @@ class ForegroundServiceUiTest {
 
     @Test
     fun foregroundServiceRunsWhileDirectorHasActiveWorkersAndStopsWhenIdle() {
-        assertTrue(runBlocking { app.container.resetForTests(FakeUiServerGateway(), FakeUiKimiGateway()) })
+        assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), FakeUiKimiGateway()) })
         val launched = ActivityScenario.launch(MainActivity::class.java)
         scenario = launched
         val ref = java.util.concurrent.atomic.AtomicReference<CollabViewModel>()

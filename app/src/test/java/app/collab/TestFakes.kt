@@ -1,7 +1,7 @@
 package app.collab
 
 import app.collab.data.IdempotencyStore
-import app.collab.data.ServerDataStore
+import app.collab.data.NodeDataStore
 import app.collab.db.DirectorTriggerDao
 import app.collab.db.DirectorTriggerEntity
 import app.collab.db.DocumentDao
@@ -21,15 +21,25 @@ import app.collab.db.TodoEntity
 import app.collab.db.TransactionRunner
 import app.collab.model.ChildProfile
 import app.collab.model.ModelInfo
-import app.collab.model.PairedServer
+import app.collab.model.ModelWriteRequest
+import app.collab.model.NodeDevice
+import app.collab.model.NodeLogEntry
+import app.collab.model.NodeModel
+import app.collab.model.NodeProvider
+import app.collab.model.NodeSettings
+import app.collab.model.NodeSettingsWriteRequest
+import app.collab.model.PairedNode
 import app.collab.model.ProfileWriteRequest
+import app.collab.model.ProjectDetail
 import app.collab.model.ProjectInfo
+import app.collab.model.ProjectWriteRequest
 import app.collab.model.WorkerCreateRequest
 import app.collab.model.WorkerSnapshot
 import app.collab.net.EventSocketHandle
 import app.collab.net.EventSocketListener
-import app.collab.net.ServerConnection
-import app.collab.net.ServerGateway
+import app.collab.net.NodeConnection
+import app.collab.net.NodeException
+import app.collab.net.NodeGateway
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
@@ -178,11 +188,11 @@ class FakeTriggerDao : DirectorTriggerDao {
     override fun observeUnconsumedCount(): Flow<Int> = MutableStateFlow(0)
 }
 
-class FakeServerDataStore(
-    paired: PairedServer? = null,
+class FakeNodeDataStore(
+    paired: PairedNode? = null,
     private val idempotency: IdempotencyStore = IdempotencyStore(FakeIdempotencyDao()),
-) : ServerDataStore {
-    var paired: PairedServer? = paired
+) : NodeDataStore {
+    var paired: PairedNode? = paired
     val projects = mutableListOf<ProjectInfo>()
     val profiles = mutableListOf<ChildProfile>()
     val workers = mutableListOf<WorkerSnapshot>()
@@ -190,7 +200,7 @@ class FakeServerDataStore(
     var catchUpRequests = 0
         private set
 
-    override suspend fun getPaired(): PairedServer? = paired
+    override suspend fun getPaired(): PairedNode? = paired
     override suspend fun requestIdForKey(key: String, kind: String): String {
         requestKeys += key to kind
         return idempotency.requestIdForKey(key, kind)
@@ -222,10 +232,16 @@ class FakeServerDataStore(
     }
 }
 
-class FakeServerGateway : ServerGateway {
+class FakeNodeGateway : NodeGateway {
     val calls = mutableListOf<String>()
     var projects: List<ProjectInfo> = emptyList()
     var models: List<ModelInfo> = emptyList()
+    var projectDetails: List<ProjectDetail> = emptyList()
+    var nodeModels: List<NodeModel> = emptyList()
+    var nodeSettings: NodeSettings = NodeSettings(revision = 1)
+    var providers: List<NodeProvider> = emptyList()
+    var devices: List<NodeDevice> = emptyList()
+    var logs: List<NodeLogEntry> = emptyList()
     var profiles: List<ChildProfile> = emptyList()
     var workers: List<WorkerSnapshot> = emptyList()
     var readProjectResult: JsonObject = JsonObject(emptyMap())
@@ -283,16 +299,81 @@ class FakeServerGateway : ServerGateway {
         ChildProfile(id = id, archived = true, revision = revision + 1)
     }
 
-    override suspend fun pair(qr: app.collab.net.QrPayload, deviceName: String): ServerConnection {
+    override suspend fun pair(qr: app.collab.net.QrPayload, deviceName: String): NodeConnection {
         calls += "pair:${qr.origin}:$deviceName"
-        return ServerConnection(qr.origin, qr.name ?: "server", "device-1", "token-1")
+        return NodeConnection(qr.origin, qr.name ?: "node", "device-1", "token-1")
     }
-    override suspend fun getProjects(connection: ServerConnection): List<ProjectInfo> {
+    override suspend fun getProjects(connection: NodeConnection): List<ProjectInfo> {
         calls += "getProjects"
         return projects
     }
+    override suspend fun getProjectDetails(connection: NodeConnection): List<ProjectDetail> {
+        calls += "getProjectDetails"
+        return projectDetails
+    }
+    override suspend fun getProjectDetail(connection: NodeConnection, id: String): ProjectDetail {
+        calls += "getProjectDetail:$id"
+        return projectDetails.firstOrNull { it.id == id }
+            ?: throw NodeException(404, "project_not_found", "project not found")
+    }
+    override suspend fun createProject(
+        connection: NodeConnection,
+        draft: ProjectWriteRequest,
+    ): ProjectDetail {
+        calls += "createProject:${draft.id}"
+        val created = ProjectDetail(
+            id = draft.id.orEmpty(),
+            name = draft.name,
+            root = draft.root,
+            maxWorkers = draft.maxWorkers,
+            revision = 1,
+        )
+        projectDetails = projectDetails + created
+        projects = projects + ProjectInfo(created.id, created.name)
+        return created
+    }
+    override suspend fun updateProject(
+        connection: NodeConnection,
+        id: String,
+        draft: ProjectWriteRequest,
+    ): ProjectDetail {
+        calls += "updateProject:$id:${draft.revision}"
+        val existing = projectDetails.firstOrNull { it.id == id }
+            ?: throw NodeException(404, "project_not_found", "project not found")
+        val updated = existing.copy(
+            name = draft.name,
+            root = draft.root,
+            maxWorkers = draft.maxWorkers,
+            revision = existing.revision + 1,
+        )
+        projectDetails = projectDetails.map { if (it.id == id) updated else it }
+        projects = projects.map { if (it.id == id) ProjectInfo(id, updated.name) else it }
+        return updated
+    }
+    override suspend fun deleteProject(connection: NodeConnection, id: String, revision: Int) {
+        calls += "deleteProject:$id:$revision"
+        projectDetails = projectDetails.filterNot { it.id == id }
+        projects = projects.filterNot { it.id == id }
+    }
+    override suspend fun getNodeSettings(connection: NodeConnection): NodeSettings {
+        calls += "getNodeSettings"
+        return nodeSettings
+    }
+    override suspend fun updateNodeSettings(
+        connection: NodeConnection,
+        request: NodeSettingsWriteRequest,
+    ): NodeSettings {
+        calls += "updateNodeSettings:${request.revision}"
+        nodeSettings = nodeSettings.copy(
+            nodeName = request.nodeName,
+            publicOrigin = request.publicOrigin,
+            limits = request.limits,
+            revision = request.revision + 1,
+        )
+        return nodeSettings
+    }
     override suspend fun readProject(
-        connection: ServerConnection,
+        connection: NodeConnection,
         projectId: String,
         path: String,
         offset: Int,
@@ -301,23 +382,72 @@ class FakeServerGateway : ServerGateway {
         calls += "readProject:$projectId:$path:$offset:$limit"
         return readProjectResult
     }
-    override suspend fun getCatalog(connection: ServerConnection): List<ModelInfo> {
-        calls += "getCatalog"
+    override suspend fun getModels(connection: NodeConnection): List<ModelInfo> {
+        calls += "getModels"
         return models
     }
-    override suspend fun getProfiles(connection: ServerConnection): List<ChildProfile> {
+    override suspend fun getModelDetails(connection: NodeConnection): List<NodeModel> {
+        calls += "getModelDetails"
+        return nodeModels
+    }
+    override suspend fun getModelDetail(connection: NodeConnection, alias: String): NodeModel {
+        calls += "getModelDetail:$alias"
+        return nodeModels.firstOrNull { it.alias == alias }
+            ?: throw NodeException(404, "model_not_found", "model not found")
+    }
+    override suspend fun createModel(
+        connection: NodeConnection,
+        draft: ModelWriteRequest,
+    ): NodeModel {
+        calls += "createModel:${draft.alias}"
+        val created = NodeModel(
+            alias = draft.alias.orEmpty(),
+            name = draft.name,
+            provider = draft.provider,
+            modelId = draft.modelId,
+            efforts = draft.efforts,
+            defaultEffort = draft.defaultEffort,
+            revision = 1,
+        )
+        nodeModels = nodeModels + created
+        return created
+    }
+    override suspend fun updateModel(
+        connection: NodeConnection,
+        alias: String,
+        draft: ModelWriteRequest,
+    ): NodeModel {
+        calls += "updateModel:$alias:${draft.revision}"
+        val existing = nodeModels.firstOrNull { it.alias == alias }
+            ?: throw NodeException(404, "model_not_found", "model not found")
+        val updated = existing.copy(
+            name = draft.name,
+            provider = draft.provider,
+            modelId = draft.modelId,
+            efforts = draft.efforts,
+            defaultEffort = draft.defaultEffort,
+            revision = existing.revision + 1,
+        )
+        nodeModels = nodeModels.map { if (it.alias == alias) updated else it }
+        return updated
+    }
+    override suspend fun deleteModel(connection: NodeConnection, alias: String, revision: Int) {
+        calls += "deleteModel:$alias:$revision"
+        nodeModels = nodeModels.filterNot { it.alias == alias }
+    }
+    override suspend fun getProfiles(connection: NodeConnection): List<ChildProfile> {
         calls += "getProfiles"
         return profiles
     }
     override suspend fun createProfile(
-        connection: ServerConnection,
+        connection: NodeConnection,
         draft: ProfileWriteRequest,
     ): ChildProfile {
         calls += "createProfile:${draft.name}"
         return createProfileHandler(draft)
     }
     override suspend fun updateProfile(
-        connection: ServerConnection,
+        connection: NodeConnection,
         id: String,
         draft: ProfileWriteRequest,
     ): ChildProfile {
@@ -325,30 +455,62 @@ class FakeServerGateway : ServerGateway {
         return updateProfileHandler(id, draft)
     }
     override suspend fun archiveProfile(
-        connection: ServerConnection,
+        connection: NodeConnection,
         id: String,
         revision: Int,
     ): ChildProfile {
         calls += "archiveProfile:$id:$revision"
         return archiveHandler(id, revision)
     }
-    override suspend fun getWorkers(connection: ServerConnection): List<WorkerSnapshot> {
+    override suspend fun getProviders(connection: NodeConnection): List<NodeProvider> {
+        calls += "getProviders"
+        return providers
+    }
+    override suspend fun setProviderKey(
+        connection: NodeConnection,
+        id: String,
+        apiKey: String,
+    ): NodeProvider {
+        calls += "setProviderKey:$id"
+        val existing = providers.firstOrNull { it.id == id }
+            ?: NodeProvider(id = id, name = id, configured = false)
+        val updated = existing.copy(configured = true)
+        providers = providers.filterNot { it.id == id } + updated
+        return updated
+    }
+    override suspend fun clearProviderKey(connection: NodeConnection, id: String): NodeProvider {
+        calls += "clearProviderKey:$id"
+        val existing = providers.firstOrNull { it.id == id }
+            ?: NodeProvider(id = id, name = id, configured = false)
+        val updated = existing.copy(configured = false)
+        providers = providers.filterNot { it.id == id } + updated
+        return updated
+    }
+    override suspend fun getDevices(connection: NodeConnection): List<NodeDevice> {
+        calls += "getDevices"
+        return devices
+    }
+    override suspend fun getLogs(connection: NodeConnection, limit: Int): List<NodeLogEntry> {
+        calls += "getLogs:$limit"
+        return logs
+    }
+    override suspend fun getWorkers(connection: NodeConnection): List<WorkerSnapshot> {
         calls += "getWorkers"
         return workers
     }
-    override suspend fun getWorker(connection: ServerConnection, id: String): WorkerSnapshot {
+    override suspend fun getWorker(connection: NodeConnection, id: String): WorkerSnapshot {
         calls += "getWorker:$id"
         return workers.firstOrNull { it.id == id } ?: WorkerSnapshot(id = id)
     }
     override suspend fun createWorker(
-        connection: ServerConnection,
+        connection: NodeConnection,
         request: WorkerCreateRequest,
     ): WorkerSnapshot {
         calls += "createWorker:${request.requestId}:${request.projectId}:${request.profileId}"
         return createWorkerHandler(request)
     }
     override suspend fun steerWorker(
-        connection: ServerConnection,
+        connection: NodeConnection,
         workerId: String,
         requestId: String,
         message: String,
@@ -357,7 +519,7 @@ class FakeServerGateway : ServerGateway {
         return steerHandler(workerId, requestId, message)
     }
     override suspend fun abortWorker(
-        connection: ServerConnection,
+        connection: NodeConnection,
         workerId: String,
         requestId: String,
     ): WorkerSnapshot {
@@ -365,7 +527,7 @@ class FakeServerGateway : ServerGateway {
         return abortHandler(workerId, requestId)
     }
     override suspend fun getEvents(
-        connection: ServerConnection,
+        connection: NodeConnection,
         afterSeq: Long,
         epoch: String?,
         limit: Int,
@@ -374,7 +536,7 @@ class FakeServerGateway : ServerGateway {
         return JsonObject(emptyMap())
     }
     override fun openEventsSocket(
-        connection: ServerConnection,
+        connection: NodeConnection,
         afterSeq: Long,
         epoch: String?,
         listener: EventSocketListener,

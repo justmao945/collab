@@ -62,7 +62,7 @@ class TaskCancelUiTest {
 
     @Test
     fun taskCancelDialogRequiresExplicitConfirmAndDeclineHasNoAbortSideEffect() {
-        val gateway = FakeUiServerGateway().apply { workers = listOf(worker) }
+        val gateway = FakeUiNodeGateway().apply { workers = listOf(worker) }
         val kimi = FakeUiKimiGateway().apply {
             enqueue(taskCancelCompletion("call_1"))
             enqueue(textCompletion("Declined safely"))
@@ -73,7 +73,7 @@ class TaskCancelUiTest {
         runBlocking {
             val stores = app.container.stores!!
             stores.cache.replaceWorkers(listOf(worker))
-            stores.cache.savePaired(CollabTestSupport.pairedServer())
+            stores.cache.savePaired(CollabTestSupport.pairedNode())
             stores.settings.saveApiKey("test-key")
         }
 

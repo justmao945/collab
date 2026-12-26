@@ -71,11 +71,11 @@ data class DocumentVersionEntity(
     val createdAt: Long,
 )
 
-@Entity(tableName = "paired_server")
-data class PairedServerEntity(
+@Entity(tableName = "paired_node")
+data class PairedNodeEntity(
     @PrimaryKey val id: Int = 1,
     val origin: String,
-    val serverName: String,
+    val nodeName: String,
     val deviceId: String,
     val token: String,
     val pairedAt: Long,
@@ -133,7 +133,6 @@ data class WorkerEntity(
 data class ProjectEntity(
     @PrimaryKey val id: String,
     val name: String,
-    val allowWrite: Boolean,
     val updatedAt: Long,
 )
 

@@ -121,11 +121,11 @@ fun SettingsRootScreen(
                         )
                         Hairline(Modifier.padding(start = 64.dp, end = 14.dp))
                         SettingsRow(
-                            title = stringResource(R.string.settings_server),
-                            subtitle = stringResource(R.string.settings_server_summary),
-                            iconRes = R.drawable.ic_server,
-                            onClick = { viewModel.navigate(AppRoute.Server) },
-                            testTag = "settings_server",
+                            title = stringResource(R.string.settings_node),
+                            subtitle = stringResource(R.string.settings_node_summary),
+                            iconRes = R.drawable.ic_node,
+                            onClick = { viewModel.navigate(AppRoute.Node) },
+                            testTag = "settings_node",
                         )
                     }
                 }
@@ -665,7 +665,7 @@ fun ChildAgentsScreen(
                         tint = MaterialTheme.colorScheme.onBackground,
                     )
                 }
-                val addEnabled = state.pairedServer != null
+                val addEnabled = state.pairedNode != null
                 IconButton(
                     onClick = { viewModel.navigate(AppRoute.ChildProfileEdit(null)) },
                     enabled = addEnabled,
@@ -685,7 +685,7 @@ fun ChildAgentsScreen(
                 }
             },
         )
-        if (state.pairedServer == null) {
+        if (state.pairedNode == null) {
             BannerMessage(
                 text = stringResource(R.string.child_agents_unpaired),
                 isError = false,
@@ -1192,20 +1192,20 @@ private fun DropdownField(
 }
 
 @Composable
-fun ServerSettingsScreen(
+fun NodeSettingsScreen(
     state: CollabUiState,
     viewModel: CollabViewModel,
 ) {
     var showRevokeConfirm by rememberSaveable { mutableStateOf(false) }
-    val paired = state.pairedServer
+    val paired = state.pairedNode
     val syncStatus = state.syncStatus
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .testTag("settings_server_screen"),
+            .testTag("settings_node_screen"),
     ) {
         CollabBackBar(
-            title = stringResource(R.string.server_title),
+            title = stringResource(R.string.node_title),
             onBack = { viewModel.back() },
         )
         Box(
@@ -1239,7 +1239,7 @@ fun ServerSettingsScreen(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = stringResource(R.string.server_status_label),
+                                text = stringResource(R.string.node_status_label),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f),
@@ -1247,9 +1247,9 @@ fun ServerSettingsScreen(
                             Text(
                                 text = stringResource(
                                     if (paired == null) {
-                                        R.string.server_not_paired
+                                        R.string.node_not_paired
                                     } else {
-                                        R.string.server_paired
+                                        R.string.node_paired
                                     },
                                 ),
                                 style = MaterialTheme.typography.titleSmall,
@@ -1263,36 +1263,36 @@ fun ServerSettingsScreen(
                         }
                         if (paired == null && state.pairingResetRequired) {
                             BannerMessage(
-                                text = stringResource(R.string.server_pairing_reset_notice),
+                                text = stringResource(R.string.node_pairing_reset_notice),
                                 isError = true,
-                                modifier = Modifier.testTag("server_pairing_reset_notice"),
+                                modifier = Modifier.testTag("node_pairing_reset_notice"),
                             )
                         }
                         if (paired == null) {
                             Text(
-                                text = stringResource(R.string.server_unpaired_hint),
+                                text = stringResource(R.string.node_unpaired_hint),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(top = 2.dp),
                             )
                         } else {
                             Hairline(Modifier.padding(vertical = 4.dp))
-                            ServerInfoLine(
-                                text = stringResource(R.string.server_name_label, paired.serverName),
+                            NodeInfoLine(
+                                text = stringResource(R.string.node_name_label, paired.nodeName),
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 3,
                             )
-                            ServerInfoLine(
-                                text = stringResource(R.string.server_origin_label, paired.origin),
+                            NodeInfoLine(
+                                text = stringResource(R.string.node_origin_label, paired.origin),
                                 maxLines = 3,
                             )
-                            ServerInfoLine(
-                                text = stringResource(R.string.server_device_label, paired.deviceId),
+                            NodeInfoLine(
+                                text = stringResource(R.string.node_device_label, paired.deviceId),
                                 maxLines = 2,
                             )
-                            ServerInfoLine(
+                            NodeInfoLine(
                                 text = stringResource(
-                                    R.string.server_cursor_label,
+                                    R.string.node_cursor_label,
                                     state.syncCursor.epoch ?: "—",
                                     state.syncCursor.lastSeq,
                                 ),
@@ -1301,12 +1301,12 @@ fun ServerSettingsScreen(
                             Hairline(Modifier.padding(vertical = 4.dp))
                             val syncStateText = when {
                                 syncStatus.usingWebSocket -> stringResource(
-                                    R.string.server_sync_state_websocket,
+                                    R.string.node_sync_state_websocket,
                                 )
                                 syncStatus.connected -> stringResource(
-                                    R.string.server_sync_state_polling,
+                                    R.string.node_sync_state_polling,
                                 )
-                                else -> stringResource(R.string.server_sync_state_offline)
+                                else -> stringResource(R.string.node_sync_state_offline)
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 StatusDot(
@@ -1331,7 +1331,7 @@ fun ServerSettingsScreen(
                             }
                             syncStatus.lastError?.takeIf { it.isNotBlank() }?.let { error ->
                                 BannerMessage(
-                                    text = stringResource(R.string.server_sync_error, error.take(200)),
+                                    text = stringResource(R.string.node_sync_error, error.take(200)),
                                     isError = true,
                                 )
                             }
@@ -1339,38 +1339,100 @@ fun ServerSettingsScreen(
                     }
                 }
 
+                if (paired != null) {
+                    QuietCard {
+                        Column {
+                            SettingsRow(
+                                title = stringResource(R.string.node_projects_title),
+                                subtitle = stringResource(R.string.node_projects_summary),
+                                iconRes = R.drawable.ic_document,
+                                onClick = { viewModel.navigate(AppRoute.NodeProjects) },
+                                testTag = "node_projects_row",
+                            )
+                            Hairline(Modifier.padding(start = 64.dp, end = 14.dp))
+                            SettingsRow(
+                                title = stringResource(R.string.node_models_title),
+                                subtitle = stringResource(R.string.node_models_summary),
+                                iconRes = R.drawable.ic_models,
+                                onClick = { viewModel.navigate(AppRoute.NodeModels) },
+                                testTag = "node_models_row",
+                            )
+                            Hairline(Modifier.padding(start = 64.dp, end = 14.dp))
+                            SettingsRow(
+                                title = stringResource(R.string.node_profiles_title),
+                                subtitle = stringResource(R.string.node_profiles_summary),
+                                iconRes = R.drawable.ic_children,
+                                onClick = { viewModel.navigate(AppRoute.ChildAgents) },
+                                testTag = "node_profiles_row",
+                            )
+                            Hairline(Modifier.padding(start = 64.dp, end = 14.dp))
+                            SettingsRow(
+                                title = stringResource(R.string.node_providers_title),
+                                subtitle = stringResource(R.string.node_providers_summary),
+                                iconRes = R.drawable.ic_agent,
+                                onClick = { viewModel.navigate(AppRoute.NodeProviders) },
+                                testTag = "node_providers_row",
+                            )
+                            Hairline(Modifier.padding(start = 64.dp, end = 14.dp))
+                            SettingsRow(
+                                title = stringResource(R.string.node_config_title),
+                                subtitle = stringResource(R.string.node_config_summary),
+                                iconRes = R.drawable.ic_node,
+                                onClick = { viewModel.navigate(AppRoute.NodeConfig) },
+                                testTag = "node_config_row",
+                            )
+                            Hairline(Modifier.padding(start = 64.dp, end = 14.dp))
+                            SettingsRow(
+                                title = stringResource(R.string.node_devices_title),
+                                subtitle = stringResource(R.string.node_devices_summary),
+                                iconRes = R.drawable.ic_visibility,
+                                onClick = { viewModel.navigate(AppRoute.NodeDevices) },
+                                testTag = "node_devices_row",
+                            )
+                            Hairline(Modifier.padding(start = 64.dp, end = 14.dp))
+                            SettingsRow(
+                                title = stringResource(R.string.node_logs_title),
+                                subtitle = stringResource(R.string.node_logs_summary),
+                                iconRes = R.drawable.ic_document,
+                                onClick = { viewModel.navigate(AppRoute.NodeLogs) },
+                                testTag = "node_logs_row",
+                            )
+                        }
+                    }
+                }
+
                 if (paired == null) {
                     CollabPrimaryButton(
-                        text = stringResource(R.string.server_pair_action),
+                        text = stringResource(R.string.node_pair_action),
                         onClick = { viewModel.navigate(AppRoute.PairScanner) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("server_pair_button"),
+                            .testTag("node_pair_button"),
                     )
                 } else {
                     CollabPrimaryButton(
-                        text = stringResource(R.string.server_sync_now_action),
+                        text = stringResource(R.string.node_sync_now_action),
                         onClick = { viewModel.syncNow() },
                         enabled = !syncStatus.syncing,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("server_sync_button"),
+                            .testTag("node_sync_button"),
                     )
                     CollabSecondaryButton(
-                        text = stringResource(R.string.server_pair_action),
+                        text = stringResource(R.string.node_pair_action),
                         onClick = { viewModel.navigate(AppRoute.PairScanner) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("server_pair_button"),
+                            .testTag("node_pair_button"),
                     )
                     Hairline(Modifier.padding(vertical = 4.dp))
                     CollabSecondaryButton(
-                        text = stringResource(R.string.server_revoke_action),
+                        text = stringResource(R.string.node_revoke_action),
                         onClick = { showRevokeConfirm = true },
                         destructive = true,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("server_revoke_button"),
+                            .testTag("node_revoke_button"),
                     )
                 }
                 Spacer(Modifier.height(8.dp))
@@ -1381,18 +1443,18 @@ fun ServerSettingsScreen(
     if (showRevokeConfirm) {
         AlertDialog(
             onDismissRequest = { showRevokeConfirm = false },
-            title = { Text(stringResource(R.string.server_revoke_confirm_title)) },
-            text = { Text(stringResource(R.string.server_revoke_confirm_message)) },
+            title = { Text(stringResource(R.string.node_revoke_confirm_title)) },
+            text = { Text(stringResource(R.string.node_revoke_confirm_message)) },
             confirmButton = {
                 TextButton(
                     onClick = {
                         showRevokeConfirm = false
                         viewModel.revokePairing()
                     },
-                    modifier = Modifier.testTag("server_revoke_confirm"),
+                    modifier = Modifier.testTag("node_revoke_confirm"),
                 ) {
                     Text(
-                        text = stringResource(R.string.server_revoke_confirm_action),
+                        text = stringResource(R.string.node_revoke_confirm_action),
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
@@ -1407,7 +1469,7 @@ fun ServerSettingsScreen(
 }
 
 @Composable
-private fun ServerInfoLine(
+private fun NodeInfoLine(
     text: String,
     color: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurfaceVariant,
     maxLines: Int = 2,

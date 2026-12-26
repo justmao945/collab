@@ -2,28 +2,24 @@
 
 ## Project layout
 
-- `app/` — native Kotlin/Jetpack Compose Android app (one Super Agent; camera QR scan; encrypted Room/SQLCipher storage; fixed Kimi Code client).
-- `server/` — Go server, SQLite store, native in-process Worker runtime (`internal/provider`, `internal/tools`, `internal/agent`), embedded Admin web assets, and deterministic test fake provider.
-- `web/` — React + TypeScript + Vite Admin UI source; the production build writes `server/internal/webassets/dist`.
-- `docs/` — `server-api.md` (exact HTTP/WebSocket contract) and `architecture.md` (components and boundaries).
-- `Makefile` — canonical build, test, format, vet, and smoke targets.
+- `app/` — native Kotlin/Jetpack Compose Android app (one Super Agent; Android Node Config; camera QR scan; encrypted Room/SQLCipher storage; fixed Kimi Code client).
+- `node/` — Go Agent Node (`cmd/collab-node`), SQLite store, native in-process Worker runtime (`internal/provider`, `internal/tools`, `internal/agent`), authenticated `/v1` API, and deterministic test fake provider.
+- `docs/` — `node-api.md` (exact Node HTTP/WebSocket contract) and `architecture.md` (components and boundaries).
+- `Makefile` — canonical build, test, format, vet, and smoke targets for the Agent Node.
+- There is no browser console or separate UI build project.
 
 ## Quick commands
 
 ```bash
-# Server + Admin assets
+# Agent Node binary -> bin/collab-node
 make build
+
+# Go format/vet and tests
 make test
 make smoke
-
-# Individual server/web checks
-make web
-make test-web
-make server
-make test-server
-make gofmt
 make vet
-cd server && go test ./... && go vet ./...
+make gofmt
+cd node && go test ./... && go vet ./...
 
 # Android checks/build
 ./gradlew :app:testDebugUnitTest
@@ -36,27 +32,31 @@ cd server && go test ./... && go vet ./...
 ## Product invariants
 
 - The Android app is **one native Super Agent** with one timeline: no conversation list/chat-management UI, no WebView, and no alternate agent modes.
-- The Super Agent talks directly to fixed Kimi Code endpoints over HTTPS using Kimi K3.1 Pro; the API key is stored encrypted at rest on the device and is never sent to the Collab server. The server stores no Director chat context or provider key.
-- The server executes delegated work with native in-process Workers. The phone keeps the Director context; Workers receive only their explicit brief and snapshotted Profile prompt.
+- The Super Agent talks directly to fixed Kimi Code endpoints over HTTPS using Kimi K3.1 Pro; the Android Director API key is stored encrypted at rest on the device and is never sent to the Agent Node. The Agent Node stores no Director chat context and no Android Director Kimi Code key.
+- The Agent Node executes delegated work with native in-process Workers. The phone keeps the Director context; Workers receive only their explicit brief and snapshotted Profile prompt.
+- **Node Config lives only in the Android app.** There is no browser console or separate config listener. `collab-node` prints a compact Unicode terminal QR code on startup; in a TTY, Enter prints a fresh one-time QR without restarting Workers (non-TTY prints once). Scan it in Android to pair and configure the node (Node Config is under **Settings → Agent Node**). Mobile Node Config covers Projects, Models, Profiles, Provider keys, and Node Settings; Devices and Logs are read-only lists. Workers are managed in Tasks, not Node Config.
+- Binary and systemd unit naming use `collab-node` and `collab-node.service`.
 - Android resources ship English and `zh-rCN`; UI copy must cover both. Docs and code comments are English.
 
-## Server and Admin invariants
+## Node and API invariants
 
-- **Plaintext trusted-LAN HTTP only.** The device listener defaults to `0.0.0.0:7443` and serves only `/healthz` and `/v1/*`; the Admin listener defaults to `127.0.0.1:8080`, requires a numeric loopback address, has **no login/password/admin token/session/cookie**, and serves `/healthz`, `/admin/api/*`, and the SPA. Route groups are isolated (404 across listeners). No TLS/HTTPS listeners, certificate generation, or SPKI pinning.
-- Admin API calls require `X-Collab-Admin: 1`; device API calls use a per-device `Authorization: Bearer <token>` whose SHA-256 hash is stored. Pairing codes are one-time and in memory.
-- **SQLite is the sole runtime configuration source** (`dataDir/collab.db`): settings, Projects, Models, Profiles. No `server.json` or other runtime config files. `-publicOrigin` only bootstraps first-run settings; stored settings win later. Listener flags stay startup-only.
-- Admin UI/API provide full CRUD for Projects, Models, Profiles (create/edit/archive), and Settings, plus pairing/devices, Workers, and logs. Admin profile forms show the stored prompt **read-only** and must omit `prompt` when saving; server updates preserve the stored prompt when `prompt` is omitted, while API clients may still set it.
+- **Plaintext trusted-LAN HTTP only.** `collab-node` runs one listener (`-listen`, default `0.0.0.0:7443`) serving `/healthz`, `POST /v1/pair`, authenticated `/v1/*`, and `/v1/ws`. There is no config listener, SPA, browser console, account/password, login/session/cookie, API-key header, or config token. Route auth is the one-time pairing code plus per-device bearer token. No TLS/HTTPS listeners, certificate generation, or SPKI pinning.
+- All `/v1/*` routes except `POST /v1/pair` require `Authorization: Bearer <deviceToken>`; tokens are stored only as SHA-256 hashes. Pairing codes are one-time and in memory. Terminal QR payload is `{v,origin,code,name}`; `POST /v1/pair` returns `{deviceId,deviceToken,nodeName}`. The same paired token authenticates Android Node Config and device operations.
+- **SQLite is the sole runtime configuration source** (`<dataDir>/collab.db`): settings, Projects, Models, Profiles, encrypted provider credentials, Workers, devices, events, logs, and meta. No JSON runtime config file. `-publicOrigin` only bootstraps first-run settings; stored settings win later. Listener flags stay startup-only.
+- **Latest-only schema and protocol.** Do not add legacy routes, flags, config files, SQLite migrations, Room migrations, or exported historical schemas. Android Room v6 uses `fallbackToDestructiveMigration`, so an older app database is recreated on open and local chat, documents, and pairing are lost. The node rejects unsupported old SQLite schemas and never automatically deletes its database; back up `collab.db` and `credentials.key` before upgrades and re-pair if needed.
+- Current API contract: `GET`/`PUT /v1/node`; CRUD `/v1/projects` and `/v1/models` (model catalog endpoint removed); `/v1/profiles`; `GET /v1/providers` and `PUT`/`DELETE /v1/providers/{id}/key`; `/v1/devices`; `/v1/logs`; plus existing `/v1/pair`, `/v1/projects/read`, `/v1/workers`, `/v1/events`, and `/v1/ws`.
+- Node object fields are exactly `{nodeName,version,listen,publicOrigin,dataDir,startedAt,epoch,headSeq,revision,projects,models,limits}`. Project and Model sync uses the same full `ProjectDetail`/`NodeModel` shapes everywhere.
 - Projects have only id/name/root/maxWorkers/revision. Models have only alias/name/provider/modelId/efforts/defaultEffort/revision. Profiles have only id/slug/name/intendedUse/prompt/modelAlias/effort/revision/archived. Do not add tool-policy, write-permission, or default-project/profile routing fields (`toolPolicy`, `read_only`, `read_write`, `allowWrite`, `maxToolPolicy`, `defaultProfileId`, `defaultProjectId`).
-- Built-ins are seeded once (`meta` key `builtin_defaults_v1`): `deepseek-v4.1-flash` and `k3.1-pro` models; `task` (DeepSeek V4.1 Flash) and `designer` (Kimi K3.1 Pro, effort `high`) Profiles. Never overwrite later user edits or recreate deleted/archived built-ins.
-- Worker creation requires explicit `projectId` and `profileId`. The server executes only allowlisted native provider/model pairs (`opencode-go/deepseek-v4.1-flash`, `kimi-code/k3.1-pro`) using server-only environment credentials `COLLAB_OPENCODE_GO_API_KEY` and `COLLAB_KIMI_CODE_API_KEY`; never store or return keys, add arbitrary production endpoints, or silently substitute models. Production binaries must not include a base-URL override.
-- Workers use the complete fixed native toolset (`read`, `list`, `glob`, `grep`, `edit`, `write`, `bash`). File tools use Go `os.Root` containment; bash is unsandboxed server-user execution and must be documented honestly. Do not add tool-policy, default-project/profile routing, or `allowWrite`/`read_only` fields.
+- Built-ins are seeded once (`meta` key `builtin_defaults_v1`): `deepseek-v4.1-flash` and `k3.1-pro` models (default effort `max`); `task` (DeepSeek V4.1 Flash) and `designer` (Kimi K3.1 Pro) Profiles, both with effort `max`. Never overwrite later user edits or recreate deleted/archived built-ins.
+- Worker creation requires explicit `projectId` and `profileId`. The node executes only allowlisted native provider/model pairs (`opencode-go/deepseek-v4.1-flash`, `kimi-code/k3.1-pro`) using provider API keys configured only through Android Node Config `/v1/providers`; never add arbitrary production endpoints or silently substitute models. Production binaries must not include a base-URL override.
+- Workers use the complete fixed native toolset (`read`, `list`, `glob`, `grep`, `edit`, `write`, `bash`). File tools use Go `os.Root` containment; bash is unsandboxed node-user execution and must be documented honestly. Do not add tool-policy, default-project/profile routing, or `allowWrite`/`read_only` fields.
 - A Worker snapshots its Profile prompt, model, effort, and Profile revision; later Profile edits affect only new Workers. Keep stable creation ordering and refuse Project deletion when Workers reference it; refuse Model deletion while Profiles/Workers reference it.
-- Native steer acceptance is durable only while running; messages are injected in order at safe model boundaries after complete tool batches, and `applied` events mark that boundary. Steer must never kill an active tool. Abort cancels the provider request/tools/process group and discards unapplied steers. Bash process-group cancellation is not reliable for detached/new-session descendants (`setsid`), and pipe waits must remain bounded; keep this limitation documented. On server restart, active Workers become `interrupted` and are never replayed. Events are durably ordered with epoch/gap snapshot resets.
-- Provider credentials never enter SQLite, Admin/device APIs, QR codes, events, logs, or bash child environments. Raw key values are removed from surfaced provider errors. Treat environment and same-user host access as trusted; this is not a credential sandbox.
+- Native steer acceptance is durable only while running; messages are injected in order at safe model boundaries after complete tool batches, and `applied` events mark that boundary. Steer must never kill an active tool. Abort cancels the provider request/tools/process group and discards unapplied steers. Bash process-group cancellation is not reliable for detached/new-session descendants (`setsid`), and pipe waits must remain bounded; keep this limitation documented. On node restart, active Workers become `interrupted` and are never replayed. Events are durably ordered with epoch/gap snapshot resets.
+- Provider API keys are configured only through Android Node Config (`GET /v1/providers`, `PUT`/`DELETE /v1/providers/{id}/key` with PUT body `{apiKey}`), and stored as AES-GCM ciphertext in SQLite with a random runtime key in `<dataDir>/credentials.key` (mode `0600`, not user configuration); there are no environment-variable or config-file provider credentials and no `source` field. Provider objects are only `{id,name,configured}`. A database backup needs `credentials.key` to restore saved credentials. Keys are write-only and never returned or placed in logs, QR codes, events, or API responses. Raw key values are removed from surfaced provider errors and are not inherited by bash child environments. Treat same-user host access as trusted; this is not a credential sandbox.
 - The `/v1/projects/read` endpoint confines reads to Project roots (no absolute/traversal/symlink escape; UTF-8 text only; capped/paginated). Its containment is separate from Worker tools; file tools are root-contained but not inode-isolated, and bash is not confined at all. There is no inter-Worker file locking.
 
 ## Storage and UI checks
 
-- Android Room changes need exported schemas under `app/schemas/` and non-destructive encrypted migrations; never use destructive fallback or drop encrypted storage.
-- Keep Admin web regressions in `web/src/lib.test.ts`; Pairing cards must remain responsive without horizontal overflow, and table action buttons stay inside `.action-row` wrappers (not flex-styled `<td>` cells). Run `cd web && npm test && npm run build` after web changes so embedded assets stay current.
-- Keep secrets, signing files, runtime databases, and local provider credentials out of the repository. Keep README, docs, API contracts, and comments consistent with the code.
+- Android local Room/SQLCipher storage and node SQLite are latest-only: no migration guarantee, no exported historical schemas, and no compatibility fallback. Room v6 uses `fallbackToDestructiveMigration`, recreating an older app database on open and losing local chat, documents, and pairing. The node fails unsupported old schemas and never automatically deletes its database; back up `collab.db` and `credentials.key` before upgrades.
+- Node Config is Android UI only; keep API/QR/sync/UI regression coverage in Android tests (`app/src/test/...` including `NodeContractTest.kt`, `UiStateLogicTest.kt`, and `NodeConfigUiTest.kt`). Run `./gradlew :app:testDebugUnitTest` after app/Node Config changes. Never add browser console assets or UI build steps.
+- Keep secrets, signing files, runtime databases, `credentials.key`, and local provider credentials out of the repository. Keep README, docs, API contracts, and comments consistent with the code.

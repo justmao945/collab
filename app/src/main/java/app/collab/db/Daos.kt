@@ -111,17 +111,17 @@ interface DocumentDao {
 }
 
 @Dao
-interface PairedServerDao {
-    @Query("SELECT * FROM paired_server WHERE id = 1")
-    fun observe(): Flow<PairedServerEntity?>
+interface PairedNodeDao {
+    @Query("SELECT * FROM paired_node WHERE id = 1")
+    fun observe(): Flow<PairedNodeEntity?>
 
-    @Query("SELECT * FROM paired_server WHERE id = 1")
-    suspend fun get(): PairedServerEntity?
+    @Query("SELECT * FROM paired_node WHERE id = 1")
+    suspend fun get(): PairedNodeEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun put(server: PairedServerEntity)
+    suspend fun put(node: PairedNodeEntity)
 
-    @Query("DELETE FROM paired_server")
+    @Query("DELETE FROM paired_node")
     suspend fun deleteAll()
 }
 

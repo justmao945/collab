@@ -38,7 +38,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Deterministic visual capture fixture: seeds fake stores (no provider or server credentials),
+ * Deterministic visual capture fixture: seeds fake stores (no provider or Agent Node credentials),
  * clears FLAG_SECURE only for the test window, and writes screenshots to the app's external files
  * directory. Pass -e screenshotPrefix=before|after to label a run.
  */
@@ -72,7 +72,7 @@ class ScreenshotFixtureTest {
         ),
     )
     private val projects = listOf(
-        ProjectInfo(id = "proj-collab", name = "Collab App", allowWrite = true),
+        ProjectInfo(id = "proj-collab", name = "Collab App"),
     )
     private val profiles = listOf(
         ChildProfile(
@@ -236,9 +236,9 @@ class ScreenshotFixtureTest {
         back()
         waitForTag("settings_screen")
 
-        composeRule.onNodeWithTag("settings_server").performClick()
-        waitForTag("settings_server_screen")
-        capture("10-server-light")
+        composeRule.onNodeWithTag("settings_node").performClick()
+        waitForTag("settings_node_screen")
+        capture("10-node-light")
         back()
         waitForTag("settings_screen")
         back()
@@ -334,7 +334,7 @@ class ScreenshotFixtureTest {
     }
 
     private fun seedAll() {
-        val gateway = FakeUiServerGateway().apply {
+        val gateway = FakeUiNodeGateway().apply {
             this.projects = this@ScreenshotFixtureTest.projects
             this.models = this@ScreenshotFixtureTest.models
             this.profiles = this@ScreenshotFixtureTest.profiles
@@ -350,7 +350,7 @@ class ScreenshotFixtureTest {
                 workers = workers,
                 cursor = SyncCursor(epoch = "epoch-demo", lastSeq = 42, headSeq = 42),
             )
-            stores.cache.savePaired(CollabTestSupport.pairedServer())
+            stores.cache.savePaired(CollabTestSupport.pairedNode())
             stores.settings.saveApiKey("sk-demo-local-only")
             stores.settings.saveAgentSettings(
                 AgentSettings(

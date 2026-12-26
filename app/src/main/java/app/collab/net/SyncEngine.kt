@@ -3,7 +3,7 @@ package app.collab.net
 import app.collab.model.ChildProfile
 import app.collab.model.ModelInfo
 import app.collab.model.ProjectInfo
-import app.collab.model.ServerEvent
+import app.collab.model.NodeEvent
 import app.collab.model.TERMINAL_WORKER_STATUSES
 import app.collab.model.WorkerSnapshot
 import java.time.Instant
@@ -39,7 +39,7 @@ sealed interface ParsedSyncPayload {
         val epoch: String?,
         val headSeq: Long?,
         val reset: Boolean,
-        val events: List<ServerEvent>,
+        val events: List<NodeEvent>,
     ) : ParsedSyncPayload
 
     data class Combined(
@@ -47,7 +47,7 @@ sealed interface ParsedSyncPayload {
         val epoch: String?,
         val headSeq: Long?,
         val reset: Boolean,
-        val events: List<ServerEvent>,
+        val events: List<NodeEvent>,
     ) : ParsedSyncPayload
 
     data class Ready(
@@ -177,7 +177,7 @@ object SyncPayloadParser {
         )
     }
 
-    private fun parseEvents(array: JsonArray, fallbackEpoch: String?): List<ServerEvent> {
+    private fun parseEvents(array: JsonArray, fallbackEpoch: String?): List<NodeEvent> {
         return array.map { element ->
             val obj = element as? JsonObject
                 ?: throw SyncFormatException("Event entry must be a JSON object.")
@@ -185,14 +185,14 @@ object SyncPayloadParser {
         }
     }
 
-    private fun parseEvent(obj: JsonObject, fallbackEpoch: String?): ServerEvent {
+    private fun parseEvent(obj: JsonObject, fallbackEpoch: String?): NodeEvent {
         val dataElement = obj["data"]
         val data = when (dataElement) {
             is JsonObject -> dataElement
             is JsonNull, null -> null
             else -> buildJsonObject { put("value", dataElement) }
         }
-        return ServerEvent(
+        return NodeEvent(
             epoch = obj.stringOrNull("epoch") ?: fallbackEpoch ?: "",
             seq = obj.longOrNull("seq") ?: throw SyncFormatException("Event is missing seq."),
             type = obj.stringOrNull("type").orEmpty(),
@@ -258,7 +258,7 @@ sealed interface ApplySyncResult {
 }
 
 /**
- * Deterministic reducer for server snapshot/event application. Dedupes by seq, detects gaps and
+ * Deterministic reducer for Agent Node snapshot/event application. Dedupes by seq, detects gaps and
  * epoch changes (which require resetting caches and re-snapshotting), and merges worker updates.
  */
 class SyncReducer(initialState: SyncCacheState = SyncCacheState()) {
@@ -284,7 +284,7 @@ class SyncReducer(initialState: SyncCacheState = SyncCacheState()) {
         return ApplySyncResult.SnapshotApplied(next)
     }
 
-    fun applyEvent(event: ServerEvent): ApplySyncResult {
+    fun applyEvent(event: NodeEvent): ApplySyncResult {
         val current = state
         if (event.seq <= 0) return ApplySyncResult.DuplicateIgnored
         if (current.epoch != null) {
@@ -328,7 +328,6 @@ class SyncReducer(initialState: SyncCacheState = SyncCacheState()) {
         } else if (
             type.contains("project") ||
             type.contains("profile") ||
-            type.contains("catalog") ||
             type.contains("model")
         ) {
             needsRefresh = true
@@ -359,7 +358,7 @@ class SyncReducer(initialState: SyncCacheState = SyncCacheState()) {
         return existing.status != worker.status
     }
 
-    private fun mergeWorker(event: ServerEvent, existing: WorkerSnapshot?): WorkerSnapshot? {
+    private fun mergeWorker(event: NodeEvent, existing: WorkerSnapshot?): WorkerSnapshot? {
         val type = event.type.lowercase()
         // Steer accepted/applied events carry {requestId,message}, not a worker snapshot.
         if (type.contains("steer")) return null
