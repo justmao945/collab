@@ -86,8 +86,8 @@ object CollabMigrations {
     }
 
     /**
-     * Child agent profiles no longer carry tool policy or default project fields, and workers run
-     * remote omp with its normal tools. Rebuild both cache tables to drop obsolete columns while
+     * Child agent profiles no longer carry tool policy or default project fields, and workers are
+     * native Go Agent workers. Rebuild both cache tables to drop obsolete columns while
      * preserving every cached row. Local chat, documents and to-dos are untouched.
      */
     val MIGRATION_3_4: Migration = object : Migration(3, 4) {

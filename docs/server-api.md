@@ -310,7 +310,7 @@ A `ProjectDetail` is `{id, name, root, maxWorkers, activeWorkers, revision}`.
   - Errors: `400 invalid_project`, `409 project_exists`, `409 project_name_conflict`.
 - `PUT /admin/api/projects/{id}` with `{name, root, maxWorkers, revision}` (optional `id` must match) -> `200 ProjectDetail` with revision incremented.
   - Errors: `400 invalid_request` / `invalid_project`, `404 project_not_found`, `409 revision_conflict`, `409 project_name_conflict`.
-  - Editing a Project root affects Workers started later; existing Worker runners retain their launch root.
+  - Editing a Project root affects Workers started later and subsequent `/v1/projects/read` calls; an active Worker retains the Project root captured at run start for its native file tools.
 - `DELETE /admin/api/projects/{id}?revision=N` (or JSON body `{"revision":N}`) -> `{"deleted":true,"id":"..."}`.
   - Deletion is refused with `409 project_in_use` while any Worker (active or historical) references the Project. Revision is optional but checked when supplied (`409 revision_conflict`).
 
