@@ -1,6 +1,5 @@
 package app.collab.storage
 
-import app.collab.R
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -11,11 +10,10 @@ import java.nio.file.StandardCopyOption
 /**
  * Encrypted, whole-file storage in the app's private directory.
  *
- * The plaintext is encrypted before any file is opened, so neither the target file nor the
- * temporary file ever contains plaintext. Writes go to a temporary file in the same directory,
- * are synced, and are then atomically renamed over the target. Any failure leaves the previous
- * target file untouched and is reported as [CollabStorageException]; callers never fall back to
- * plaintext.
+ * Plaintext is encrypted before any file is opened, so neither the target file nor the temporary
+ * file ever contains plaintext. Writes go to a temporary file in the same directory, are synced,
+ * and atomically renamed over the target. Failures leave the previous file untouched and never
+ * fall back to plaintext.
  */
 class EncryptedFileStore(
     private val file: File,
@@ -27,23 +25,14 @@ class EncryptedFileStore(
         val encrypted = try {
             target.readBytes()
         } catch (e: IOException) {
-            throw CollabStorageException(
-                R.string.error_read_storage_failed,
-                cause = e,
-            )
+            throw CollabStorageException("Could not read saved collab data.", e)
         } catch (e: SecurityException) {
-            throw CollabStorageException(
-                R.string.error_read_storage_failed,
-                cause = e,
-            )
+            throw CollabStorageException("Could not read saved collab data.", e)
         }
         return try {
             cipher.decrypt(encrypted)
         } catch (e: CollabCryptoException) {
-            throw CollabStorageException(
-                R.string.error_decrypt_links_failed,
-                cause = e,
-            )
+            throw CollabStorageException("Could not decrypt saved collab data.", e)
         }
     }
 
@@ -51,17 +40,13 @@ class EncryptedFileStore(
         val encrypted = try {
             cipher.encrypt(plaintext)
         } catch (e: CollabCryptoException) {
-            throw CollabStorageException(
-                R.string.error_encrypt_links_failed,
-                cause = e,
-            )
+            throw CollabStorageException("Could not encrypt collab data.", e)
         }
-
         val target = file.absoluteFile
         val parent = target.parentFile
-            ?: throw CollabStorageException(R.string.error_storage_folder_missing)
+            ?: throw CollabStorageException("Collab storage folder is missing.")
         if (!parent.exists() && !parent.mkdirs() && !parent.exists()) {
-            throw CollabStorageException(R.string.error_storage_folder_failed)
+            throw CollabStorageException("Could not create collab storage folder.")
         }
         val temp = File(parent, "${target.name}.tmp")
         var committed = false
@@ -79,20 +64,13 @@ class EncryptedFileStore(
                     StandardCopyOption.REPLACE_EXISTING,
                 )
             } catch (e: AtomicMoveNotSupportedException) {
-                // POSIX rename(2) on Android app storage is atomic and replaces the target.
                 if (!temp.renameTo(target)) throw e
             }
             committed = true
         } catch (e: IOException) {
-            throw CollabStorageException(
-                R.string.error_save_links_failed,
-                cause = e,
-            )
+            throw CollabStorageException("Could not save collab data.", e)
         } catch (e: SecurityException) {
-            throw CollabStorageException(
-                R.string.error_save_links_failed,
-                cause = e,
-            )
+            throw CollabStorageException("Could not save collab data.", e)
         } finally {
             if (!committed) {
                 try {

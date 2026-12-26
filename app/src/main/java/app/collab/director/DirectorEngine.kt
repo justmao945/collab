@@ -1,0 +1,610 @@
+package app.collab.director
+
+import app.collab.data.ChatStore
+import app.collab.data.ContextStore
+import app.collab.data.SettingsStore
+import app.collab.director.ContextCompactor
+import app.collab.model.AgentSettings
+import app.collab.model.KimiCompletion
+import app.collab.model.KimiDelta
+import app.collab.model.KimiSchemaException
+import app.collab.model.ModelMessage
+import app.collab.model.ModelToolCall
+import app.collab.model.WorkerSnapshot
+import app.collab.net.KimiGateway
+import app.collab.net.SyncPayloadParser
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.JsonArray
+
+data class DirectorState(
+    val running: Boolean = false,
+    val streamingText: String = "",
+    val streamingReasoning: String = "",
+    val pendingTriggers: Int = 0,
+) {
+    val active: Boolean get() = running || pendingTriggers > 0
+}
+
+/** Thread-safe coalescing buffer between OkHttp SSE callbacks and UI state updates. */
+class StreamBuffer {
+    private val lock = Any()
+    private val content = StringBuilder()
+    private val reasoning = StringBuilder()
+
+    fun append(delta: KimiDelta) {
+        synchronized(lock) {
+            if (delta.content.isNotEmpty()) content.append(delta.content)
+            if (delta.reasoning.isNotEmpty()) reasoning.append(delta.reasoning)
+        }
+    }
+
+    fun drain(): Pair<String, String> = synchronized(lock) {
+        val c = content.toString()
+        val r = reasoning.toString()
+        content.setLength(0)
+        reasoning.setLength(0)
+        c to r
+    }
+}
+
+/**
+ * The single serialized Director. Triggers (user prompts, worker completion events) are queued
+ * one at a time. Kimi runs rounds with strict native tools, repairs incomplete tool calls on
+ * cancellation/crash, persists encrypted context checkpoints/event tails, and never writes to the
+ * database per streamed token.
+ */
+class DirectorEngine(
+    private val scope: CoroutineScope,
+    private val chat: ChatStore,
+    private val contextStore: ContextStore,
+    private val settings: SettingsStore,
+    private val tools: DirectorTools,
+    private val kimi: KimiGateway,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val maxRounds: Int = DEFAULT_MAX_ROUNDS,
+) {
+    private sealed interface Trigger {
+        data class Prompt(val promptId: String) : Trigger
+        data class WorkerDone(val key: String, val workerId: String) : Trigger
+    }
+
+    private data class WorkingContext(
+        var messages: MutableList<ModelMessage>,
+        var digest: String?,
+        var lastPromptTokens: Long,
+    )
+
+    private val _state = MutableStateFlow(DirectorState())
+    val state: StateFlow<DirectorState> = _state.asStateFlow()
+
+    private val channel = Channel<Trigger>(Channel.UNLIMITED)
+    private val counterLock = Any()
+    private var pendingCount = 0
+    private var currentJob: Job? = null
+    private var consumerJob: Job? = null
+
+    @Volatile
+    private var activePrefix: String = ""
+    @Volatile
+    private var activeRound: Int = 0
+
+    init {
+        consumerJob = scope.launch {
+            for (trigger in channel) {
+                synchronized(counterLock) {
+                    pendingCount = (pendingCount - 1).coerceAtLeast(0)
+                }
+                updatePendingState()
+                val job = launch { runTrigger(trigger) }
+                currentJob = job
+                job.join()
+                currentJob = null
+                _state.update {
+                    it.copy(running = false, streamingText = "", streamingReasoning = "")
+                }
+            }
+        }
+    }
+
+    fun startRecovery() {
+        scope.launch {
+            runCatching {
+                contextStore.loadRepairedAndPersist()
+                chat.resetRunningPromptsToPending()
+                val prompts = chat.listActivePrompts()
+                for (prompt in prompts) {
+                    if (prompt.status != ChatStore.PROMPT_CANCELLED) enqueue(Trigger.Prompt(prompt.id))
+                }
+                for (trigger in chat.listUnconsumedTriggers()) {
+                    enqueue(Trigger.WorkerDone(trigger.key, trigger.workerId))
+                }
+            }
+        }
+    }
+
+    fun enqueuePrompt(promptId: String) {
+        enqueue(Trigger.Prompt(promptId))
+    }
+
+    suspend fun onWorkerCompletion(worker: WorkerSnapshot) {
+        // One wake per worker execution/completion identity (turn + terminal status), never keyed on
+        // mutable update timestamps/result/error. SyncReducer also filters same-turn duplicates.
+        val key = "worker_done:${worker.id}:${worker.turn}:${worker.status}"
+        val payload = runCatching {
+            SyncPayloadParser.json.encodeToString(WorkerSnapshot.serializer(), worker)
+        }.getOrDefault("{}")
+        if (chat.recordDirectorTrigger(key, worker.id, payload)) {
+            enqueue(Trigger.WorkerDone(key, worker.id))
+        }
+    }
+
+    fun stopCurrent() {
+        currentJob?.cancel()
+    }
+
+    suspend fun resetContext() {
+        val job = currentJob
+        if (job != null) {
+            job.cancel()
+            job.cancelAndJoin()
+        }
+        contextStore.clear()
+        _state.update { it.copy(streamingText = "", streamingReasoning = "") }
+    }
+
+    fun stopConsumer() {
+        consumerJob?.cancel()
+        currentJob?.cancel()
+    }
+
+    private fun enqueue(trigger: Trigger) {
+        synchronized(counterLock) { pendingCount++ }
+        if (channel.trySend(trigger).isFailure) {
+            synchronized(counterLock) { pendingCount = (pendingCount - 1).coerceAtLeast(0) }
+            return
+        }
+        updatePendingState()
+    }
+
+    private fun updatePendingState() {
+        val count = synchronized(counterLock) { pendingCount }
+        _state.update { it.copy(pendingTriggers = count) }
+    }
+
+    private suspend fun runTrigger(trigger: Trigger) {
+        _state.update {
+            it.copy(
+                running = true,
+                streamingText = "",
+                streamingReasoning = "",
+            )
+        }
+        try {
+            when (trigger) {
+                is Trigger.Prompt -> processPrompt(trigger.promptId)
+                is Trigger.WorkerDone -> processWorkerDone(trigger.key, trigger.workerId)
+            }
+        } catch (e: CancellationException) {
+            handleCancellation(trigger)
+            throw e
+        } catch (e: Exception) {
+            handleFailure(trigger, e)
+        } finally {
+            activePrefix = ""
+            activeRound = 0
+            _state.update {
+                it.copy(running = false, streamingText = "", streamingReasoning = "")
+            }
+        }
+    }
+
+    private suspend fun processPrompt(promptId: String) {
+        val prompt = chat.getPrompt(promptId) ?: return
+        if (prompt.status == ChatStore.PROMPT_DONE || prompt.status == ChatStore.PROMPT_CANCELLED) return
+        val agentSettings = settings.getAgentSettings()
+        val apiKey = settings.readApiKey()
+        if (apiKey.isNullOrBlank()) {
+            chat.upsertAssistantMessage(
+                id = "error:$promptId",
+                content = "",
+                status = ChatStore.STATUS_ERROR_NO_KEY,
+                createdAt = clock(),
+            )
+            chat.markPromptDone(promptId)
+            return
+        }
+        chat.markPromptRunning(promptId)
+        val work = loadWorkingContext()
+        val prefix = "assistant:$promptId"
+        val existingFinal = findFinalAssistant(work.messages, prefix)
+        if (existingFinal != null) {
+            persistExistingFinal(existingFinal)
+            chat.markPromptDone(promptId)
+            return
+        }
+        val userMessage = ModelMessage(
+            localId = "prompt:$promptId",
+            role = "user",
+            content = prompt.text,
+            createdAt = prompt.createdAt,
+        )
+        appendIfAbsent(work, userMessage)
+        val startRound = nextRound(work.messages, prefix)
+        maybeCompact(work, agentSettings)
+        val finished = runAgentLoop(
+            work = work,
+            agentSettings = agentSettings,
+            apiKey = apiKey,
+            prefix = prefix,
+            startRound = startRound,
+        )
+        if (finished) {
+            chat.markPromptDone(promptId)
+        } else {
+            chat.upsertAssistantMessage(
+                id = "error:$promptId",
+                content = "Stopped after $maxRounds tool rounds.",
+                status = ChatStore.STATUS_ERROR,
+                createdAt = clock(),
+            )
+            chat.markPromptDone(promptId)
+        }
+    }
+
+    private suspend fun processWorkerDone(key: String, workerId: String) {
+        val trigger = chat.listUnconsumedTriggers().firstOrNull { it.key == key }
+        val agentSettings = settings.getAgentSettings()
+        val apiKey = settings.readApiKey()
+        if (apiKey.isNullOrBlank()) {
+            chat.markTriggerConsumed(key)
+            return
+        }
+        val work = loadWorkingContext()
+        val prefix = "assistant:worker:$key"
+        val existingFinal = findFinalAssistant(work.messages, prefix)
+        if (existingFinal != null) {
+            persistExistingFinal(existingFinal)
+            chat.markTriggerConsumed(key)
+            return
+        }
+        val userMessage = ModelMessage(
+            localId = "worker_done:$key",
+            role = "user",
+            content = "Worker completion event. Summarize the result for the user and continue or " +
+                "delegate follow-up work if needed. Worker data: ${trigger?.payloadJson ?: workerId}",
+            createdAt = clock(),
+        )
+        appendIfAbsent(work, userMessage)
+        maybeCompact(work, agentSettings)
+        val startRound = nextRound(work.messages, prefix)
+        val finished = runAgentLoop(
+            work = work,
+            agentSettings = agentSettings,
+            apiKey = apiKey,
+            prefix = prefix,
+            startRound = startRound,
+        )
+        chat.markTriggerConsumed(key)
+        if (!finished) {
+            chat.upsertAssistantMessage(
+                id = "error:worker:$key",
+                content = "Stopped after $maxRounds tool rounds.",
+                status = ChatStore.STATUS_ERROR,
+                createdAt = clock(),
+            )
+        }
+    }
+
+    /**
+     * Runs Kimi tool rounds. Returns true when a final assistant message without tool calls was
+     * persisted, false when the bounded round limit was reached.
+     */
+    private suspend fun runAgentLoop(
+        work: WorkingContext,
+        agentSettings: AgentSettings,
+        apiKey: String,
+        prefix: String,
+        startRound: Int,
+    ): Boolean {
+        var round = startRound
+        while (round < startRound + maxRounds) {
+            activePrefix = prefix
+            activeRound = round
+            _state.update { it.copy(streamingText = "", streamingReasoning = "") }
+            val wireMessages = ModelMessageCodec.toWireMessages(
+                systemPrompt = agentSettings.prompt,
+                digest = work.digest,
+                messages = work.messages,
+            )
+            val completion = streamRound(
+                apiKey = apiKey,
+                messages = wireMessages,
+                tools = tools.specs(),
+                effort = agentSettings.effort,
+            )
+            val toolCalls = normalizeToolCalls(completion.toolCalls, round)
+            val assistantLocalId = "$prefix:$round"
+            val assistantMessage = ModelMessage(
+                localId = assistantLocalId,
+                role = "assistant",
+                content = completion.content?.takeIf { it.isNotEmpty() },
+                reasoningContent = completion.reasoning?.takeIf { it.isNotEmpty() },
+                toolCalls = toolCalls,
+                createdAt = clock(),
+            )
+            if (
+                assistantMessage.content == null &&
+                assistantMessage.reasoningContent == null &&
+                toolCalls.isEmpty()
+            ) {
+                throw KimiSchemaException("Kimi returned an empty completion.")
+            }
+            appendCanonical(work, assistantMessage)
+            completion.usage?.promptTokens?.let { tokens ->
+                work.lastPromptTokens = tokens.toLong().coerceAtLeast(0)
+                contextStore.updatePromptTokens(work.lastPromptTokens)
+            }
+            val visibleContent = assistantMessage.content
+            if (!visibleContent.isNullOrBlank()) {
+                chat.upsertAssistantMessage(
+                    id = assistantLocalId,
+                    content = visibleContent,
+                    status = ChatStore.STATUS_COMPLETE,
+                    reasoning = assistantMessage.reasoningContent,
+                    createdAt = assistantMessage.createdAt,
+                )
+            }
+            _state.update { it.copy(streamingText = "", streamingReasoning = "") }
+
+            if (toolCalls.isEmpty()) {
+                saveCheckpoint(work)
+                maybeCompact(work, agentSettings)
+                return true
+            }
+
+            for (call in toolCalls) {
+                val resultJson = tools.execute(call, assistantLocalId)
+                val toolMessage = ModelMessageCodec.toolResultMessage(
+                    localId = "tool:$assistantLocalId:${call.id}",
+                    call = call,
+                    resultJson = resultJson,
+                    createdAt = clock(),
+                )
+                appendCanonical(work, toolMessage)
+            }
+            saveCheckpoint(work)
+            maybeCompact(work, agentSettings)
+            round++
+        }
+        saveCheckpoint(work)
+        return false
+    }
+
+    private suspend fun streamRound(
+        apiKey: String,
+        messages: JsonArray,
+        tools: List<app.collab.model.ToolSpec>,
+        effort: String,
+    ): KimiCompletion = coroutineScope {
+        val buffer = StreamBuffer()
+        var text = ""
+        var reasoning = ""
+        val flushJob = launch {
+            while (isActive) {
+                delay(STREAM_COALESCE_MS)
+                val (contentDelta, reasoningDelta) = buffer.drain()
+                if (contentDelta.isNotEmpty() || reasoningDelta.isNotEmpty()) {
+                    text += contentDelta
+                    reasoning += reasoningDelta
+                    _state.update {
+                        it.copy(streamingText = text, streamingReasoning = reasoning)
+                    }
+                }
+            }
+        }
+        try {
+            kimi.streamChat(
+                apiKey = apiKey,
+                messages = messages,
+                tools = tools,
+                reasoningEffort = effort,
+                onDelta = { delta -> buffer.append(delta) },
+            )
+        } finally {
+            flushJob.cancel()
+            val (contentDelta, reasoningDelta) = buffer.drain()
+            if (contentDelta.isNotEmpty() || reasoningDelta.isNotEmpty()) {
+                text += contentDelta
+                reasoning += reasoningDelta
+                _state.update {
+                    it.copy(streamingText = text, streamingReasoning = reasoning)
+                }
+            }
+        }
+    }
+
+    private suspend fun loadWorkingContext(): WorkingContext {
+        val loaded = contextStore.loadRepairedAndPersist()
+        return WorkingContext(
+            messages = loaded.messages.toMutableList(),
+            digest = loaded.digest,
+            lastPromptTokens = loaded.lastPromptTokens,
+        )
+    }
+
+    private suspend fun appendIfAbsent(work: WorkingContext, message: ModelMessage) {
+        val localId = message.localId
+        if (localId != null && work.messages.any { it.localId == localId }) return
+        if (contextStore.append(message)) {
+            work.messages += message
+        }
+    }
+
+    private suspend fun appendCanonical(work: WorkingContext, message: ModelMessage) {
+        val localId = message.localId
+        if (localId != null && work.messages.any { it.localId == localId }) return
+        if (contextStore.append(message)) {
+            work.messages += message
+        }
+    }
+
+    private suspend fun saveCheckpoint(work: WorkingContext) {
+        contextStore.saveCheckpoint(
+            messages = work.messages,
+            digest = work.digest,
+            lastPromptTokens = work.lastPromptTokens,
+        )
+    }
+
+    private suspend fun maybeCompact(
+        work: WorkingContext,
+        agentSettings: AgentSettings,
+    ) {
+        val threshold = agentSettings.thresholdTokens
+        val systemTokens = ContextCompactor.estimateTextTokens(agentSettings.prompt).toLong()
+        val budget = (threshold - systemTokens).coerceAtLeast(1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val estimated = ContextCompactor.estimateTokens(work.messages, work.digest)
+        val overProviderThreshold = work.lastPromptTokens >= threshold
+        val overEstimate = estimated >= budget
+        if (!overProviderThreshold && !overEstimate) return
+
+        var result = ContextCompactor.compact(work.messages, budget, work.digest)
+        if (!result.changed && overProviderThreshold && estimated > 4) {
+            result = ContextCompactor.compact(
+                messages = work.messages,
+                thresholdTokens = (estimated * 3 / 4).coerceAtLeast(1),
+                previousDigest = work.digest,
+            )
+        }
+        if (!result.changed) return
+        work.messages = result.messages.toMutableList()
+        work.digest = result.digest
+        work.lastPromptTokens = 0
+        saveCheckpoint(work)
+    }
+
+    private fun findFinalAssistant(messages: List<ModelMessage>, prefix: String): ModelMessage? {
+        return messages.lastOrNull { message ->
+            message.role == "assistant" &&
+                message.toolCalls.isEmpty() &&
+                !message.content.isNullOrBlank() &&
+                message.localId?.startsWith("$prefix:") == true
+        }
+    }
+
+    private suspend fun persistExistingFinal(message: ModelMessage) {
+        val id = message.localId ?: return
+        chat.upsertAssistantMessage(
+            id = id,
+            content = message.content.orEmpty(),
+            status = ChatStore.STATUS_COMPLETE,
+            reasoning = message.reasoningContent,
+            createdAt = message.createdAt.takeIf { it > 0 } ?: clock(),
+        )
+    }
+
+    private fun nextRound(messages: List<ModelMessage>, prefix: String): Int {
+        var maxRound = -1
+        val regex = Regex("^${Regex.escape(prefix)}:(\\d+)$")
+        for (message in messages) {
+            val localId = message.localId ?: continue
+            val match = regex.matchEntire(localId) ?: continue
+            val value = match.groupValues[1].toIntOrNull() ?: continue
+            if (message.role == "assistant" && value > maxRound) maxRound = value
+        }
+        return maxRound + 1
+    }
+
+    private fun normalizeToolCalls(
+        calls: List<app.collab.model.KimiToolCall>,
+        round: Int,
+    ): List<ModelToolCall> {
+        val seen = mutableSetOf<String>()
+        return calls.mapIndexed { index, call ->
+            var id = call.id.trim()
+            if (id.isEmpty() || seen.contains(id)) {
+                var candidate = "call_${round}_$index"
+                var suffix = 1
+                while (seen.contains(candidate)) candidate = "call_${round}_${index}_${suffix++}"
+                id = candidate
+            }
+            seen += id
+            ModelToolCall(id = id, name = call.name.trim(), arguments = call.arguments)
+        }
+    }
+
+    private suspend fun handleCancellation(trigger: Trigger) {
+        val partial = _state.value.streamingText
+        val prefix = activePrefix
+        val round = activeRound
+        withContext(NonCancellable) {
+            if (partial.isNotBlank() && prefix.isNotBlank()) {
+                runCatching {
+                    chat.upsertAssistantMessage(
+                        id = "stopped:$prefix:$round",
+                        content = partial,
+                        status = ChatStore.STATUS_STOPPED,
+                        createdAt = clock(),
+                    )
+                }
+            }
+            runCatching { contextStore.loadRepairedAndPersist() }
+            when (trigger) {
+                is Trigger.Prompt -> runCatching { chat.markPromptCancelled(trigger.promptId) }
+                is Trigger.WorkerDone -> runCatching { chat.markTriggerConsumed(trigger.key) }
+            }
+        }
+    }
+
+    private suspend fun handleFailure(trigger: Trigger, error: Exception) {
+        runCatching { contextStore.loadRepairedAndPersist() }
+        val message = error.message?.take(600).orEmpty()
+        when (trigger) {
+            is Trigger.Prompt -> {
+                runCatching {
+                    chat.upsertAssistantMessage(
+                        id = "error:${trigger.promptId}",
+                        content = message,
+                        status = ChatStore.STATUS_ERROR,
+                        createdAt = clock(),
+                    )
+                    chat.markPromptDone(trigger.promptId)
+                }
+            }
+
+            is Trigger.WorkerDone -> {
+                runCatching {
+                    if (message.isNotBlank()) {
+                        chat.upsertAssistantMessage(
+                            id = "error:worker:${trigger.key}",
+                            content = message,
+                            status = ChatStore.STATUS_ERROR,
+                            createdAt = clock(),
+                        )
+                    }
+                    chat.markTriggerConsumed(trigger.key)
+                }
+            }
+        }
+    }
+
+    companion object {
+        const val DEFAULT_MAX_ROUNDS = 16
+        const val STREAM_COALESCE_MS = 40L
+    }
+}

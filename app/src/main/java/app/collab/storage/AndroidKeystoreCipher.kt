@@ -96,8 +96,18 @@ class AndroidKeystoreCipher(
 
     companion object {
         const val DEFAULT_KEY_ALIAS = "collab_entries_master_key"
+        const val DB_PASSPHRASE_KEY_ALIAS = "collab_db_passphrase_key"
+        const val KIMI_API_KEY_ALIAS = "collab_kimi_api_key"
 
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_SIZE_BITS = 256
+
+        /** Deletes a non-exportable key entry. Used only for an explicit local-data reset. */
+        fun deleteKey(alias: String) {
+            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            if (keyStore.containsAlias(alias)) {
+                keyStore.deleteEntry(alias)
+            }
+        }
     }
 }

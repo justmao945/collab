@@ -1,0 +1,203 @@
+package app.collab.net
+
+import app.collab.model.KimiApiException
+import app.collab.model.KimiCompletion
+import app.collab.model.KimiDelta
+import app.collab.model.KimiSchemaException
+import app.collab.model.KimiToolCall
+import app.collab.model.TokenUsage
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
+import okio.BufferedSource
+
+/** Reads Server-Sent Events `data:` fields, honoring blank-line event boundaries. */
+class SseEventReader(private val source: BufferedSource) {
+    fun nextData(): String? {
+        val data = StringBuilder()
+        var hasData = false
+        while (true) {
+            val line = source.readUtf8Line() ?: return if (hasData) data.toString() else null
+            if (line.isEmpty()) {
+                if (hasData) return data.toString()
+                continue
+            }
+            if (line.startsWith(":")) continue
+            val colon = line.indexOf(':')
+            val field = if (colon >= 0) line.substring(0, colon) else line
+            if (field != "data") continue
+            var value = if (colon >= 0) line.substring(colon + 1) else ""
+            if (value.startsWith(" ")) value = value.substring(1)
+            if (hasData) data.append('\n')
+            data.append(value)
+            hasData = true
+        }
+    }
+}
+
+/**
+ * Accumulates Kimi streaming chunks: content, reasoning_content, indexed tool_call id/name/argument
+ * fragments, usage, finish_reason and in-stream errors.
+ */
+class KimiSseAccumulator(
+    private val json: Json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+    },
+) {
+    private val content = StringBuilder()
+    private val reasoning = StringBuilder()
+    private val calls = sortedMapOf<Int, MutableToolCall>()
+    private var usage: TokenUsage? = null
+    private var finishReason: String? = null
+    private var sawChoice = false
+    private var sawUsage = false
+    var done: Boolean = false
+        private set
+
+    private class MutableToolCall {
+        val id = StringBuilder()
+        val name = StringBuilder()
+        val arguments = StringBuilder()
+    }
+
+    fun consumeData(payload: String): KimiDelta {
+        val trimmed = payload.trim()
+        if (trimmed.isEmpty()) return KimiDelta()
+        if (trimmed == "[DONE]") {
+            done = true
+            return KimiDelta()
+        }
+        val element = try {
+            json.parseToJsonElement(trimmed)
+        } catch (e: SerializationException) {
+            throw KimiSchemaException("Kimi SSE payload is not valid JSON.", e)
+        } catch (e: IllegalArgumentException) {
+            throw KimiSchemaException("Kimi SSE payload is not valid JSON.", e)
+        }
+        val obj = element as? JsonObject
+            ?: throw KimiSchemaException("Kimi SSE payload must be a JSON object.")
+
+        obj["error"]?.let { errorElement ->
+            throw parseStreamError(errorElement)
+        }
+
+        var contentDelta = ""
+        var reasoningDelta = ""
+        var toolCallsChanged = false
+
+        val usageElement = obj["usage"]
+        if (usageElement is JsonObject) {
+            val parsed = TokenUsage(
+                promptTokens = (usageElement["prompt_tokens"] as? JsonPrimitive)?.intOrNull,
+                completionTokens = (usageElement["completion_tokens"] as? JsonPrimitive)?.intOrNull,
+                totalTokens = (usageElement["total_tokens"] as? JsonPrimitive)?.intOrNull,
+            )
+            usage = parsed
+            sawUsage = true
+        }
+
+        val choices = obj["choices"]
+        if (choices != null && choices !is JsonNull) {
+            val array = choices as? JsonArray
+                ?: throw KimiSchemaException("Kimi SSE choices must be an array.")
+            if (array.isNotEmpty()) {
+                val choice = array[0] as? JsonObject
+                    ?: throw KimiSchemaException("Kimi SSE choice must be an object.")
+                sawChoice = true
+                choice["finish_reason"].stringOrNull()?.let { finishReason = it }
+                val deltaObj = choice["delta"] as? JsonObject
+                if (deltaObj != null) {
+                    deltaObj["content"].stringOrNull()?.let { value ->
+                        if (value.isNotEmpty()) {
+                            content.append(value)
+                            contentDelta += value
+                        }
+                    }
+                    deltaObj["reasoning_content"].stringOrNull()?.let { value ->
+                        if (value.isNotEmpty()) {
+                            reasoning.append(value)
+                            reasoningDelta += value
+                        }
+                    }
+                    val toolCalls = deltaObj["tool_calls"]
+                    if (toolCalls != null && toolCalls !is JsonNull) {
+                        val toolArray = toolCalls as? JsonArray
+                            ?: throw KimiSchemaException("Kimi SSE tool_calls must be an array.")
+                        for (toolElement in toolArray) {
+                            val toolObj = toolElement as? JsonObject
+                                ?: throw KimiSchemaException("Kimi SSE tool call must be an object.")
+                            val index = (toolObj["index"] as? JsonPrimitive)?.intOrNull
+                                ?: throw KimiSchemaException("Kimi SSE tool call is missing index.")
+                            val call = calls.getOrPut(index) { MutableToolCall() }
+                            toolObj["id"].stringOrNull()?.let { call.id.append(it) }
+                            (toolObj["function"] as? JsonObject)?.let { function ->
+                                function["name"].stringOrNull()?.let { call.name.append(it) }
+                                function["arguments"].stringOrNull()?.let { call.arguments.append(it) }
+                            }
+                            toolCallsChanged = true
+                        }
+                    }
+                }
+            }
+        }
+
+        if (choices == null && usageElement == null) {
+            throw KimiSchemaException("Kimi SSE event has neither choices nor usage.")
+        }
+        return KimiDelta(
+            content = contentDelta,
+            reasoning = reasoningDelta,
+            toolCallsChanged = toolCallsChanged,
+        )
+    }
+
+    fun complete(): KimiCompletion {
+        if (!sawChoice && !sawUsage) {
+            throw KimiSchemaException("Kimi stream ended without any completion choices.")
+        }
+        val toolCalls = calls.entries.map { (_, call) ->
+            KimiToolCall(
+                id = call.id.toString(),
+                name = call.name.toString(),
+                arguments = call.arguments.toString(),
+            )
+        }
+        return KimiCompletion(
+            content = content.toString().takeIf { it.isNotEmpty() },
+            reasoning = reasoning.toString().takeIf { it.isNotEmpty() },
+            toolCalls = toolCalls,
+            usage = usage,
+            finishReason = finishReason,
+        )
+    }
+
+    private fun parseStreamError(element: JsonElement): KimiApiException {
+        return when (element) {
+            is JsonObject -> {
+                val code = element["code"]?.let(::primitiveText)
+                val message = element["message"]?.let(::primitiveText)
+                    ?: "Kimi returned an error."
+                KimiApiException(code, message)
+            }
+            else -> KimiApiException(null, element.toString())
+        }
+    }
+
+    private fun primitiveText(element: JsonElement): String? {
+        val primitive = element as? JsonPrimitive ?: return null
+        if (primitive is JsonNull) return null
+        return primitive.content
+    }
+
+    private fun JsonElement?.stringOrNull(): String? {
+        val primitive = this as? JsonPrimitive ?: return null
+        if (primitive is JsonNull) return null
+        return if (primitive.isString) primitive.content else null
+    }
+}

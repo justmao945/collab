@@ -1,0 +1,558 @@
+package app.collab
+
+import android.annotation.SuppressLint
+import android.app.Application
+import android.os.Build
+import androidx.annotation.VisibleForTesting
+import app.collab.data.ChatStore
+import app.collab.data.ContextStore
+import app.collab.data.DocumentStore
+import app.collab.data.ServerCacheStore
+import app.collab.data.SettingsStore
+import app.collab.data.TodoStore
+import app.collab.data.mergeMutationWorker
+import app.collab.db.CollabDatabase
+import app.collab.db.CollabDatabaseFactory
+import app.collab.db.RoomTransactionRunner
+import app.collab.director.DirectorEngine
+import app.collab.director.DirectorTools
+import app.collab.director.TaskCancelConfirmationCoordinator
+import app.collab.model.AgentSettings
+import app.collab.model.ChildProfile
+import app.collab.model.DEFAULT_AGENT_PROMPT
+import app.collab.model.PairedServer
+import app.collab.model.ProfileWriteRequest
+import app.collab.model.THINKING_EFFORTS
+import app.collab.model.TOOL_POLICIES
+import app.collab.model.WorkerSnapshot
+import app.collab.net.HttpServerClient
+import app.collab.net.KimiClient
+import app.collab.net.KimiGateway
+import app.collab.net.QrFormatException
+import app.collab.net.QrPayloadParser
+import app.collab.net.ServerConnection
+import app.collab.net.ServerGateway
+import app.collab.net.ServerSyncController
+import app.collab.session.DirectorForegroundService
+import app.collab.storage.AndroidKeystoreCipher
+import app.collab.storage.DbPassphraseStore
+import app.collab.storage.SecretBox
+import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+class ClientError(val code: String, override val message: String) : Exception(message)
+
+class AppStores(
+    val database: CollabDatabase,
+    val chat: ChatStore,
+    val context: ContextStore,
+    val todos: TodoStore,
+    val documents: DocumentStore,
+    val settings: SettingsStore,
+    val cache: ServerCacheStore,
+    val tools: DirectorTools,
+)
+
+/**
+ * Process-wide dependency container. The encrypted Room/SQLCipher database is opened lazily on a
+ * background dispatcher. Any key/database failure fails closed (no plaintext fallback) and is
+ * surfaced so the UI can offer an explicit native-data reset.
+ */
+class AppContainer(private val app: Application) {
+    private val appJob = SupervisorJob()
+    private val appScope = CoroutineScope(appJob + Dispatchers.Default)
+    private val openMutex = Mutex()
+
+    @Volatile
+    var stores: AppStores? = null
+        private set
+
+    @Volatile
+    var director: DirectorEngine? = null
+        private set
+
+    @Volatile
+    var sync: ServerSyncController? = null
+        private set
+
+    @Volatile
+    var database: CollabDatabase? = null
+        private set
+
+    @Volatile
+    var lastOpenError: String? = null
+        private set
+
+    @Volatile
+    private var ready = false
+
+    private var sessionJob: Job? = null
+    private var sessionScope: CoroutineScope? = null
+    private val appForeground = MutableStateFlow(false)
+
+    /** Updated by Activity lifecycle callbacks; used to avoid background FGS start attempts. */
+    fun setAppForeground(value: Boolean) {
+        appForeground.value = value
+    }
+
+    @VisibleForTesting
+    var serverGateway: ServerGateway = HttpServerClient.create()
+
+    @VisibleForTesting
+    var kimiGateway: KimiGateway = KimiClient.create()
+
+    /** Native app-level confirmation bridge for model-initiated task cancellation. */
+    val taskCancelConfirmation = TaskCancelConfirmationCoordinator()
+
+    private val clock: () -> Long = System::currentTimeMillis
+
+    suspend fun open(): Boolean = openMutex.withLock { openLocked() }
+
+    private suspend fun openLocked(): Boolean {
+        if (ready) return true
+        lastOpenError = null
+        var db: CollabDatabase? = null
+        try {
+            val passphraseStore = DbPassphraseStore(
+                file = File(app.filesDir, DbPassphraseStore.FILE_NAME),
+                cipher = AndroidKeystoreCipher(AndroidKeystoreCipher.DB_PASSPHRASE_KEY_ALIAS),
+            )
+            val passphrase = passphraseStore.loadOrCreate()
+            try {
+                db = CollabDatabaseFactory.open(app, passphrase)
+                // Force SQLCipher to open/decrypt now so failures surface before UI attaches.
+                db.openHelper.writableDatabase
+            } finally {
+                passphrase.fill(0)
+            }
+            val tx = RoomTransactionRunner(db)
+            val secretBox = SecretBox(
+                AndroidKeystoreCipher(AndroidKeystoreCipher.KIMI_API_KEY_ALIAS),
+            )
+            val settingsStore = SettingsStore(db.settingsDao(), secretBox)
+            val chatStore = ChatStore(
+                timelineDao = db.timelineDao(),
+                pendingPromptDao = db.pendingPromptDao(),
+                triggerDao = db.triggerDao(),
+                transactions = tx,
+                clock = clock,
+            )
+            val contextStore = ContextStore(db.contextDao(), tx, clock)
+            val todoStore = TodoStore(db.todoDao(), clock)
+            val documentStore = DocumentStore(db.documentDao(), tx, clock)
+            val cacheStore = ServerCacheStore(db, clock)
+            val tools = DirectorTools(
+                todos = todoStore,
+                documents = documentStore,
+                settings = settingsStore,
+                cache = cacheStore,
+                gateway = serverGateway,
+                kimi = kimiGateway,
+                chat = chatStore,
+                clock = clock,
+                cancelConfirmation = taskCancelConfirmation,
+            )
+            val job = SupervisorJob(appJob)
+            val scope = CoroutineScope(job + Dispatchers.Default)
+            sessionJob = job
+            sessionScope = scope
+            val directorEngine = DirectorEngine(
+                scope = scope,
+                chat = chatStore,
+                contextStore = contextStore,
+                settings = settingsStore,
+                tools = tools,
+                kimi = kimiGateway,
+                clock = clock,
+            )
+            val syncController = ServerSyncController(
+                scope = scope,
+                cache = cacheStore,
+                gateway = serverGateway,
+                onWorkerTerminal = { worker -> directorEngine.onWorkerCompletion(worker) },
+                clock = clock,
+            )
+            // After a mutation response that could not overwrite an existing cached worker, catch
+            // up through the ordered sync channel instead of trusting the HTTP snapshot.
+            cacheStore.requestCatchUpCallback = {
+                scope.launch { runCatching { syncController.refreshNow() } }
+            }
+            database = db
+            stores = AppStores(
+                database = db,
+                chat = chatStore,
+                context = contextStore,
+                todos = todoStore,
+                documents = documentStore,
+                settings = settingsStore,
+                cache = cacheStore,
+                tools = tools,
+            )
+            director = directorEngine
+            sync = syncController
+            ready = true
+
+            // Foreground service while the Director runs or active workers may wake it. Android 12+
+            // forbids starting a foreground service from the background, so a not-yet-running service
+            // is only started while an Activity is visible (or once already running); a resumed
+            // Activity re-evaluates and starts it. This also avoids blocked background starts.
+            scope.launch {
+                combine(
+                    directorEngine.state.map { it.active }.distinctUntilChanged(),
+                    cacheStore.observeActiveWorkerCount().distinctUntilChanged(),
+                    appForeground,
+                ) { directorActive, activeWorkers, foreground ->
+                    Triple(directorActive, activeWorkers > 0, foreground)
+                }
+                    .distinctUntilChanged()
+                    .collectLatest { (directorActive, workersActive, foreground) ->
+                        val active = directorActive || workersActive
+                        if (!active) {
+                            DirectorForegroundService.stop(app)
+                        } else if (foreground || DirectorForegroundService.isRunning()) {
+                            DirectorForegroundService.start(app)
+                        }
+                    }
+            }
+            syncController.start(cacheStore.observePaired())
+            directorEngine.startRecovery()
+            return true
+        } catch (e: Exception) {
+            runCatching { db?.close() }
+            closeLocked()
+            lastOpenError = e.message ?: e.javaClass.simpleName
+            return false
+        }
+    }
+
+    private suspend fun closeLocked() {
+        ready = false
+        runCatching { director?.stopConsumer() }
+        runCatching { sync?.stop() }
+        runCatching { taskCancelConfirmation.clear() }
+        runCatching { sessionJob?.cancelAndJoin() }
+        sessionJob = null
+        sessionScope = null
+        runCatching { database?.close() }
+        database = null
+        stores = null
+        director = null
+        sync = null
+        DirectorForegroundService.stop(app)
+    }
+
+    /** Explicit fail-closed reset of native collab data only (encrypted DB, key, old shell file). */
+    suspend fun resetLocalData(): Boolean = openMutex.withLock {
+        closeLocked()
+        deleteLocalFilesAndKeys()
+        lastOpenError = null
+        openLocked()
+    }
+
+    private fun deleteLocalFilesAndKeys() {
+        val dbFile = app.getDatabasePath(CollabDatabaseFactory.DB_NAME)
+        val files = listOf(
+            dbFile,
+            File(dbFile.path + "-wal"),
+            File(dbFile.path + "-shm"),
+            File(dbFile.path + "-journal"),
+            File(app.filesDir, DbPassphraseStore.FILE_NAME),
+            File(app.filesDir, DbPassphraseStore.FILE_NAME + ".tmp"),
+            File(app.filesDir, "collab_entries.enc"),
+            File(app.filesDir, "collab_entries.enc.tmp"),
+            File(app.filesDir, "collab_entries.json"),
+        )
+        for (file in files) {
+            runCatching { if (file.exists()) file.delete() }
+        }
+        runCatching { AndroidKeystoreCipher.deleteKey(AndroidKeystoreCipher.DB_PASSPHRASE_KEY_ALIAS) }
+        runCatching { AndroidKeystoreCipher.deleteKey(AndroidKeystoreCipher.KIMI_API_KEY_ALIAS) }
+    }
+
+    @VisibleForTesting
+    suspend fun resetForTests(
+        server: ServerGateway = HttpServerClient.create(),
+        kimi: KimiGateway = KimiClient.create(),
+    ): Boolean = openMutex.withLock {
+        closeLocked()
+        deleteLocalFilesAndKeys()
+        serverGateway = server
+        kimiGateway = kimi
+        lastOpenError = null
+        openLocked()
+    }
+
+    @VisibleForTesting
+    suspend fun closeForTests() = openMutex.withLock { closeLocked() }
+
+    suspend fun sendPrompt(text: String): Result<String> = runSuspending {
+        val stores = requireStores()
+        val clean = text.trim()
+        if (clean.isEmpty()) throw ClientError("invalid_input", "Message is empty.")
+        if (clean.length > MAX_PROMPT_CHARS) throw ClientError("invalid_input", "Message is too long.")
+        if (!stores.settings.hasApiKey()) {
+            throw ClientError("missing_api_key", "No Kimi Code API key is saved.")
+        }
+        val id = ChatStore.newPromptId()
+        stores.chat.appendUserPrompt(id, clean)
+        val engine = director ?: throw ClientError("not_ready", "Director is not ready.")
+        engine.enqueuePrompt(id)
+        id
+    }
+
+    fun stopDirector() {
+        director?.stopCurrent()
+    }
+
+    suspend fun resetModelContext(): Result<Unit> = runSuspending {
+        val engine = director ?: throw ClientError("not_ready", "Director is not ready.")
+        engine.resetContext()
+    }
+
+    suspend fun saveAgentSettings(prompt: String, effort: String, thresholdPercent: Int): Result<Unit> =
+        runSuspending {
+            val stores = requireStores()
+            if (effort !in THINKING_EFFORTS) {
+                throw ClientError("invalid_input", "Unsupported thinking effort.")
+            }
+            stores.settings.saveAgentSettings(
+                AgentSettings(
+                    prompt = prompt.trim().ifBlank { DEFAULT_AGENT_PROMPT },
+                    effort = effort,
+                    contextThresholdPercent = thresholdPercent,
+                ),
+            )
+        }
+
+    suspend fun saveApiKey(rawKey: String): Result<Unit> = runSuspending {
+        val stores = requireStores()
+        stores.settings.saveApiKey(rawKey)
+    }
+
+    suspend fun readApiKey(): String? = runCatching { stores?.settings?.readApiKey() }.getOrNull()
+
+    suspend fun clearApiKey(): Result<Unit> = runSuspending {
+        requireStores().settings.clearApiKey()
+    }
+
+    suspend fun testApiKey(candidate: String?): Result<Unit> {
+        val key = candidate?.trim()?.takeIf { it.isNotEmpty() }
+            ?: runCatching { stores?.settings?.readApiKey() }.getOrNull()
+            ?: return Result.failure(ClientError("missing_api_key", "No API key saved."))
+        return try {
+            kimiGateway.testApiKey(key)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun pair(rawQr: String): Result<PairedServer> = runSuspending {
+        val stores = requireStores()
+        val qr = try {
+            QrPayloadParser.parse(rawQr)
+        } catch (e: QrFormatException) {
+            throw ClientError("invalid_qr", e.message ?: "Invalid pairing QR code.")
+        }
+        val connection = serverGateway.pair(qr, deviceName())
+        val paired = PairedServer(
+            origin = connection.origin,
+            spki = connection.spki,
+            serverName = connection.serverName,
+            deviceId = connection.deviceId,
+            token = connection.token,
+            pairedAt = clock(),
+        )
+        stores.cache.savePaired(paired)
+        paired
+    }
+
+    suspend fun revokePairing(): Result<Unit> = runSuspending {
+        val stores = requireStores()
+        stores.cache.clearPaired()
+        stores.cache.clearServerCaches()
+    }
+
+    suspend fun syncNow(): Result<Unit> {
+        val controller = sync ?: return Result.failure(ClientError("not_ready", "Sync is not ready."))
+        return controller.refreshNow()
+    }
+
+    suspend fun steerWorker(
+        workerId: String,
+        message: String,
+        intentKey: String? = null,
+    ): Result<WorkerSnapshot> = runSuspending {
+        val stores = requireStores()
+        val clean = message.trim()
+        if (clean.isEmpty() || clean.length > MAX_MESSAGE_CHARS) {
+            throw ClientError("invalid_input", "Steer message must be 1..8000 characters.")
+        }
+        val connection = pairedConnection(stores)
+        val key = if (intentKey != null) {
+            "ui:steer:$workerId:$intentKey"
+        } else {
+            "ui:steer:$workerId:${UUID.randomUUID()}"
+        }
+        val requestId = stores.cache.requestIdForKey(key, "worker_steer")
+        val worker = serverGateway.steerWorker(connection, workerId, requestId, clean)
+        // HTTP mutation responses never overwrite newer ordered WS/event state.
+        val current = stores.cache.mergeMutationWorker(worker)
+        stores.chat.upsertWorkerCard(current)
+        current
+    }
+
+    suspend fun abortWorker(
+        workerId: String,
+        intentKey: String? = null,
+    ): Result<WorkerSnapshot> = runSuspending {
+        val stores = requireStores()
+        val connection = pairedConnection(stores)
+        val key = if (intentKey != null) {
+            "ui:cancel:$workerId:$intentKey"
+        } else {
+            "ui:cancel:$workerId:${UUID.randomUUID()}"
+        }
+        val requestId = stores.cache.requestIdForKey(key, "worker_abort")
+        val worker = serverGateway.abortWorker(connection, workerId, requestId)
+        val current = stores.cache.mergeMutationWorker(worker)
+        stores.chat.upsertWorkerCard(current)
+        current
+    }
+
+    suspend fun saveProfile(
+        profileId: String?,
+        draft: ProfileWriteRequest,
+    ): Result<ChildProfile> = runSuspending {
+        val stores = requireStores()
+        val connection = pairedConnection(stores)
+        val clean = draft.copy(
+            name = draft.name.trim(),
+            intendedUse = draft.intendedUse.trim(),
+            prompt = draft.prompt.trim(),
+            modelAlias = draft.modelAlias.trim(),
+            effort = draft.effort.trim(),
+            slug = draft.slug?.trim()?.takeIf { it.isNotEmpty() },
+            defaultProjectId = draft.defaultProjectId?.trim()?.takeIf { it.isNotEmpty() },
+        )
+        if (clean.name.isEmpty() || clean.prompt.isEmpty() || clean.modelAlias.isEmpty()) {
+            throw ClientError("invalid_input", "Name, prompt and model are required.")
+        }
+        if (clean.toolPolicy !in TOOL_POLICIES) {
+            throw ClientError("invalid_input", "Unsupported tool policy.")
+        }
+        val saved = if (profileId == null) {
+            serverGateway.createProfile(connection, clean.copy(id = null, revision = null))
+        } else {
+            val revision = clean.revision ?: stores.cache.getProfile(profileId)?.revision ?: 0
+            serverGateway.updateProfile(
+                connection,
+                profileId,
+                clean.copy(id = profileId, revision = revision),
+            )
+        }
+        stores.cache.upsertProfile(saved)
+        saved
+    }
+
+    suspend fun archiveProfile(profileId: String, revision: Int): Result<ChildProfile> =
+        runSuspending {
+            val stores = requireStores()
+            val connection = pairedConnection(stores)
+            val archived = serverGateway.archiveProfile(connection, profileId, revision)
+            stores.cache.upsertProfile(archived)
+            archived
+        }
+
+    suspend fun createDocument(title: String, content: String): Result<app.collab.db.DocumentEntity> =
+        runSuspending {
+            requireStores().documents.create(title, content)
+        }
+
+    suspend fun updateDocument(
+        id: String,
+        title: String,
+        content: String,
+        expectedVersion: Int,
+    ): Result<app.collab.db.DocumentEntity> = runSuspending {
+        requireStores().documents.update(id, title, content, expectedVersion)
+    }
+
+    suspend fun deleteDocument(id: String): Result<Boolean> = runSuspending {
+        requireStores().documents.delete(id)
+    }
+
+    suspend fun addTodo(text: String): Result<Unit> = runSuspending {
+        requireStores().todos.add(text)
+    }
+
+    suspend fun updateTodo(id: String, text: String? = null, done: Boolean? = null): Result<Unit> =
+        runSuspending {
+            requireStores().todos.update(id, text, done)
+                ?: throw ClientError("not_found", "To-do item not found.")
+            Unit
+        }
+
+    suspend fun deleteTodo(id: String): Result<Unit> = runSuspending {
+        if (!requireStores().todos.delete(id)) {
+            throw ClientError("not_found", "To-do item not found.")
+        }
+    }
+
+    private fun requireStores(): AppStores =
+        stores ?: throw ClientError("not_ready", "Local collab data is not ready.")
+
+    private suspend fun pairedConnection(stores: AppStores): ServerConnection {
+        val paired = stores.cache.getPaired()
+            ?: throw ClientError("not_paired", "No collab server is paired.")
+        return ServerConnection(
+            origin = paired.origin,
+            spki = paired.spki,
+            serverName = paired.serverName,
+            deviceId = paired.deviceId,
+            token = paired.token,
+        )
+    }
+
+    @SuppressLint("HardwareIds")
+    private fun deviceName(): String {
+        val manufacturer = Build.MANUFACTURER?.trim().orEmpty()
+        val model = Build.MODEL?.trim().orEmpty()
+        val combined = listOf(manufacturer, model)
+            .filter { it.isNotEmpty() }
+            .joinToString(" ")
+        return combined.ifEmpty { "Android" }.take(100)
+    }
+
+    private suspend fun <T> runSuspending(block: suspend () -> T): Result<T> {
+        return try {
+            Result.success(block())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    companion object {
+        private const val MAX_PROMPT_CHARS = 32_000
+        private const val MAX_MESSAGE_CHARS = 8000
+    }
+}

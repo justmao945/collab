@@ -109,6 +109,14 @@ class QrScannerController(context: Context) : Closeable {
         imageAnalysis?.setAnalyzer(analysisExecutor, analyzer)
     }
 
+    /** Pause analysis while a modal prompt owns the scan result; does not unbind the camera. */
+    fun pauseAnalysis() {
+        if (closed) return
+        accepting.set(false)
+        armGeneration.incrementAndGet()
+        runCatching { imageAnalysis?.clearAnalyzer() }
+    }
+
     fun stop() {
         if (closed) return
         started = false

@@ -1,0 +1,172 @@
+package app.collab.data
+
+import app.collab.db.ContextCheckpointEntity
+import app.collab.db.ContextDao
+import app.collab.db.ContextEventEntity
+import app.collab.db.TransactionRunner
+import app.collab.director.ContextRepair
+import app.collab.director.ModelMessageCodec
+import app.collab.model.ModelMessage
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+data class LoadedContext(
+    val messages: List<ModelMessage>,
+    val digest: String?,
+    val lastPromptTokens: Long,
+    val eventCount: Int,
+)
+
+/**
+ * Encrypted canonical Director context: one checkpoint plus an event tail. Visible timeline
+ * messages are stored separately and are never compacted or deleted by context management.
+ */
+class ContextStore(
+    private val dao: ContextDao,
+    private val transactions: TransactionRunner,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private val mutex = Mutex()
+
+    suspend fun load(): LoadedContext = mutex.withLock { loadLocked() }
+
+    /** Loads, repairs orphan/incomplete tool calls, and persists the repair when it changed. */
+    suspend fun loadRepairedAndPersist(): LoadedContext = mutex.withLock {
+        val loaded = loadLocked()
+        val repair = ContextRepair.repair(loaded.messages)
+        if (!repair.changed) return@withLock loaded
+        saveCheckpointLocked(
+            messages = repair.messages,
+            digest = loaded.digest,
+            lastPromptTokens = loaded.lastPromptTokens,
+        )
+        LoadedContext(
+            messages = repair.messages,
+            digest = loaded.digest,
+            lastPromptTokens = loaded.lastPromptTokens,
+            eventCount = 0,
+        )
+    }
+
+    /**
+     * Appends one canonical message as a tail event. Messages with a non-null localId are
+     * idempotent across checkpoint + tail, so retried prompts/tool calls cannot duplicate.
+     */
+    suspend fun append(message: ModelMessage): Boolean = mutex.withLock {
+        val localId = message.localId
+        if (localId != null) {
+            val checkpoint = dao.getCheckpoint()
+            if (checkpoint != null) {
+                val checkpointMessages = decodeMessages(checkpoint.messagesJson)
+                if (checkpointMessages.any { it.localId == localId }) return@withLock false
+            }
+        }
+        val rowId = dao.insertEvent(
+            ContextEventEntity(
+                localId = localId,
+                messageJson = ModelMessageCodec.encode(message),
+                createdAt = message.createdAt.takeIf { it > 0 } ?: clock(),
+            ),
+        )
+        rowId != -1L
+    }
+
+    /** Writes a new checkpoint and drops the tail that it supersedes. */
+    suspend fun saveCheckpoint(
+        messages: List<ModelMessage>,
+        digest: String?,
+        lastPromptTokens: Long,
+    ) = mutex.withLock {
+        saveCheckpointLocked(messages, digest, lastPromptTokens)
+    }
+
+    suspend fun updatePromptTokens(tokens: Long) = mutex.withLock {
+        val checkpoint = dao.getCheckpoint() ?: ContextCheckpointEntity(updatedAt = clock())
+        dao.putCheckpoint(
+            checkpoint.copy(
+                lastPromptTokens = tokens.coerceAtLeast(0),
+                updatedAt = clock(),
+            ),
+        )
+    }
+
+    suspend fun clear() = mutex.withLock {
+        transactions.run {
+            dao.putCheckpoint(
+                ContextCheckpointEntity(
+                    id = 1,
+                    messagesJson = "[]",
+                    digest = null,
+                    lastPromptTokens = 0,
+                    updatedAt = clock(),
+                ),
+            )
+            dao.deleteAllEvents()
+        }
+    }
+
+    private suspend fun loadLocked(): LoadedContext {
+        val checkpoint = dao.getCheckpoint()
+        val checkpointMessages = checkpoint?.let { decodeMessages(it.messagesJson) }.orEmpty()
+        val events = dao.getEvents()
+        val seen = checkpointMessages.mapNotNull { it.localId }.toMutableSet()
+        val tail = mutableListOf<ModelMessage>()
+        for (event in events) {
+            val message = runCatching { ModelMessageCodec.decode(event.messageJson) }.getOrNull()
+                ?: continue
+            val localId = message.localId
+            if (localId != null && !seen.add(localId)) continue
+            tail += message
+        }
+        return LoadedContext(
+            messages = checkpointMessages + tail,
+            digest = checkpoint?.digest,
+            lastPromptTokens = checkpoint?.lastPromptTokens ?: 0L,
+            eventCount = events.size,
+        )
+    }
+
+    private suspend fun saveCheckpointLocked(
+        messages: List<ModelMessage>,
+        digest: String?,
+        lastPromptTokens: Long,
+    ) {
+        val encoded = messages.map { ModelMessageCodec.encode(it) }
+        val messagesJson = buildString {
+            append('[')
+            encoded.forEachIndexed { index, item ->
+                if (index > 0) append(',')
+                append(item)
+            }
+            append(']')
+        }
+        transactions.run {
+            dao.putCheckpoint(
+                ContextCheckpointEntity(
+                    id = 1,
+                    messagesJson = messagesJson,
+                    digest = digest,
+                    lastPromptTokens = lastPromptTokens.coerceAtLeast(0),
+                    updatedAt = clock(),
+                ),
+            )
+            dao.deleteAllEvents()
+        }
+    }
+
+    private fun decodeMessages(json: String): List<ModelMessage> {
+        if (json.isBlank()) return emptyList()
+        return runCatching {
+            val array = ModelMessageCodec.StorageJson.parseToJsonElement(json)
+            val list = array as? kotlinx.serialization.json.JsonArray ?: return emptyList()
+            list.mapNotNull { element ->
+                runCatching {
+                    ModelMessageCodec.StorageJson.decodeFromJsonElement(
+                        ModelMessage.serializer(),
+                        element,
+                    )
+                }.getOrNull()
+            }
+        }.getOrDefault(emptyList())
+    }
+}
