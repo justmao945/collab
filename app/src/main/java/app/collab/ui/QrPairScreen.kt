@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.view.PreviewView
@@ -18,13 +17,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -98,8 +100,6 @@ fun PairScannerScreen(
         }
     }
 
-    BackHandler(onBack = { viewModel.back() })
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -108,6 +108,26 @@ fun PairScannerScreen(
         CollabBackBar(
             title = stringResource(R.string.pair_scanner_title),
             onBack = { viewModel.back() },
+        )
+        BannerMessage(
+            text = stringResource(R.string.pair_http_warning),
+            isError = false,
+            modifier = Modifier
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .testTag("pair_http_warning"),
+        )
+        val shownOrigin = state.pairingOrigin ?: state.pairedServer?.origin
+        Text(
+            text = if (shownOrigin != null) {
+                stringResource(R.string.pair_http_origin_label, shownOrigin)
+            } else {
+                stringResource(R.string.pair_http_origin_hint)
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .padding(horizontal = 16.dp)
+                .testTag("pair_http_origin"),
         )
         state.pairingError?.let { error ->
             BannerMessage(
@@ -246,6 +266,7 @@ private fun PairCameraContent(
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
                     .padding(24.dp)
                     .background(
                         color = Color.Black.copy(alpha = 0.55f),
@@ -278,60 +299,73 @@ private fun PairPermissionNotice(
     onOpenSettings: () -> Unit,
     onBack: () -> Unit,
 ) {
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .navigationBarsPadding(),
+        contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = stringResource(R.string.camera_permission_title),
-            style = MaterialTheme.typography.titleLarge,
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = stringResource(
-                if (denied) {
-                    R.string.camera_permission_denied_message
-                } else {
-                    R.string.camera_permission_message
-                },
-            ),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(24.dp))
-        Button(
-            onClick = onRequest,
-            modifier = Modifier.fillMaxWidth(),
+        Column(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .widthIn(max = 420.dp)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                stringResource(
+                text = stringResource(R.string.camera_permission_title),
+                style = MaterialTheme.typography.headlineSmall,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = stringResource(
+                    if (denied) {
+                        R.string.camera_permission_denied_message
+                    } else {
+                        R.string.camera_permission_message
+                    },
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(24.dp))
+            CollabPrimaryButton(
+                text = stringResource(
                     if (denied) {
                         R.string.action_request_permission
                     } else {
                         R.string.action_allow_camera
                     },
                 ),
-            )
-        }
-        if (denied) {
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(
-                onClick = onOpenSettings,
+                onClick = onRequest,
                 modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(stringResource(R.string.action_open_settings))
+            )
+            if (denied) {
+                Spacer(Modifier.height(8.dp))
+                CollabSecondaryButton(
+                    text = stringResource(R.string.action_open_settings),
+                    onClick = onOpenSettings,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
-        }
-        Spacer(Modifier.height(8.dp))
-        TextButton(
-            onClick = onBack,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(stringResource(R.string.action_back))
+            Spacer(Modifier.height(8.dp))
+            TextButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.action_back),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
         }
     }
 }
@@ -344,39 +378,48 @@ private fun PairNotice(
     onPrimary: (() -> Unit)?,
     onBack: () -> Unit,
 ) {
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .navigationBarsPadding(),
+        contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge,
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = message,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(24.dp))
-        if (primaryLabel != null && onPrimary != null) {
-            Button(
-                onClick = onPrimary,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(primaryLabel)
-            }
-            Spacer(Modifier.height(8.dp))
-        }
-        OutlinedButton(
-            onClick = onBack,
-            modifier = Modifier.fillMaxWidth(),
+        Column(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .widthIn(max = 420.dp)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(stringResource(R.string.action_back))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineSmall,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(24.dp))
+            if (primaryLabel != null && onPrimary != null) {
+                CollabPrimaryButton(
+                    text = primaryLabel,
+                    onClick = onPrimary,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+            CollabSecondaryButton(
+                text = stringResource(R.string.action_back),
+                onClick = onBack,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }

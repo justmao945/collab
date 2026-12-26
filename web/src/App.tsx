@@ -1,13 +1,27 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError, type ProfilePayload } from "./api";
+import type { ReactNode } from "react";
+import { api, ApiError, type ProfilePayload, type SettingsPayload } from "./api";
 import {
+  buildModelPayload,
+  buildProfilePayload,
+  buildProjectPayload,
+  buildSettingsPayload,
   effectiveEffortLabel,
   effortOptions,
   formatTime,
   isActiveStatus,
+  parseEfforts,
   profileToForm,
+  projectToForm,
+  settingsToForm,
+  validateModelForm,
   validateProfileForm,
+  validateProjectForm,
+  validateSettingsForm,
+  type ModelFormValues,
   type ProfileFormValues,
+  type ProjectFormValues,
+  type SettingsFormValues,
 } from "./lib";
 import type {
   AdminModel,
@@ -17,7 +31,6 @@ import type {
   PairingList,
   Profile,
   ProjectDetail,
-  SessionInfo,
   Settings,
   Worker,
   WorkerDetail,
@@ -40,109 +53,19 @@ function errorMessage(err: unknown): string {
   return "Unexpected error";
 }
 
+export function ActionCell({ children }: { children?: ReactNode }) {
+  return (
+    <td className="action-cell">
+      <div className="action-row">{children}</div>
+    </td>
+  );
+}
+
+type ProfileFormState = ProfileFormValues & { id?: string; revision?: number; prompt?: string };
+type ProjectFormState = ProjectFormValues & { revision?: number };
+type ModelFormState = ModelFormValues & { revision?: number };
+
 export default function App() {
-  const [session, setSession] = useState<SessionInfo | null>(null);
-  const [bootError, setBootError] = useState("");
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    let alive = true;
-    api
-      .session()
-      .then((info) => {
-        if (alive) setSession(info);
-      })
-      .catch((err) => {
-        if (alive) setBootError(errorMessage(err));
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  if (loading) return <div className="center-shell">Loading collab admin…</div>;
-  if (bootError) {
-    return (
-      <div className="center-shell">
-        <div className="card error-card">
-          <h1>Unable to reach collab server</h1>
-          <p>{bootError}</p>
-        </div>
-      </div>
-    );
-  }
-  if (!session) return null;
-  if (!session.authenticated) {
-    return (
-      <LoginScreen
-        session={session}
-        onAuthenticated={async () => {
-          const info = await api.session();
-          setSession(info);
-        }}
-      />
-    );
-  }
-  return (
-    <AdminShell
-      session={session}
-      onSignedOut={() => setSession({ ...session, authenticated: false })}
-    />
-  );
-}
-
-function LoginScreen({ session, onAuthenticated }: { session: SessionInfo; onAuthenticated: () => Promise<void> }) {
-  const [token, setToken] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!token.trim()) {
-      setError("Enter the admin token.");
-      return;
-    }
-    setBusy(true);
-    setError("");
-    try {
-      await api.login(token.trim());
-      await onAuthenticated();
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="center-shell">
-      <form className="card login-card" onSubmit={submit}>
-        <div className="brand-mark">collab</div>
-        <h1>Admin sign in</h1>
-        <p className="muted">
-          {session.serverName} requires an admin token. This token is separate from device pairing tokens.
-        </p>
-        <label>
-          Admin token
-          <input
-            type="password"
-            autoComplete="current-password"
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-            placeholder="Enter admin token"
-          />
-        </label>
-        {error && <div className="banner error">{error}</div>}
-        <button className="btn primary" type="submit" disabled={busy}>
-          {busy ? "Signing in…" : "Sign in"}
-        </button>
-      </form>
-    </div>
-  );
-}
-
-function AdminShell({ session, onSignedOut }: { session: SessionInfo; onSignedOut: () => void }) {
   const [page, setPage] = useState<Page>("overview");
   const [banner, setBanner] = useState("");
   const [overview, setOverview] = useState<Overview | null>(null);
@@ -157,25 +80,18 @@ function AdminShell({ session, onSignedOut }: { session: SessionInfo; onSignedOu
   const [selectedWorkerId, setSelectedWorkerId] = useState<string>("");
   const [workerDetail, setWorkerDetail] = useState<WorkerDetail | null>(null);
   const [busy, setBusy] = useState(false);
-  const [profileForm, setProfileForm] = useState<(ProfileFormValues & { id?: string; revision?: number }) | null>(null);
+  const [profileForm, setProfileForm] = useState<ProfileFormState | null>(null);
 
-  const handleErr = useCallback(
-    (err: unknown) => {
-      if (err instanceof ApiError && err.status === 401 && session.mode === "token") {
-        onSignedOut();
-        return;
-      }
-      setBanner(errorMessage(err));
-    },
-    [session.mode, onSignedOut],
-  );
+  const handleErr = useCallback((err: unknown) => {
+    setBanner(errorMessage(err));
+  }, []);
 
   const loadAll = useCallback(async () => {
     try {
       const [ov, prj, mods, profs, devs, wrk, st, lg] = await Promise.all([
         api.overview(),
-        api.projects(),
-        api.models(),
+        api.projects.list(),
+        api.models.list(),
         api.profiles.list(),
         api.devices.list(),
         api.workers.list(),
@@ -240,7 +156,7 @@ function AdminShell({ session, onSignedOut }: { session: SessionInfo; onSignedOu
     };
   }, [selectedWorkerId, handleErr]);
 
-  const run = async (fn: () => Promise<void>) => {
+  const run = async (fn: () => Promise<void>): Promise<boolean> => {
     setBusy(true);
     setBanner("");
     try {
@@ -248,28 +164,24 @@ function AdminShell({ session, onSignedOut }: { session: SessionInfo; onSignedOu
       await loadAll();
       if (page === "pairing") await loadPairing();
       if (selectedWorkerId) setWorkerDetail(await api.workers.get(selectedWorkerId));
+      return true;
     } catch (err) {
       handleErr(err);
+      return false;
     } finally {
       setBusy(false);
     }
   };
 
-  const signOut = async () => {
-    try {
-      await api.logout();
-    } catch {
-      // The session is cleared client-side regardless.
-    }
-    onSignedOut();
-  };
+  const serverName = settings?.serverName ?? overview?.serverName ?? "collab";
+  const version = settings?.version ?? overview?.version ?? "";
 
   return (
     <div className="app-shell">
       <aside className="sidebar">
         <div className="brand">
           <div className="brand-mark">collab</div>
-          <div className="brand-sub">{session.serverName}</div>
+          <div className="brand-sub">{serverName}</div>
         </div>
         <nav className="nav">
           {NAV.map((item) => (
@@ -283,12 +195,7 @@ function AdminShell({ session, onSignedOut }: { session: SessionInfo; onSignedOu
           ))}
         </nav>
         <div className="sidebar-footer">
-          <span className="muted small">{session.mode === "loopback" ? "loopback admin" : "token admin"}</span>
-          {session.mode === "token" && (
-            <button className="btn subtle" onClick={signOut}>
-              Sign out
-            </button>
-          )}
+          <span className="muted small">loopback admin · no login</span>
         </div>
       </aside>
       <main className="main">
@@ -296,12 +203,13 @@ function AdminShell({ session, onSignedOut }: { session: SessionInfo; onSignedOu
           <div>
             <h1>{NAV.find((n) => n.id === page)?.label}</h1>
             <div className="muted small">
-              {session.serverName} · v{session.version}
+              {serverName}
+              {version ? ` · v${version}` : ""}
             </div>
           </div>
           {banner && (
             <div className="banner error">
-              {banner}
+              <span>{banner}</span>
               <button className="btn subtle" onClick={() => setBanner("")}>
                 Dismiss
               </button>
@@ -310,7 +218,43 @@ function AdminShell({ session, onSignedOut }: { session: SessionInfo; onSignedOu
         </header>
         <div className="content">
           {page === "overview" && <OverviewPage overview={overview} workers={workers} />}
-          {page === "projects" && <ProjectsModelsPage projects={projects} models={models} />}
+          {page === "projects" && (
+            <ProjectsModelsPage
+              projects={projects}
+              models={models}
+              busy={busy}
+              onSaveProject={async (form, id, revision) => {
+                const payload = buildProjectPayload(form);
+                return run(async () => {
+                  if (id && revision !== undefined) {
+                    await api.projects.update(id, { ...payload, revision });
+                  } else {
+                    await api.projects.create({ ...payload, id: form.id.trim() });
+                  }
+                });
+              }}
+              onDeleteProject={async (project) => {
+                await run(async () => {
+                  await api.projects.remove(project.id, project.revision);
+                });
+              }}
+              onSaveModel={async (form, alias, revision) => {
+                const payload = buildModelPayload(form);
+                return run(async () => {
+                  if (alias && revision !== undefined) {
+                    await api.models.update(alias, { ...payload, revision });
+                  } else {
+                    await api.models.create({ ...payload, alias: form.alias.trim() });
+                  }
+                });
+              }}
+              onDeleteModel={async (model) => {
+                await run(async () => {
+                  await api.models.remove(model.alias, model.revision);
+                });
+              }}
+            />
+          )}
           {page === "pairing" && (
             <PairingPage
               pairing={pairing}
@@ -322,19 +266,19 @@ function AdminShell({ session, onSignedOut }: { session: SessionInfo; onSignedOu
                   await loadPairing();
                 });
               }}
-              revokeCode={async (code: string) => {
+              revokeCode={async (code) => {
                 await run(async () => {
                   await api.pairing.revoke(code);
                   await loadPairing();
                 });
               }}
-              revokeDevice={async (id: string) => {
+              revokeDevice={async (id) => {
                 if (!window.confirm("Revoke this device? Its token stops working immediately.")) return;
                 await run(async () => {
                   await api.devices.revoke(id);
                 });
               }}
-              disconnectDevice={async (id: string) => {
+              disconnectDevice={async (id) => {
                 await run(async () => {
                   await api.devices.disconnect(id);
                 });
@@ -364,36 +308,34 @@ function AdminShell({ session, onSignedOut }: { session: SessionInfo; onSignedOu
             <ProfilesPage
               profiles={profiles}
               models={models}
-              projects={projects}
               form={profileForm}
               busy={busy}
               setForm={setProfileForm}
-               onNew={() => {
-                 const first = models[0];
-                 setProfileForm({
+              onNew={() => {
+                const first = models[0];
+                setProfileForm({
                   slug: "",
                   name: "",
                   intendedUse: "",
-                  prompt: "",
                   modelAlias: first?.alias ?? "",
                   effort: first?.defaultEffort ?? "",
-                  toolPolicy: "read_only",
-                  defaultProjectId: "",
+                  prompt: "",
                 });
               }}
-               onEdit={(p) => {
-                 setProfileForm({ ...profileToForm(p), id: p.id, revision: p.revision });
-               }}
+              onEdit={(p) => {
+                setProfileForm({ ...profileToForm(p), id: p.id, revision: p.revision, prompt: p.prompt });
+              }}
               onCancel={() => setProfileForm(null)}
-              onSave={async (payload, id, revision) => {
-                await run(async () => {
+              onSave={async (payload: ProfilePayload, id?: string, revision?: number) => {
+                const ok = await run(async () => {
                   if (id && revision !== undefined) {
                     await api.profiles.update(id, { ...payload, revision });
                   } else {
                     await api.profiles.create(payload);
                   }
-                  setProfileForm(null);
                 });
+                if (ok) setProfileForm(null);
+                return ok;
               }}
               onArchive={async (p) => {
                 if (!window.confirm(`Archive profile "${p.name}"? Existing workers keep their snapshot.`)) return;
@@ -403,7 +345,17 @@ function AdminShell({ session, onSignedOut }: { session: SessionInfo; onSignedOu
               }}
             />
           )}
-          {page === "settings" && <SettingsPage settings={settings} logs={logs} onRefresh={() => void run(async () => {})} />}
+          {page === "settings" && (
+            <SettingsPage
+              settings={settings}
+              logs={logs}
+              busy={busy}
+              onRefresh={() => void run(async () => {})}
+              onSave={async (payload: SettingsPayload) => await run(async () => {
+                await api.settingsUpdate(payload);
+              })}
+            />
+          )}
         </div>
       </main>
     </div>
@@ -472,14 +424,69 @@ function OverviewPage({ overview, workers }: { overview: Overview | null; worker
   );
 }
 
-function ProjectsModelsPage({ projects, models }: { projects: ProjectDetail[]; models: AdminModel[] }) {
+function ProjectsModelsPage(props: {
+  projects: ProjectDetail[];
+  models: AdminModel[];
+  busy: boolean;
+  onSaveProject: (form: ProjectFormState, id?: string, revision?: number) => Promise<boolean>;
+  onDeleteProject: (project: ProjectDetail) => Promise<void>;
+  onSaveModel: (form: ModelFormState, alias?: string, revision?: number) => Promise<boolean>;
+  onDeleteModel: (model: AdminModel) => Promise<void>;
+}) {
+  const { projects, models, busy, onSaveProject, onDeleteProject, onSaveModel, onDeleteModel } = props;
+  const [projectForm, setProjectForm] = useState<ProjectFormState | null>(null);
+  const [projectError, setProjectError] = useState("");
+  const [modelForm, setModelForm] = useState<ModelFormState | null>(null);
+  const [modelError, setModelError] = useState("");
+
+  const saveProject = async () => {
+    if (!projectForm) return;
+    const editing = projectForm.revision !== undefined;
+    const msg = validateProjectForm(projectForm, editing);
+    if (msg) {
+      setProjectError(msg);
+      return;
+    }
+    setProjectError("");
+    const ok = await onSaveProject(projectForm, editing ? projectForm.id : undefined, projectForm.revision);
+    if (ok) setProjectForm(null);
+  };
+
+  const saveModel = async () => {
+    if (!modelForm) return;
+    const editing = modelForm.revision !== undefined;
+    const msg = validateModelForm(modelForm, editing);
+    if (msg) {
+      setModelError(msg);
+      return;
+    }
+    setModelError("");
+    const ok = await onSaveModel(modelForm, editing ? modelForm.alias : undefined, modelForm.revision);
+    if (ok) setModelForm(null);
+  };
+
   return (
     <div className="stack">
       <section className="card">
-        <h2>Projects</h2>
-        <p className="muted small">
-          Projects and roots are defined in the server configuration. Device APIs never receive host paths.
-        </p>
+        <div className="card-head">
+          <div>
+            <h2>Projects</h2>
+            <p className="muted small">
+              Managed project roots and Worker limits, stored in SQLite. Device APIs never receive host paths. Workers run
+              host omp's normal full tools inside the trusted host boundary.
+            </p>
+          </div>
+          <button
+            className="btn primary"
+            onClick={() => {
+              setProjectError("");
+              setProjectForm({ id: "", name: "", root: "", maxWorkers: "2" });
+            }}
+            disabled={busy}
+          >
+            New project
+          </button>
+        </div>
         <div className="table-wrap">
           <table>
             <thead>
@@ -487,9 +494,9 @@ function ProjectsModelsPage({ projects, models }: { projects: ProjectDetail[]; m
                 <th>ID</th>
                 <th>Name</th>
                 <th>Root</th>
-                <th>Allow write</th>
                 <th>Workers</th>
-                <th>Default profile</th>
+                <th>Revision</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -498,11 +505,32 @@ function ProjectsModelsPage({ projects, models }: { projects: ProjectDetail[]; m
                   <td className="mono">{p.id}</td>
                   <td>{p.name}</td>
                   <td className="mono path">{p.root}</td>
-                  <td>{p.allowWrite ? "yes" : "no (read-only)"}</td>
                   <td>
                     {p.activeWorkers} / {p.maxWorkers}
                   </td>
-                  <td className="mono">{p.defaultProfileId || "—"}</td>
+                  <td>{p.revision}</td>
+                  <ActionCell>
+                    <button
+                      className="btn subtle"
+                      onClick={() => {
+                        setProjectError("");
+                        setProjectForm({ ...projectToForm(p), revision: p.revision });
+                      }}
+                      disabled={busy}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      className="btn danger"
+                      onClick={() => {
+                        if (!window.confirm(`Delete project "${p.name}"? Projects referenced by workers cannot be deleted.`)) return;
+                        void onDeleteProject(p);
+                      }}
+                      disabled={busy}
+                    >
+                      Delete
+                    </button>
+                  </ActionCell>
                 </tr>
               ))}
               {projects.length === 0 && (
@@ -515,10 +543,84 @@ function ProjectsModelsPage({ projects, models }: { projects: ProjectDetail[]; m
             </tbody>
           </table>
         </div>
+        {projectForm && (
+          <div className="inline-form">
+            <h3>{projectForm.revision !== undefined ? "Edit project" : "New project"}</h3>
+            <div className="form-grid">
+              <label>
+                ID
+                <input
+                  value={projectForm.id}
+                  onChange={(e) => setProjectForm({ ...projectForm, id: e.target.value })}
+                  disabled={projectForm.revision !== undefined}
+                  placeholder="my-app"
+                />
+              </label>
+              <label>
+                Name
+                <input
+                  value={projectForm.name}
+                  onChange={(e) => setProjectForm({ ...projectForm, name: e.target.value })}
+                  placeholder="My App"
+                />
+              </label>
+              <label>
+                Root (absolute path)
+                <input
+                  value={projectForm.root}
+                  onChange={(e) => setProjectForm({ ...projectForm, root: e.target.value })}
+                  placeholder="/home/me/work/my-app"
+                />
+              </label>
+              <label>
+                Max workers
+                <input
+                  type="number"
+                  min={1}
+                  value={projectForm.maxWorkers}
+                  onChange={(e) => setProjectForm({ ...projectForm, maxWorkers: e.target.value })}
+                />
+              </label>
+            </div>
+            {projectError && <div className="banner error">{projectError}</div>}
+            <div className="form-actions">
+              <button className="btn primary" onClick={() => void saveProject()} disabled={busy}>
+                {projectForm.revision !== undefined ? "Save project" : "Create project"}
+              </button>
+              <button className="btn subtle" onClick={() => setProjectForm(null)} disabled={busy}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
       </section>
       <section className="card">
-        <h2>Model catalog</h2>
-        <p className="muted small">Non-secret catalog. Model credentials live only in the host omp configuration/environment.</p>
+        <div className="card-head">
+          <div>
+            <h2>Model catalog</h2>
+            <p className="muted small">
+              Non-secret model catalog stored in SQLite. Provider credentials stay only in the host omp configuration and
+              environment.
+            </p>
+          </div>
+          <button
+            className="btn primary"
+            onClick={() => {
+              setModelError("");
+              setModelForm({
+                alias: "",
+                name: "",
+                provider: "",
+                modelId: "",
+                efforts: "",
+                defaultEffort: "",
+              });
+            }}
+            disabled={busy}
+          >
+            New model
+          </button>
+        </div>
         <div className="table-wrap">
           <table>
             <thead>
@@ -528,7 +630,8 @@ function ProjectsModelsPage({ projects, models }: { projects: ProjectDetail[]; m
                 <th>Provider / modelId</th>
                 <th>Efforts</th>
                 <th>Default effort</th>
-                <th>Max tool policy</th>
+                <th>Revision</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -541,12 +644,42 @@ function ProjectsModelsPage({ projects, models }: { projects: ProjectDetail[]; m
                   </td>
                   <td>{m.efforts.length ? m.efforts.join(", ") : "model default only"}</td>
                   <td>{m.defaultEffort || "model default"}</td>
-                  <td>{m.maxToolPolicy}</td>
+                  <td>{m.revision}</td>
+                  <ActionCell>
+                    <button
+                      className="btn subtle"
+                      onClick={() => {
+                        setModelError("");
+                        setModelForm({
+                          alias: m.alias,
+                          name: m.name,
+                          provider: m.provider,
+                          modelId: m.modelId,
+                          efforts: m.efforts.join(", "),
+                          defaultEffort: m.defaultEffort,
+                          revision: m.revision,
+                        });
+                      }}
+                      disabled={busy}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      className="btn danger"
+                      onClick={() => {
+                        if (!window.confirm(`Delete model "${m.alias}"? Models referenced by profiles or workers cannot be deleted.`)) return;
+                        void onDeleteModel(m);
+                      }}
+                      disabled={busy}
+                    >
+                      Delete
+                    </button>
+                  </ActionCell>
                 </tr>
               ))}
               {models.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="muted">
+                  <td colSpan={7} className="muted">
                     No models configured.
                   </td>
                 </tr>
@@ -554,12 +687,83 @@ function ProjectsModelsPage({ projects, models }: { projects: ProjectDetail[]; m
             </tbody>
           </table>
         </div>
+        {modelForm && (
+          <div className="inline-form">
+            <h3>{modelForm.revision !== undefined ? "Edit model" : "New model"}</h3>
+            <div className="form-grid">
+              <label>
+                Alias
+                <input
+                  value={modelForm.alias}
+                  onChange={(e) => setModelForm({ ...modelForm, alias: e.target.value })}
+                  disabled={modelForm.revision !== undefined}
+                  placeholder="deepseek-v4.1-flash"
+                />
+              </label>
+              <label>
+                Name
+                <input
+                  value={modelForm.name}
+                  onChange={(e) => setModelForm({ ...modelForm, name: e.target.value })}
+                  placeholder="DeepSeek V4.1 Flash"
+                />
+              </label>
+              <label>
+                Provider
+                <input
+                  value={modelForm.provider}
+                  onChange={(e) => setModelForm({ ...modelForm, provider: e.target.value })}
+                  placeholder="opencode-go"
+                />
+              </label>
+              <label>
+                Model ID
+                <input
+                  value={modelForm.modelId}
+                  onChange={(e) => setModelForm({ ...modelForm, modelId: e.target.value })}
+                  placeholder="deepseek-v4.1-flash"
+                />
+              </label>
+              <label>
+                Efforts (comma-separated)
+                <input
+                  value={modelForm.efforts}
+                  onChange={(e) => setModelForm({ ...modelForm, efforts: e.target.value })}
+                  placeholder="low, high, max"
+                />
+              </label>
+              <label>
+                Default effort
+                <select
+                  value={modelForm.defaultEffort}
+                  onChange={(e) => setModelForm({ ...modelForm, defaultEffort: e.target.value })}
+                >
+                  <option value="">Model default</option>
+                  {parseEfforts(modelForm.efforts).map((e) => (
+                    <option key={e} value={e}>
+                      {e}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            {modelError && <div className="banner error">{modelError}</div>}
+            <div className="form-actions">
+              <button className="btn primary" onClick={() => void saveModel()} disabled={busy}>
+                {modelForm.revision !== undefined ? "Save model" : "Create model"}
+              </button>
+              <button className="btn subtle" onClick={() => setModelForm(null)} disabled={busy}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
       </section>
     </div>
   );
 }
 
-function PairingPage(props: {
+export function PairingPage(props: {
   pairing: PairingList | null;
   devices: Device[];
   busy: boolean;
@@ -576,8 +780,9 @@ function PairingPage(props: {
           <div>
             <h2>Pair a new device</h2>
             <p className="muted small">
-              Codes are one-time and expire. The QR contains only the HTTPS origin, one-time code, server name, and TLS SPKI pin.
-              Model credentials are never part of pairing.
+              Codes are one-time and expire. The QR contains only the plaintext HTTP origin, one-time code, and server name.
+              Device pairing and API traffic are plaintext HTTP, so use Collab only on a trusted LAN. Model credentials are
+              never part of pairing.
             </p>
           </div>
           <button className="btn primary" onClick={() => void createCode()} disabled={busy}>
@@ -589,9 +794,7 @@ function PairingPage(props: {
             <span>
               Origin: <span className="mono">{pairing.origin}</span>
             </span>
-            <span>
-              SPKI: <span className="mono small">{pairing.spki}</span>
-            </span>
+            <span>Active codes: {pairing.codes.length}</span>
           </div>
         )}
         <div className="pairing-grid">
@@ -599,12 +802,17 @@ function PairingPage(props: {
             <div className="pair-card" key={c.code}>
               <img src={c.qrPngDataUrl} alt={`QR code for pairing code ${c.code}`} width={220} height={220} />
               <div className="pair-info">
-                <div className="mono">{c.code}</div>
+                <div className="mono pair-code">{c.code}</div>
                 <div className="muted small">Expires {formatTime(c.expiresAt)}</div>
                 <div className="muted small">Server: {c.payload.name}</div>
-                <button className="btn danger" onClick={() => void revokeCode(c.code)} disabled={busy}>
-                  Revoke code
-                </button>
+                <div className="muted small pair-origin">
+                  Origin: <span className="mono">{c.payload.origin}</span>
+                </div>
+                <div className="pair-actions">
+                  <button className="btn danger" onClick={() => void revokeCode(c.code)} disabled={busy}>
+                    Revoke code
+                  </button>
+                </div>
               </div>
             </div>
           ))}
@@ -644,7 +852,7 @@ function PairingPage(props: {
                   </td>
                   <td>{formatTime(d.createdAt)}</td>
                   <td>{formatTime(d.lastSeenAt)}</td>
-                  <td className="actions">
+                  <ActionCell>
                     {!d.revokedAt && (
                       <>
                         <button className="btn subtle" onClick={() => void disconnectDevice(d.id)} disabled={busy}>
@@ -656,7 +864,7 @@ function PairingPage(props: {
                       </>
                     )}
                     {d.revokedAt && <span className="muted small">revoked {formatTime(d.revokedAt)}</span>}
-                  </td>
+                  </ActionCell>
                 </tr>
               ))}
               {devices.length === 0 && (
@@ -708,7 +916,6 @@ function WorkersPage(props: {
                 <th>Status</th>
                 <th>Project</th>
                 <th>Model</th>
-                <th>Policy</th>
                 <th>Turn</th>
                 <th>Updated</th>
               </tr>
@@ -731,14 +938,13 @@ function WorkersPage(props: {
                   <td>
                     {w.modelName} <span className="muted small">({effectiveEffortLabel(w.effort)})</span>
                   </td>
-                  <td>{w.toolPolicy}</td>
                   <td>{w.turn}</td>
                   <td>{formatTime(w.updatedAt)}</td>
                 </tr>
               ))}
               {workers.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="muted">
+                  <td colSpan={6} className="muted">
                     No workers yet. Create one from the paired Android app.
                   </td>
                 </tr>
@@ -767,8 +973,6 @@ function WorkersPage(props: {
             <dd>
               {selected.modelName} · {selected.modelAlias} · effort {effectiveEffortLabel(selected.effort)}
             </dd>
-            <dt>Tool policy</dt>
-            <dd>{selected.toolPolicy}</dd>
             <dt>Turn</dt>
             <dd>{selected.turn}</dd>
             <dt>Current activity</dt>
@@ -868,17 +1072,16 @@ function WorkersPage(props: {
 function ProfilesPage(props: {
   profiles: Profile[];
   models: AdminModel[];
-  projects: ProjectDetail[];
-  form: (ProfileFormValues & { id?: string; revision?: number }) | null;
+  form: ProfileFormState | null;
   busy: boolean;
-  setForm: (f: (ProfileFormValues & { id?: string; revision?: number }) | null) => void;
+  setForm: (f: ProfileFormState | null) => void;
   onNew: () => void;
   onEdit: (p: Profile) => void;
   onCancel: () => void;
-  onSave: (payload: ProfilePayload, id?: string, revision?: number) => Promise<void>;
+  onSave: (payload: ProfilePayload, id?: string, revision?: number) => Promise<boolean>;
   onArchive: (p: Profile) => Promise<void>;
 }) {
-  const { profiles, models, projects, form, busy, setForm, onNew, onEdit, onCancel, onSave, onArchive } = props;
+  const { profiles, models, form, busy, setForm, onNew, onEdit, onCancel, onSave, onArchive } = props;
   const [formError, setFormError] = useState("");
   const selectedModel = models.find((m) => m.alias === form?.modelAlias);
 
@@ -893,18 +1096,8 @@ function ProfilesPage(props: {
       setFormError(msg);
       return;
     }
-    const payload: ProfilePayload = {
-      slug: form.slug.trim(),
-      name: form.name.trim(),
-      intendedUse: form.intendedUse.trim(),
-      prompt: form.prompt,
-      modelAlias: form.modelAlias,
-      effort: form.effort,
-      toolPolicy: form.toolPolicy,
-      defaultProjectId: form.defaultProjectId,
-    };
     setFormError("");
-    await onSave(payload, form.id, form.revision);
+    await onSave(buildProfilePayload(form), form.id, form.revision);
   };
 
   return (
@@ -914,8 +1107,8 @@ function ProfilesPage(props: {
           <div>
             <h2>Profiles</h2>
             <p className="muted small">
-              Profile edits affect only newly created workers. Existing workers keep their snapshotted prompt, model, effort, and
-              tool policy.
+              Profile edits affect only newly created workers. Existing workers keep their snapshotted prompt, model, and effort.
+              Stored prompts are read-only here and are preserved by every Admin save.
             </p>
           </div>
           <button className="btn primary" onClick={onNew} disabled={busy || models.length === 0}>
@@ -929,8 +1122,6 @@ function ProfilesPage(props: {
                 <th>Name</th>
                 <th>Model</th>
                 <th>Effort</th>
-                <th>Tool policy</th>
-                <th>Default project</th>
                 <th>Revision</th>
                 <th>Status</th>
                 <th>Actions</th>
@@ -945,11 +1136,15 @@ function ProfilesPage(props: {
                   </td>
                   <td className="mono">{p.modelAlias}</td>
                   <td>{effectiveEffortLabel(p.effort)}</td>
-                  <td>{p.toolPolicy}</td>
-                  <td>{p.defaultProjectId || "—"}</td>
                   <td>{p.revision}</td>
-                  <td>{p.archived ? <span className="status-chip status-cancelled">archived</span> : <span className="status-chip status-idle">active</span>}</td>
-                  <td className="actions">
+                  <td>
+                    {p.archived ? (
+                      <span className="status-chip status-cancelled">archived</span>
+                    ) : (
+                      <span className="status-chip status-idle">active</span>
+                    )}
+                  </td>
+                  <ActionCell>
                     {!p.archived && (
                       <>
                         <button className="btn subtle" onClick={() => onEdit(p)} disabled={busy}>
@@ -960,13 +1155,13 @@ function ProfilesPage(props: {
                         </button>
                       </>
                     )}
-                  </td>
+                  </ActionCell>
                 </tr>
               ))}
               {profiles.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="muted">
-                    No profiles yet. Create a read-only profile to get started.
+                  <td colSpan={6} className="muted">
+                    No profiles yet. Create a profile to get started.
                   </td>
                 </tr>
               )}
@@ -991,7 +1186,7 @@ function ProfilesPage(props: {
               <input
                 value={form.intendedUse}
                 onChange={(e) => setForm({ ...form, intendedUse: e.target.value })}
-                placeholder="Reviews changes without editing files"
+                placeholder="Reviews changes and runs focused checks"
               />
             </label>
             <label>
@@ -1002,8 +1197,7 @@ function ProfilesPage(props: {
                   const alias = e.target.value;
                   const m = models.find((x) => x.alias === alias);
                   const nextEffort = m && m.efforts.includes(form.effort) ? form.effort : m?.defaultEffort ?? "";
-                  const nextPolicy = m && m.maxToolPolicy === "read_only" ? "read_only" : form.toolPolicy;
-                  setForm({ ...form, modelAlias: alias, effort: nextEffort, toolPolicy: nextPolicy });
+                  setForm({ ...form, modelAlias: alias, effort: nextEffort });
                 }}
               >
                 {models.map((m) => (
@@ -1024,44 +1218,24 @@ function ProfilesPage(props: {
                 ))}
               </select>
             </label>
-            <label>
-              Tool policy
-              <select
-                value={form.toolPolicy}
-                onChange={(e) => setForm({ ...form, toolPolicy: e.target.value })}
-                disabled={selectedModel?.maxToolPolicy === "read_only"}
-              >
-                <option value="read_only">read_only (read, grep, glob)</option>
-                <option value="read_write">read_write (read, grep, glob, edit, write, bash)</option>
-              </select>
-            </label>
-            <label>
-              Default project
-              <select value={form.defaultProjectId} onChange={(e) => setForm({ ...form, defaultProjectId: e.target.value })}>
-                <option value="">None</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} ({p.id})
-                  </option>
-                ))}
-              </select>
-            </label>
             <label className="span-2">
-              Profile prompt (applied via omp --append-system-prompt)
+              Stored prompt (read-only)
               <textarea
                 rows={5}
-                value={form.prompt}
-                onChange={(e) => setForm({ ...form, prompt: e.target.value })}
-                placeholder="Additional system instructions for workers using this profile"
+                value={form.prompt ?? ""}
+                readOnly
+                placeholder={
+                  form.id
+                    ? "No stored prompt."
+                    : "New profiles start with an empty prompt. Prompts are managed via the seed/API and are preserved by Admin edits."
+                }
               />
             </label>
           </div>
-          {selectedModel && (
-            <p className="muted small">
-              Model capability: max tool policy {selectedModel.maxToolPolicy}.{" "}
-              {form.toolPolicy === "read_write" && "The selected project must also allow writes."}
-            </p>
-          )}
+          <p className="muted small">
+            Profile prompts are read-only in the Admin UI. Saving this form omits the prompt, so the server preserves the stored
+            prompt unchanged.
+          </p>
           {formError && <div className="banner error">{formError}</div>}
           <div className="form-actions">
             <button className="btn primary" onClick={() => void save()} disabled={busy}>
@@ -1077,78 +1251,121 @@ function ProfilesPage(props: {
   );
 }
 
-function SettingsPage({ settings, logs, onRefresh }: { settings: Settings | null; logs: LogEntry[]; onRefresh: () => void }) {
+function SettingsPage(props: {
+  settings: Settings | null;
+  logs: LogEntry[];
+  busy: boolean;
+  onRefresh: () => void;
+  onSave: (payload: SettingsPayload) => Promise<boolean>;
+}) {
+  const { settings, logs, busy, onRefresh, onSave } = props;
+  const [form, setForm] = useState<SettingsFormValues | null>(null);
+  const [formError, setFormError] = useState("");
+
+  useEffect(() => {
+    if (!settings) return;
+    setForm(settingsToForm(settings));
+    setFormError("");
+  }, [settings?.revision]);
+
   if (!settings) return <div className="muted">Loading settings…</div>;
+  const current = form ?? settingsToForm(settings);
+
+  const save = async () => {
+    const msg = validateSettingsForm(current);
+    if (msg) {
+      setFormError(msg);
+      return;
+    }
+    setFormError("");
+    await onSave(buildSettingsPayload(current));
+  };
+
   return (
     <div className="stack">
       <section className="card">
         <div className="card-head">
-          <h2>Settings (read-only from server.json)</h2>
-          <button className="btn subtle" onClick={onRefresh}>
+          <div>
+            <h2>Server settings</h2>
+            <p className="muted small">
+              Stored in SQLite and editable here. Changes apply immediately. This Admin UI is loopback-only and has no login or
+              admin token.
+            </p>
+          </div>
+          <button className="btn subtle" onClick={onRefresh} disabled={busy}>
             Refresh
           </button>
         </div>
-        <p className="muted small">
-          Configuration is validated at startup. Admin tokens, device tokens, and model provider credentials are never exposed
-          here. Restart the server after editing server.json.
-        </p>
+        <div className="form-grid">
+          <label>
+            Server name
+            <input
+              value={current.serverName}
+              onChange={(e) => setForm({ ...current, serverName: e.target.value })}
+            />
+          </label>
+          <label>
+            Public origin (plaintext http:// on LAN)
+            <input
+              value={current.publicOrigin}
+              onChange={(e) => setForm({ ...current, publicOrigin: e.target.value })}
+              placeholder="http://192.168.1.20:7443"
+            />
+          </label>
+          <label>
+            omp binary path
+            <input
+              value={current.ompPath}
+              onChange={(e) => setForm({ ...current, ompPath: e.target.value })}
+              placeholder="omp"
+            />
+          </label>
+        </div>
+        <h3 className="section-title">Limits</h3>
+        <div className="limits-grid">
+          {Object.entries(current.limits).map(([key, value]) => (
+            <label key={key} className="limit-item">
+              <span className="muted small">{key}</span>
+              <input
+                type="number"
+                min={1}
+                value={value}
+                onChange={(e) => setForm({ ...current, limits: { ...current.limits, [key]: e.target.value } })}
+              />
+            </label>
+          ))}
+        </div>
+        {formError && <div className="banner error">{formError}</div>}
+        <div className="form-actions">
+          <button className="btn primary" onClick={() => void save()} disabled={busy}>
+            Save settings
+          </button>
+          <span className="muted small">Revision {settings.revision}</span>
+        </div>
+      </section>
+      <section className="card">
+        <h2>Runtime (read-only)</h2>
         <dl className="kv">
-          <dt>Server name</dt>
-          <dd>{settings.serverName}</dd>
           <dt>Version</dt>
           <dd>{settings.version}</dd>
-          <dt>Listen</dt>
+          <dt>Device listen</dt>
           <dd className="mono">{settings.listen}</dd>
+          <dt>Admin listen</dt>
+          <dd className="mono">{settings.adminListen}</dd>
           <dt>Public origin</dt>
-          <dd className="mono">{settings.publicOrigin}</dd>
+          <dd className="mono break">{settings.publicOrigin}</dd>
           <dt>Data dir</dt>
-          <dd className="mono">{settings.dataDir}</dd>
-          <dt>omp binary</dt>
-          <dd className="mono">{settings.ompPath}</dd>
+          <dd className="mono break">{settings.dataDir}</dd>
           <dt>Event epoch / head</dt>
           <dd className="mono">
             {settings.epoch} / {settings.headSeq}
-          </dd>
-          <dt>Admin mode</dt>
-          <dd>
-            {settings.admin.mode} · token configured: {settings.admin.tokenConfigured ? "yes" : "no"}
           </dd>
           <dt>Started</dt>
           <dd>{formatTime(settings.startedAt)}</dd>
         </dl>
       </section>
       <section className="card">
-        <h2>TLS pinning</h2>
-        <dl className="kv">
-          <dt>SPKI pin (base64 SHA-256)</dt>
-          <dd className="mono break">{settings.tls.spki}</dd>
-          <dt>Certificate fingerprint (SHA-256)</dt>
-          <dd className="mono break">{settings.tls.fingerprint}</dd>
-          <dt>DNS SANs</dt>
-          <dd className="mono break">{settings.tls.dnsNames.join(", ") || "—"}</dd>
-          <dt>IP SANs</dt>
-          <dd className="mono break">{settings.tls.ips.join(", ") || "—"}</dd>
-          <dt>Validity</dt>
-          <dd>
-            {formatTime(settings.tls.notBefore)} → {formatTime(settings.tls.notAfter)}
-          </dd>
-          <dt>Certificate source</dt>
-          <dd>{settings.tls.selfSigned ? "persistent self-signed (dataDir/tls)" : "configured certificate"}</dd>
-        </dl>
-      </section>
-      <section className="card">
-        <h2>Limits</h2>
-        <div className="limits-grid">
-          {Object.entries(settings.limits).map(([k, v]) => (
-            <div key={k} className="limit-item">
-              <span className="muted small">{k}</span>
-              <span className="mono">{v}</span>
-            </div>
-          ))}
-        </div>
-      </section>
-      <section className="card">
-        <h2>Redacted logs</h2>
+        <h2>Logs</h2>
         <p className="muted small">Recent server logs, newest last. Secrets are never logged and common token shapes are redacted.</p>
         <div className="log-list">
           {logs.map((l) => (

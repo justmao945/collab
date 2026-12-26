@@ -51,7 +51,6 @@ type state struct {
 	mu       sync.Mutex
 	current  *run
 	session  string
-	tools    string
 	protocol int
 }
 
@@ -64,9 +63,6 @@ func main() {
 	for _, a := range os.Args[1:] {
 		if strings.HasPrefix(a, "--session-id=") {
 			st.session = strings.TrimPrefix(a, "--session-id=")
-		}
-		if strings.HasPrefix(a, "--tools=") {
-			st.tools = strings.TrimPrefix(a, "--tools=")
 		}
 	}
 	st.w.frame(map[string]any{
@@ -117,7 +113,7 @@ func (s *state) handle(cmd map[string]any) {
 	case "get_state":
 		s.w.response(id, typ, true, map[string]any{
 			"sessionId": s.session, "isStreaming": false, "isSettled": true,
-			"dumpTools": strings.Split(s.tools, ","),
+			"dumpTools": []string{},
 		}, "")
 	case "prompt":
 		brief := str(cmd, "message")

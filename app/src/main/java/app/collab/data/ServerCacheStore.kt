@@ -137,7 +137,6 @@ class ServerCacheStore(
         pairedDao.put(
             PairedServerEntity(
                 origin = server.origin,
-                spki = server.spki,
                 serverName = server.serverName,
                 deviceId = server.deviceId,
                 token = server.token,
@@ -300,7 +299,6 @@ class ServerCacheStore(
 
     private fun PairedServerEntity.toModel() = PairedServer(
         origin = origin,
-        spki = spki,
         serverName = serverName,
         deviceId = deviceId,
         token = token,
@@ -326,8 +324,6 @@ class ServerCacheStore(
         prompt = prompt,
         modelAlias = modelAlias,
         effort = effort,
-        toolPolicy = toolPolicy,
-        defaultProjectId = defaultProjectId,
         revision = revision,
         archived = archived,
         updatedAt = now,
@@ -341,8 +337,6 @@ class ServerCacheStore(
         prompt = prompt,
         modelAlias = modelAlias,
         effort = effort,
-        toolPolicy = toolPolicy,
-        defaultProjectId = defaultProjectId,
         revision = revision,
         archived = archived,
     )
@@ -356,7 +350,6 @@ class ServerCacheStore(
         modelAlias = modelAlias,
         modelName = modelName,
         effort = effort,
-        toolPolicy = toolPolicy,
         brief = brief,
         status = status,
         currentActivity = currentActivity,
@@ -379,7 +372,6 @@ class ServerCacheStore(
         modelAlias = modelAlias,
         modelName = modelName,
         effort = effort,
-        toolPolicy = toolPolicy,
         brief = brief,
         status = status,
         currentActivity = currentActivity,

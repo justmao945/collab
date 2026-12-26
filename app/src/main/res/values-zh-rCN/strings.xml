@@ -22,6 +22,9 @@
     <string name="message_error_generic">发生错误。</string>
     <string name="message_stopped">已停止</string>
     <string name="task_card_title">任务</string>
+    <string name="agent_reasoning_label">思考过程</string>
+    <string name="agent_reasoning_show">显示思考过程</string>
+    <string name="agent_reasoning_hide">隐藏思考过程</string>
 
     <string name="task_cancel_dialog_title">取消子任务？</string>
     <string name="task_cancel_dialog_worker">子任务：%1$s</string>
@@ -31,12 +34,17 @@
     <string name="function_tasks">任务</string>
     <string name="function_documents">文档</string>
     <string name="function_settings">设置</string>
-    <string name="function_badge_description">%1$d 个运行中的任务</string>
+    <string name="function_badge_description">运行中的任务：%1$d</string>
 
     <string name="error_no_api_key">请先在设置的「大模型」中添加 Kimi Code API 密钥。</string>
     <string name="error_not_paired">请先在设置中配对 collab 服务器。</string>
     <string name="error_request_failed">请求失败：%1$s</string>
-    <string name="error_not_found">未找到项目。</string>
+    <string name="error_not_found">未找到该项。</string>
+    <string name="error_message_too_long">消息内容过长。</string>
+    <string name="error_document_title_too_long">文档标题过长。</string>
+    <string name="error_document_content_too_large">文档内容过大。</string>
+    <string name="error_todo_too_long">待办内容过长。</string>
+    <string name="error_unsupported_effort">不支持的思考强度。</string>
 
     <string name="database_error_title">无法打开加密的本地数据</string>
     <string name="database_error_message">无法解锁加密的 collab 数据库。系统未以明文方式打开它。请重置本机的 collab 原生数据以继续；聊天记录、文档、待办、配置和配对信息都将被清除。</string>
@@ -90,6 +98,7 @@
     <string name="worker_updated_label">更新：%1$s</string>
     <string name="worker_none">—</string>
     <string name="worker_unpaired_hint">请先在设置中配对服务器以管理子智能体。</string>
+    <string name="server_unpaired_hint">配对服务器后可同步项目、模型和子智能体。</string>
 
     <string name="documents_title">文档</string>
     <string name="documents_new">新建文档</string>
@@ -120,11 +129,15 @@
 
     <string name="settings_title">设置</string>
     <string name="settings_large_models">大模型</string>
+    <string name="settings_large_models_summary">Kimi Code 密钥与模型目录</string>
     <string name="settings_agent">智能体</string>
+    <string name="settings_agent_summary">提示词、思考与上下文</string>
     <string name="settings_server">服务器</string>
+    <string name="settings_server_summary">配对与同步状态</string>
     <string name="settings_large_models_title">大模型</string>
     <string name="settings_agent_title">智能体</string>
     <string name="settings_agent_child_agents">子智能体</string>
+    <string name="settings_child_agents_summary">外派子智能体的配置</string>
     <string name="settings_models_catalog_title">可用模型</string>
     <string name="settings_models_catalog_empty">配对服务器后加载模型目录。</string>
     <string name="settings_models_efforts">思考强度：%1$s</string>
@@ -144,8 +157,12 @@
     <string name="kimi_key_saved">API 密钥已保存在本机。</string>
     <string name="kimi_key_cleared">API 密钥已清除。</string>
     <string name="kimi_test_success">连接成功。</string>
+    <string name="kimi_key_required">请先输入 API 密钥。</string>
     <string name="kimi_test_failed">连接测试失败：%1$s</string>
+    <string name="kimi_test_no_key">请先输入或保存 API 密钥。</string>
     <string name="agent_prompt_label">超级智能体提示词</string>
+    <string name="agent_prompt_edit">编辑</string>
+    <string name="agent_prompt_done">完成</string>
     <string name="agent_model_label">模型</string>
     <string name="agent_model_fixed">k3.1-pro（固定）</string>
     <string name="agent_effort_label">思考强度</string>
@@ -174,11 +191,6 @@
     <string name="child_profile_model_label">模型</string>
     <string name="child_profile_model_unavailable">没有可用的模型目录；请配对服务器并刷新。</string>
     <string name="child_profile_effort_label">思考强度</string>
-    <string name="child_profile_tool_policy_label">工具权限</string>
-    <string name="tool_policy_read_only">只读</string>
-    <string name="tool_policy_read_write">读写</string>
-    <string name="child_profile_default_project_label">默认项目</string>
-    <string name="child_profile_none">无</string>
     <string name="child_profile_save_action">保存</string>
     <string name="child_profile_saved">配置已保存。</string>
     <string name="child_profile_conflict">服务器上的配置已变更。已重新加载最新配置，请重试。</string>
@@ -204,17 +216,21 @@
     <string name="server_pair_action">扫描二维码配对</string>
     <string name="server_revoke_action">撤销配对</string>
     <string name="server_revoke_confirm_title">撤销配对？</string>
-    <string name="server_revoke_confirm_message">这将从本机移除服务器地址、固定 SPKI 和 Bearer 令牌。本机聊天、文档、待办和配置会保留。</string>
+    <string name="server_revoke_confirm_message">这将从本机移除服务器地址和 Bearer 令牌。本机聊天、文档、待办和配置会保留。</string>
     <string name="server_revoke_confirm_action">撤销</string>
     <string name="server_revoke_done">已在本机撤销配对。</string>
     <string name="server_pair_success">已与 %1$s 配对。</string>
-    <string name="server_pair_invalid_qr">这不是有效的 collab 配对二维码。</string>
+    <string name="server_pair_invalid_qr">这不是有效的 collab 配对二维码。服务器地址必须是明文 http:// 局域网地址。</string>
+    <string name="server_pairing_reset_notice">由于 collab 现在改用局域网明文 HTTP，原有配对已重置。请重新扫描服务器二维码进行配对。</string>
     <string name="server_pair_failed">配对失败：%1$s</string>
     <string name="server_synced">同步完成。</string>
     <string name="server_sync_failed">同步失败：%1$s</string>
     <string name="server_sync_error">最近同步错误：%1$s</string>
     <string name="pair_scanner_title">扫描配对二维码</string>
     <string name="pair_scanner_instruction">将服务器配对二维码放入取景框</string>
+    <string name="pair_http_warning">仅在受信任的局域网中使用明文 HTTP。collab 通信和设备令牌未加密，局域网内的其他设备可以看到。切勿将服务器暴露到公网。</string>
+    <string name="pair_http_origin_hint">服务器地址应为：http://&lt;LAN-IP&gt;:7443（明文 HTTP）</string>
+    <string name="pair_http_origin_label">服务器地址：%1$s（明文 HTTP）</string>
     <string name="pairing_in_progress">正在配对…</string>
 
     <string name="camera_not_found_title">未检测到相机</string>

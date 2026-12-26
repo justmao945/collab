@@ -56,8 +56,6 @@ class TasksWorkerUiTest {
         prompt = "Write code carefully",
         modelAlias = "kimi",
         effort = "low",
-        toolPolicy = "read_only",
-        defaultProjectId = "proj",
         revision = 2,
         archived = false,
     )
@@ -71,7 +69,6 @@ class TasksWorkerUiTest {
         modelAlias = "kimi",
         modelName = "Kimi K2",
         effort = "high",
-        toolPolicy = "read_only",
         brief = "Fix bug",
         status = "running",
         currentActivity = "Editing files",
@@ -181,6 +178,7 @@ class TasksWorkerUiTest {
             composeRule.onAllNodesWithTag("worker_card_steer_input_w1").fetchSemanticsNodes().isEmpty(),
         )
         composeRule.onNodeWithTag("worker_detail_steer_input").performTextInput("Please add tests")
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("worker_detail_steer_send").performClick()
         CollabTestSupport.waitFor("worker steer request") { gateway.steerCalls.size == 1 }
         assertEquals("w1", gateway.steerCalls.single().first)
@@ -217,7 +215,6 @@ class TasksWorkerUiTest {
         assertEquals("kimi", written.modelAlias)
         assertEquals("high", written.effort)
         assertEquals(2, written.revision)
-        assertEquals("read_only", written.toolPolicy)
 
         waitForTag("settings_child_agents_screen")
         CollabTestSupport.waitFor("updated profile row") {

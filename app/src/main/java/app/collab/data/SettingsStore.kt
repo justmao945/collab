@@ -24,6 +24,14 @@ class SettingsStore(
         list.any { it.key == KEY_KIMI_API_KEY && it.value.isNotBlank() }
     }
 
+    fun observePairingResetNotice(): Flow<Boolean> = dao.observeAll().map { list ->
+        list.any { it.key == KEY_PAIRING_RESET_FOR_HTTP && it.value == "1" }
+    }
+
+    suspend fun clearPairingResetNotice() {
+        dao.delete(KEY_PAIRING_RESET_FOR_HTTP)
+    }
+
     suspend fun getAgentSettings(): AgentSettings = toAgentSettings(dao.observeAll().first())
 
     suspend fun saveAgentPrompt(prompt: String) {
@@ -81,6 +89,7 @@ class SettingsStore(
 
     companion object {
         const val KEY_KIMI_API_KEY = "kimi_api_key_wrapped"
+        const val KEY_PAIRING_RESET_FOR_HTTP = "pairing_reset_for_http"
         const val KEY_AGENT_PROMPT = "agent_prompt"
         const val KEY_AGENT_EFFORT = "agent_effort"
         const val KEY_THRESHOLD_PERCENT = "context_threshold_percent"

@@ -23,7 +23,6 @@ import app.collab.model.DEFAULT_AGENT_PROMPT
 import app.collab.model.PairedServer
 import app.collab.model.ProfileWriteRequest
 import app.collab.model.THINKING_EFFORTS
-import app.collab.model.TOOL_POLICIES
 import app.collab.model.WorkerSnapshot
 import app.collab.net.HttpServerClient
 import app.collab.net.KimiClient
@@ -374,13 +373,13 @@ class AppContainer(private val app: Application) {
         val connection = serverGateway.pair(qr, deviceName())
         val paired = PairedServer(
             origin = connection.origin,
-            spki = connection.spki,
             serverName = connection.serverName,
             deviceId = connection.deviceId,
             token = connection.token,
             pairedAt = clock(),
         )
         stores.cache.savePaired(paired)
+        stores.settings.clearPairingResetNotice()
         paired
     }
 
@@ -450,13 +449,9 @@ class AppContainer(private val app: Application) {
             modelAlias = draft.modelAlias.trim(),
             effort = draft.effort.trim(),
             slug = draft.slug?.trim()?.takeIf { it.isNotEmpty() },
-            defaultProjectId = draft.defaultProjectId?.trim()?.takeIf { it.isNotEmpty() },
         )
         if (clean.name.isEmpty() || clean.prompt.isEmpty() || clean.modelAlias.isEmpty()) {
             throw ClientError("invalid_input", "Name, prompt and model are required.")
-        }
-        if (clean.toolPolicy !in TOOL_POLICIES) {
-            throw ClientError("invalid_input", "Unsupported tool policy.")
         }
         val saved = if (profileId == null) {
             serverGateway.createProfile(connection, clean.copy(id = null, revision = null))
@@ -524,7 +519,6 @@ class AppContainer(private val app: Application) {
             ?: throw ClientError("not_paired", "No collab server is paired.")
         return ServerConnection(
             origin = paired.origin,
-            spki = paired.spki,
             serverName = paired.serverName,
             deviceId = paired.deviceId,
             token = paired.token,

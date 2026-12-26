@@ -1,385 +1,443 @@
-# Collab Server API Contract
+# Collab Server API
 
-This document is the exact contract between the Go `collab-server` and the Android native Super Agent worker/admin clients. It is also implemented by the server integration tests.
+This document describes the current HTTP and WebSocket contract for `collab-server`.
 
-## Transport, TLS, and pairing QR
+## Transport and listeners
 
-- The server listens **TLS only** (TLS 1.2+). There is no cleartext HTTP listener.
-- With no `tls.certFile`/`tls.keyFile`, the server generates and persists a self-signed ECDSA P-256 certificate in `dataDir/tls/{cert,key}.pem`. SANs include the `publicOrigin` host/IP, the listen host, `localhost`, `127.0.0.1`, `::1`, and the OS hostname. The certificate is reused until it expires soon or required SANs change.
-- A configured certificate pair is used as-is; the server computes its pin from the leaf and never regenerates it.
-- The SPKI pin is **standard base64 of SHA-256 over the leaf certificate's DER-encoded SubjectPublicKeyInfo** (`SHA256(SubjectPublicKeyInfo)`). Android must validate the certificate hostname against SANs **and** compare this exact pin.
-- The pairing QR payload is compact JSON with fields in this order:
+`collab-server` always runs **two plaintext HTTP listeners** with strict route isolation:
+
+| Listener | Default | Configuration | Serves |
+| --- | --- | --- | --- |
+| Device LAN listener | `0.0.0.0:7443` | `-listen` / `-deviceListen` / `-device-listen` | `GET /healthz`, `POST /v1/pair`, authenticated `/v1/*`, and `GET /v1/ws` (WebSocket upgrade) |
+| Admin loopback listener | `127.0.0.1:8080` | `-adminListen` / `-admin-listen` | `GET /healthz`, `/admin/api/*`, and the embedded Admin SPA/assets |
+
+- Both listeners use plaintext HTTP. There is no transport encryption, certificate generation, certificate pinning, or HTTPS listener.
+- The Admin listener must be a **numeric loopback address** (`127.x.x.x` or `::1`); startup rejects wildcard, LAN, hostname, and `localhost` values. It also rejects any request whose remote IP is not loopback (`403 forbidden`).
+- The device listener serves only `/healthz` and `/v1/*`; Admin routes and static assets return `404` there. The Admin listener returns `404` for `/v1`, `/v1/*`, and unknown paths outside the SPA fallback.
+- Admin static routes (`/`, `/assets/*`, SPA fallback) are served only on the Admin listener. The SPA is embedded in the binary from `server/internal/webassets/dist`.
+- Common response headers include `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a self-only Content Security Policy.
+
+### Trusted-LAN warning
+
+Device pairing, device API requests, bearer tokens, and WebSocket traffic are plaintext over the LAN. Anyone who can observe the network can read or reuse them. Use Collab only on a trusted private LAN; never expose the device listener to the public internet or untrusted networks.
+
+## Configuration and startup
+
+All mutable runtime configuration is stored in SQLite at `<dataDir>/collab.db`; there is no JSON runtime configuration file.
+
+### CLI flags
+
+- `-dataDir` / `-data-dir`: persistent data directory. Default is `$XDG_DATA_HOME/collab` or `~/.local/share/collab`.
+- `-listen` / `-deviceListen` / `-device-listen`: device HTTP listen address (default `0.0.0.0:7443`).
+- `-adminListen` / `-admin-listen`: loopback-only Admin HTTP listen address (default `127.0.0.1:8080`).
+- `-publicOrigin` / `-public-origin`: bootstrap LAN `http://` public origin used only when creating the SQLite settings row on first startup.
+- `-version`: print `collab-server <version>` and exit.
+
+### First startup
+
+On first startup `collab-server` creates the SQLite settings row with:
+
+- server name = host name (or `collab-server`);
+- `ompPath` = `omp`;
+- default limits (table below);
+- `publicOrigin` = `-publicOrigin` when supplied, otherwise an auto-derived `http://<LAN IPv4>:<listen-port>` origin.
+
+Startup validates the settings and seeds built-in Models/Profiles once. Later startups use the stored SQLite settings. Listener flags remain process-level startup flags; a later `-publicOrigin` that differs from the stored value is ignored with a log note.
+
+`publicOrigin` must be a plaintext `http://host[:port]` origin with no userinfo, path, query, or fragment. It must be LAN-reachable: `localhost`, loopback IPs, unspecified/wildcard IPs, and `https://` origins are rejected.
+
+### SQLite storage and seeding
+
+SQLite tables include `settings`, `projects`, `models`, `profiles`, `workers`, `worker_steers`, `devices`, `events`, `idempotency`, `logs`, and `meta`. Worker omp session files live under `<dataDir>/sessions/<workerId>/`.
+
+Built-in defaults are seeded once using the `meta` key `builtin_defaults_v1`:
+
+| Model alias | Name | Provider | Model ID | Efforts | Default effort |
+| --- | --- | --- | --- | --- | --- |
+| `deepseek-v4.1-flash` | DeepSeek V4.1 Flash | `opencode-go` | `deepseek-v4.1-flash` | `low, high, max` | empty (model default) |
+| `k3.1-pro` | Kimi K3.1 Pro | `kimi-code` | `k3.1-pro` | `low, high, max` | `high` |
+
+| Profile ID/slug | Name | Model alias | Effort | Intended use |
+| --- | --- | --- | --- | --- |
+| `task` | General Worker | `deepseek-v4.1-flash` | empty | General coding, debugging, refactoring, tests, and docs |
+| `designer` | Designer | `k3.1-pro` | `high` | UI/UX, visual and interaction design and implementation |
+
+Seeding skips any model alias or profile ID/slug that already exists. Once the marker is set, later user edits, archives, deletions, and replacements are never overwritten or recreated.
+
+### Limits
+
+`limits` is stored as a single JSON object inside the SQLite settings row. Defaults:
+
+| Limit | Default | Meaning |
+| --- | ---: | --- |
+| `maxActiveWorkers` | 16 | Global queued + running Workers |
+| `maxRequestBytes` | 1048576 | Max API request body bytes |
+| `maxBriefBytes` | 65536 | Max Worker brief bytes |
+| `maxMessageBytes` | 16384 | Max steer message bytes |
+| `maxPromptBytes` | 65536 | Max Profile prompt bytes |
+| `maxReadBytes` | 262144 | Max project-read response text bytes |
+| `maxReadLines` | 2000 | Max project-read lines |
+| `maxReadFileBytes` | 4194304 | Max project-read source file bytes |
+| `maxDirectoryEntries` | 1000 | Max directory entries returned |
+| `eventRetention` | 5000 | Retained event rows |
+| `eventReplayLimit` | 1000 | Max events replayed per request |
+| `pairingCodeTTLSeconds` | 300 | Pairing code lifetime |
+| `startTimeoutSeconds` | 90 | omp ready timeout |
+| `commandTimeoutSeconds` | 30 | omp RPC command timeout |
+| `abortGraceSeconds` | 8 | Abort/shutdown grace before kill |
+| `parkGraceSeconds` | 3 | Idle park grace |
+| `logRetention` | 2000 | Retained log rows |
+| `maxDevices` | 200 | Non-revoked devices |
+| `maxProfiles` | 200 | Profiles stored |
+
+## Authentication and common responses
+
+- **Device routes** (`/v1/*` except `/v1/pair`) require `Authorization: Bearer <deviceToken>`. Tokens are 32 random bytes encoded as unpadded base64url. The server stores only the SHA-256 hex hash. Missing, invalid, or revoked tokens return `401 unauthorized`.
+- **Pairing** (`POST /v1/pair`) is unauthenticated and consumes a one-time pairing code.
+- **Admin API** (`/admin/api/*`) requires the header `X-Collab-Admin: 1` on every method. There is no login, session, cookie, or admin token; access control is the loopback listener plus loopback remote-IP check plus this CSRF header. The embedded Admin UI sends the header automatically.
+- Request bodies are a single JSON value; malformed JSON or trailing JSON data returns `400 invalid_request`; oversize bodies return `413 request_too_large`. Unknown JSON fields are ignored.
+- Error response shape: `{"error":{"code":"<code>","message":"<message>"}}`.
+
+`GET /healthz` on either listener returns:
 
 ```json
-{"v":1,"origin":"https://host:port","code":"one-time-code","spki":"base64-sha256-spki","name":"Server Name"}
+{"status":"ok","version":"0.1.0"}
 ```
 
-  - `origin` is `https://` + host + optional port, no path/query/userinfo.
-  - `code` is a random single-use pairing code; it contains no device or model credentials.
-  - `spki` is the pin described above; `name` is the server name.
+## Pairing QR
 
-## Authentication and errors
-
-### Device authentication
-
-All `/v1/*` endpoints **except** `POST /v1/pair` require:
-
-```http
-Authorization: Bearer <deviceToken>
-```
-
-- Tokens are random 32-byte base64url values returned once by `POST /v1/pair`.
-- The server stores only `SHA-256(token)` (hex) in SQLite. Revoked or unknown tokens get `401 unauthorized`.
-- A device token never authenticates browser-admin APIs.
-
-### Admin authentication (separate from device tokens)
-
-Browser/admin APIs are under `/admin/api/*` on the same TLS listener.
-
-- Admin API requests must include `X-Collab-Admin: 1` (a custom header, preventing simple cross-site form CSRF; no CORS is enabled).
-- `admin.mode` defaults to `"loopback"`. In loopback mode, the admin API accepts only requests whose remote IP is loopback; server startup rejects `"loopback"` with a non-loopback `listen` address.
-- For non-loopback listening, set `admin.mode: "token"` and a token of at least 16 characters in `admin.token` (or `COLLAB_ADMIN_TOKEN`). Token mode accepts either:
-  - `Authorization: Bearer <adminToken>`, or
-  - a logged-in session cookie (`collab_admin`, HttpOnly, Secure, SameSite=Strict) created by `POST /admin/api/session`.
-- `POST /admin/api/session/logout` clears the cookie. The admin token is never returned by any API or written to logs.
-
-### Error body
-
-All JSON API errors have status `4xx`/`5xx` and:
+Admin `POST /admin/api/pairing` creates a pairing code and returns a view with a PNG data URL. The QR text (`qrPayload`) and `payload` object are exactly:
 
 ```json
-{"error":{"code":"machine_code","message":"human readable message"}}
+{"v":1,"origin":"http://192.168.1.20:7443","code":"one-time-code","name":"Server Name"}
 ```
 
-Frequent codes: `invalid_request`, `invalid_model`, `invalid_effort`, `invalid_tool_policy`, `tool_policy_not_allowed`, `write_not_allowed`, `unauthorized`, `forbidden`, `invalid_pairing_code`, `invalid_admin_token`, `not_found`, `project_not_found`, `project_read` errors (`path_outside_root`, `not_found`, `file_too_large`, `not_text`, `unsupported_file_type`, `permission_denied`, `invalid_request`), `profile_not_found`, `profile_archived`, `revision_conflict`, `slug_conflict`, `profile_limit_reached`, `worker_not_found`, `worker_not_running`, `worker_limit_reached`, `request_id_conflict`, `request_in_progress`, `steer_failed`, `omp_failed`, `request_too_large`, `device_limit_reached`.
+Field order is `v`, `origin`, `code`, `name`. `origin` is the SQLite `publicOrigin`. The QR contains no device token, model credentials, certificate data, or pin.
 
-Request bodies are JSON; unknown fields are ignored on device/admin endpoints (server config parsing is strict). Timestamps are RFC3339 UTC strings with fractional seconds (`2026-12-26T12:00:00.123456789Z`). Array fields are always present (`[]`, never `null`).
-
-## Pairing
-
-### `POST /v1/pair`
-
-No Authorization header. Request:
-
-```json
-{"code":"one-time-code","deviceName":"Pixel"}
-```
-
-- Code must be active and unused; it is consumed atomically. Unknown, expired, or used codes return `401 invalid_pairing_code`.
-- `deviceName` must be 1-100 characters after trimming.
-- Success `200`:
-
-```json
-{"deviceId":"uuid","deviceToken":"<secret returned once>","serverName":"Server Name"}
-```
-
-- The token is stored only hashed. Admin can later revoke or disconnect the device.
-
-Admin pairing endpoints:
-
-- `GET /admin/api/pairing` → `{"serverName":...,"origin":...,"spki":...,"codes":[PairingView...]}`.
-- `POST /admin/api/pairing` → `201` with one `PairingView`:
-
-```json
-{
-  "code":"...",
-  "expiresAt":"RFC3339",
-  "payload":{"v":1,"origin":"https://host:port","code":"...","spki":"...","name":"..."},
-  "qrPayload":"<exact compact JSON string encoded in the QR>",
-  "qrPngDataUrl":"data:image/png;base64,..."
-}
-```
-
-- `POST /admin/api/pairing/{code}/revoke` or `DELETE /admin/api/pairing/{code}` → `200 {"revoked":true}`.
 - Pairing codes live in server memory only, are single-use, and expire after `limits.pairingCodeTTLSeconds` (default 300 seconds). Restarting the server invalidates outstanding codes.
+- Up to 16 active pairing codes may exist at once; exceeding this returns `409 pairing_limit_reached`.
+- A pairing code is consumed by `POST /v1/pair`; reusing an expired or unknown code returns `401 invalid_pairing_code`.
 
-## Device API
+## Device API (`/v1/*`)
 
-### `GET /v1/projects`
+All routes below except `/v1/pair` require the device bearer token.
 
-`200`:
+### Pair
 
-```json
-{"projects":[{"id":"demo","name":"Demo","allowWrite":false}]}
-```
-
-Host roots are never exposed to devices.
-
-### `POST /v1/projects/read`
-
-Request:
+`POST /v1/pair`
 
 ```json
-{"projectId":"demo","path":"src/main.go","offset":0,"limit":2000}
+{"code":"one-time-code","deviceName":"My Phone"}
 ```
 
-- `path` is relative to the configured project root. Absolute paths, `..` traversal, NUL characters, and symlink resolutions outside the root return `403 path_outside_root`. Symlinks that resolve inside the root are allowed; broken symlinks return `403 path_outside_root`. Paths outside the root are never read.
-- Directories return:
+- `deviceName` is 1-100 characters; `code` is required.
+- Success `200`: `{"deviceId":"...","deviceToken":"...","serverName":"..."}`. The token is returned only once; store it securely.
+- Errors: `400 invalid_request`, `401 invalid_pairing_code`, `409 device_limit_reached`.
+
+### Projects and file reads
+
+`GET /v1/projects` returns managed projects without host paths:
 
 ```json
-{"kind":"directory","entries":[{"name":"src","directory":true},{"name":"go.mod","directory":false}]}
+{"projects":[{"id":"demo","name":"Demo"}]}
 ```
 
-  - Entries are sorted ascending by `name`. Symlink entries report `directory:false` (`DirEntry`/Lstat semantics); following them is checked when read.
-  - `offset` skips entries; `limit` is the maximum entries returned (default and cap: `limits.maxDirectoryEntries`, default 1000). Negative values are `400 invalid_request`. There is no `truncated` field; page with `offset`.
-
-- Regular files return:
+`POST /v1/projects/read`
 
 ```json
-{"kind":"file","content":"...","truncated":false}
+{"projectId":"demo","path":"src/main.ts","offset":0,"limit":200}
 ```
 
-  - `offset` is a zero-based **line** offset (default 0); `limit` is the maximum **lines** returned (default and cap: `limits.maxReadLines`, default 2000). `offset` past EOF returns `{"kind":"file","content":"","truncated":false}`.
-  - `content` preserves original line endings. It is capped at `limits.maxReadBytes` (default 262144 bytes); a cut in a multi-byte UTF-8 rune backs up to a rune boundary.
-  - `truncated` is `true` if output stopped because of the line or byte limit or more lines remain, otherwise `false`.
-  - Files larger than `limits.maxReadFileBytes` (default 4 MiB) return `413 file_too_large`. Files containing NUL bytes or invalid UTF-8 return `415 not_text`. Non-regular files return `400 unsupported_file_type`. Missing paths return `404 not_found`.
-  - `offset`/`limit` do not grant any filesystem access beyond the project root; the server runs as its host user and permission errors return `403 permission_denied`.
+- `path` is relative to the project root. Absolute paths, `..` traversal, and symlink escapes (including broken symlinks) return `403 path_outside_root`.
+- Missing paths return `404 not_found`; permission problems return `403 permission_denied`.
+- Directories return `{"kind":"directory","entries":[{"name":"src","directory":true}]}`. Directory entries are sorted by name; `offset` skips entries; `limit` defaults/caps at `maxDirectoryEntries`.
+- Regular UTF-8 text files return `{"kind":"file","content":"...","truncated":false}`. Files containing NUL bytes or invalid UTF-8 return `415 not_text`; non-regular files return `400 unsupported_file_type`; files larger than `maxReadFileBytes` return `413 file_too_large`.
+- File `offset` is a line index and `limit` is a max line count; output is also capped by `maxReadBytes` and `maxReadLines`. This endpoint's containment is not a sandbox for omp tools.
 
-### `GET /v1/catalog`
+### Model catalog
 
-`200` exposing only non-secret fields:
+`GET /v1/catalog` returns non-secret catalog metadata:
 
 ```json
-{"models":[{"alias":"m1","name":"Model One","provider":"acme","modelId":"model-1","efforts":["low","high"],"defaultEffort":"low"}]}
+{"models":[{"alias":"deepseek-v4.1-flash","name":"DeepSeek V4.1 Flash","provider":"opencode-go","modelId":"deepseek-v4.1-flash","efforts":["low","high","max"],"defaultEffort":""}]}
 ```
 
-`maxToolPolicy` is intentionally **not** part of the device catalog; profile validation uses it server-side. `efforts` is always an array (`[]` when the model default is the only option). Provider API keys/credentials are never part of the catalog and never leave the server host.
+Model provider credentials never appear in this API.
 
 ### Profiles
 
-Profile object:
+Profiles are shared by device and Admin APIs. A Profile shape is:
 
 ```json
 {
-  "id":"uuid",
-  "slug":"code-reviewer",
-  "name":"Code reviewer",
-  "intendedUse":"Reviews changes",
-  "prompt":"...system prompt...",
-  "modelAlias":"m1",
-  "effort":"low",
-  "toolPolicy":"read_only",
-  "defaultProjectId":"demo",
-  "revision":1,
-  "archived":false
+  "id": "profile-uuid",
+  "slug": "reviewer",
+  "name": "Reviewer",
+  "intendedUse": "Reviews changes",
+  "prompt": "System prompt text",
+  "modelAlias": "deepseek-v4.1-flash",
+  "effort": "low",
+  "revision": 1,
+  "archived": false
 }
 ```
 
-- `toolPolicy`: `"read_only"` (default) or `"read_write"`.
-- `effort`: `""` means use the model default; otherwise must be one of the selected model's `efforts`.
-- `defaultProjectId`: `""` or a configured project ID.
-- `revision` starts at 1 and increments on every update/archive.
-- `archived` profiles are retained and returned by `GET`; they cannot be used for new workers or edited.
+Routes on the device listener:
 
-Endpoints:
+- `GET /v1/profiles` -> `{"profiles":[Profile]}` (all profiles, including archived, in stable creation order).
+- `POST /v1/profiles` with `{slug?, name, intendedUse?, prompt?, modelAlias, effort?}` -> `201 Profile`, `revision: 1`. Slug defaults to a slugified name. Omitted `prompt` defaults to `""`.
+- `PUT /v1/profiles/{id}` with `{slug?, name, intendedUse?, prompt?, modelAlias, effort?, revision}` -> `200 Profile`, `revision + 1`.
+  - `revision` is required and must match the current revision (`409 revision_conflict` otherwise).
+  - **`prompt` is optional on update:** when the field is omitted, the stored prompt is preserved unchanged; when present (including `""`), it replaces the stored prompt. The Admin UI always omits `prompt`; programmatic/mobile clients may still provide it.
+  - Omitting `slug` keeps the existing slug; omitting `effort` means `""` (model default). An archived profile cannot be updated (`409 profile_archived`).
+- `DELETE /v1/profiles/{id}?revision=N` (or JSON body `{"revision":N}`) -> `200 Profile` with `archived: true` and revision incremented. Revision is optional but checked when supplied.
 
-- `GET /v1/profiles` → `200 {"profiles":[Profile...]}` (all profiles, including archived).
-- `POST /v1/profiles` body: `{slug?, name, intendedUse?, prompt?, modelAlias, effort?, toolPolicy?, defaultProjectId?}` → `201 Profile`.
-  - `slug` is optional; generated from `name` when empty. Must match `^[a-z0-9][a-z0-9-]{0,63}$`; duplicate slug → `409 slug_conflict`.
-  - Validates model, effort, tool policy against catalog `maxToolPolicy`, and project ID. Invalid values → `400` with codes above.
-- `PUT /v1/profiles/{id}` body: all writable fields plus required `revision` (`>=1`); full replacement semantics (omitted `toolPolicy` defaults to `read_only`, omitted `effort` is `""`; omitted `slug` keeps the existing slug). → `200 Profile` with `revision+1`.
-  - Stale revision → `409 revision_conflict`; archived profile → `409 profile_archived`; missing → `404 profile_not_found`.
-- `DELETE /v1/profiles/{id}` archives the profile (`archived:true`, `revision+1`) and returns `200 Profile`. Optional optimistic revision may be supplied as `?revision=N` or JSON body `{"revision":N}`; a stale supplied revision → `409 revision_conflict`. Profiles referenced by workers/projects are archived rather than hard-deleted (workers keep their snapshots). Archiving an already archived profile with matching/no revision is idempotent.
-
-**Snapshot semantics:** creating a Worker copies the Profile's prompt, model alias/name, provider/modelId, effort, tool policy, and `profileRevision` into the Worker record. Later Profile edits/archives never mutate existing Workers; they affect only newly created Workers.
+Validation: name 1-100 chars, intendedUse ≤ 500 chars, prompt ≤ `maxPromptBytes`, `modelAlias` must exist in the catalog, non-empty `effort` must be listed in that model's `efforts`, slug lowercase `[a-z0-9][a-z0-9-]{0,63}`. Errors include `invalid_request`, `invalid_model`, `invalid_effort`, `invalid_slug`, `prompt_too_large`, `slug_conflict`, `profile_limit_reached`, `profile_not_found`, `profile_archived`, `revision_conflict`.
 
 ### Workers
 
-Worker object (all fields always present):
+A Worker is the immutable task snapshot returned by APIs:
 
 ```json
 {
-  "id":"uuid",
-  "projectId":"demo",
-  "profileId":"uuid",
-  "profileRevision":1,
-  "name":"First line of brief (max 80 chars)",
-  "modelAlias":"m1",
-  "modelName":"Model One",
-  "effort":"low",
-  "toolPolicy":"read_only",
-  "brief":"...",
-  "status":"queued",
-  "currentActivity":"",
-  "turn":0,
-  "createdAt":"RFC3339",
-  "updatedAt":"RFC3339",
-  "result":"",
-  "error":"",
-  "changedPaths":[],
-  "testEvidence":[]
+  "id": "worker-uuid",
+  "projectId": "demo",
+  "profileId": "task",
+  "profileRevision": 1,
+  "name": "Fix the failing test",
+  "modelAlias": "deepseek-v4.1-flash",
+  "modelName": "DeepSeek V4.1 Flash",
+  "effort": "",
+  "brief": "Fix the failing test",
+  "status": "queued",
+  "currentActivity": "",
+  "turn": 0,
+  "createdAt": "2026-01-01T00:00:00Z",
+  "updatedAt": "2026-01-01T00:00:00Z",
+  "result": "",
+  "error": "",
+  "changedPaths": [],
+  "testEvidence": []
 }
 ```
 
-- `status` values: `queued`, `running`, `idle`, `failed`, `interrupted`, `cancelled`, `dead`.
-  - `queued`: persisted, omp process starting or waiting for admission.
-  - `running`: omp prompt admitted; steers/abort are valid.
-  - `idle`: prompt completed and session settled; the omp process is parked and session files remain on disk.
-  - `failed`: startup/prompt/provider failure (for example missing host omp auth); `error` is populated.
-  - `interrupted`: server shutdown/restart interrupted a queued/running worker; it is **never** auto-replayed.
-  - `cancelled`: explicit abort.
-  - `dead`: the omp process exited unexpectedly during a running turn.
-- `name` is derived from the first non-empty line of `brief` (truncated to 80 bytes), falling back to the profile name.
-- `turn` counts observed omp `turn_start` events cumulatively for the worker.
-- `currentActivity`: `""` when none; otherwise observed activity such as `"Thinking"`, `"Responding"`, `"Running write"`. Not invented.
-- `result`: final assistant text after a completed/settled run; `""` otherwise.
-- `error`: visible failure/cancellation detail; `""` when none.
-- `changedPaths`: paths observed from real `edit`/`write`/`ast_edit` tool calls (`path` or `file_path` argument), normalized relative to the project root when inside it; deduplicated. `bash`-made changes are not detected; this is not a path sandbox.
-- `testEvidence`: reserved string array; omp RPC 19.8.14 does not expose a structured test-evidence field, so the server leaves this `[]` rather than inventing claims.
+Statuses: `queued`, `running`, `idle` (parked after a completed turn), `failed`, `interrupted`, `cancelled`, `dead`. `changedPaths` and `testEvidence` are always arrays.
 
-Endpoints:
+- `GET /v1/workers` -> `{"workers":[Worker]}` in stable creation order.
+- `GET /v1/workers/{id}` -> `Worker`.
+- `POST /v1/workers` with `{requestId, projectId, profileId, modelAlias?, effort?, brief}` -> `201 Worker` on first processing.
+  - `requestId` is required (max 200 chars) and idempotent for this action and body. Replaying the same request returns the stored status/body; reusing a `requestId` with a different action/body returns `409 request_id_conflict`; an identical request still running returns `409 request_in_progress`.
+  - `projectId` and `profileId` are required and must exist. Archived profiles return `409 profile_archived`; missing project/profile return `404 project_not_found` / `404 profile_not_found`.
+  - The Worker snapshots the Profile prompt, model alias, model name/provider/modelId, effort, and Profile revision. Optional non-empty `modelAlias` and/or `effort` override the Profile selection for this new Worker only after catalog/effort validation.
+  - Active Worker count (`queued` + `running`) is limited per project by the Project's `maxWorkers` and globally by `limits.maxActiveWorkers`; exceeding either returns `409 worker_limit_reached`.
+  - Worker name is derived from the first non-empty brief line (max 80 chars), falling back to the Profile name.
+- `POST /v1/workers/{id}/steer` with `{requestId, message}` -> `200 Worker` when accepted.
+  - `message` must be non-empty and ≤ `maxMessageBytes`. `requestId` is idempotent for the `worker.steer:<id>` action.
+  - Native omp steer does not abort the turn. HTTP success means accepted/queued (`worker.steer_accepted`); it is reported applied only when omp's steering user-message event appears (`worker.steer_applied`). Stale completions from prior turns are ignored.
+  - Errors: `400 invalid_request`, `404 worker_not_found`, `409 worker_not_running`, `409 request_id_conflict`, `409 request_in_progress`, `413 message_too_large`, `502 steer_failed`.
+- `POST /v1/workers/{id}/abort` with `{requestId}` -> `200 Worker` after abort handling. `requestId` is idempotent for `worker.abort:<id>`. Abort is separate from steer; already stopped Workers are returned unchanged. Errors include `409 worker_not_running`, `502 omp_failed`.
 
-- `GET /v1/workers` → `200 {"workers":[Worker...]}` in immutable creation order (`created_at ASC, id ASC`). Status updates never reorder the list. The admin worker list uses the same order.
-- `GET /v1/workers/{id}` → `200 Worker` or `404 worker_not_found`.
-- `POST /v1/workers` request:
+### Events and replay
 
-```json
-{"requestId":"client-uuid","projectId":"demo","profileId":"uuid","modelAlias":"optional","effort":"optional","brief":"task"}
-```
+`GET /v1/events?after=<seq>&epoch=<epoch>&limit=<n>`
 
-  - Required: `requestId` (1-200 chars), `projectId`, `profileId`, non-empty `brief` (≤ `limits.maxBriefBytes`, default 64 KiB).
-  - `modelAlias`/`effort` optionally override the profile snapshot; validate against the catalog (effort empty = model default; effort must be in model `efforts`).
-  - Project must exist, profile must exist and not be archived. `toolPolicy` is the profile's policy; it must be allowed by model `maxToolPolicy`; `read_write` additionally requires `project.allowWrite == true` (`403 write_not_allowed`).
-  - Active limit: queued+running workers per project must stay below `project.maxWorkers` (default 2), and globally below `limits.maxActiveWorkers` (default 16); otherwise `409 worker_limit_reached`.
-  - Returns `201 Worker` (status `queued`) immediately; omp starts asynchronously. Idempotent replay returns the stored response (status 201) with the same bytes. Reusing a `requestId` with different action/payload returns `409 request_id_conflict`.
-- `POST /v1/workers/{id}/steer` request `{"requestId":"...","message":"..."}` → `200 Worker`.
-  - Valid only while `status == "running"`; otherwise `409 worker_not_running`.
-  - Sends native omp `{type:"steer",message}` without aborting and without automatic retry. HTTP `200` means omp **accepted/queued** the steer. It is **not** reported as applied here.
-  - `worker.steer_accepted` is emitted when omp accepts; `worker.steer_applied` is emitted only when the corresponding steering user-message event (`role:"user"`, `steering:true`) is observed from omp. The admin worker detail exposes `acceptedAt`/`appliedAt` (`appliedAt` stays `""` until applied).
-  - If omp rejects/fails the native command, the server returns `502 steer_failed` and performs no retry.
-- `POST /v1/workers/{id}/abort` request `{"requestId":"..."}` → `200 Worker`.
-  - For `queued`: cancels before/while starting → `cancelled`.
-  - For `running`: sends native `abort`, waits for terminal settlement up to `limits.abortGraceSeconds` (default 8), then kills the omp process group if stuck; returns the snapshot (`cancelled`, `result:""`, `error:""`).
-  - For `idle` or terminal workers: no-op returning the current Worker unchanged (`200`).
-- **Idempotency:** every worker mutation (`create`, `steer`, `abort`) is durable-idempotent keyed by `requestId` in SQLite. A repeated identical requestId+action+payload replays the stored HTTP status and body (including cached errors after side effects were attempted). Reusing a requestId with a different action, target worker, or payload returns `409 request_id_conflict`. A concurrently pending identical request returns `409 request_in_progress`; a server crash leaving a pending record also returns `request_in_progress` rather than repeating a side effect. Create validation failures that occur before any record is written are not cached.
-
-### Events, replay, epoch, and WebSocket
-
-Event object:
-
-```json
-{"epoch":"random-id","seq":42,"type":"worker.updated","workerId":"uuid","occurredAt":"RFC3339","data":{...}}
-```
-
-Event types emitted by the server:
-
-- `worker.created` — `data` is the full Worker object.
-- `worker.updated` — `data` is the full Worker object (status, activity, turn, result, error, changedPaths, testEvidence).
-- `worker.steer_accepted` — `data` is `{"requestId":"...","message":"..."}`.
-- `worker.steer_applied` — `data` is `{"requestId":"...","message":"..."}`.
-
-Ordering/retention:
-
-- `seq` is a monotonically increasing integer per epoch assigned in the same SQLite transaction as the state change, so ordering is durable. `headSeq` is the highest assigned seq.
-- The server retains at most `limits.eventRetention` events (default 5000), pruning oldest events. `oldestSeq` is the oldest retained sequence (or `headSeq+1` when empty).
-- Every server start creates a new random `epoch`, clears retained events, and resets `headSeq` to 0. Durable snapshot state (devices, profiles, workers) persists across restarts. Clients must treat an epoch mismatch as a reset and replace state from a snapshot.
-- A cursor `(epoch, after)` is contiguous if `epoch` matches, `0 <= after <= headSeq`, and either no events exist or `after >= oldestSeq-1`. Otherwise the server returns a **reset snapshot** instead of a partial replay. Snapshot state already includes all effects through `snapshot.headSeq`.
-- Clients should dedupe any event with `seq <= lastAppliedSeq`.
-
-#### `GET /v1/events?after=<seq>&epoch=<epoch>&limit=<n>` (fallback)
-
-`limit` defaults to 200 and is clamped to `limits.eventReplayLimit` (default 1000). Response `200`:
+- `after` must be non-negative; `limit` is positive and clamped to `limits.eventReplayLimit` (default 200).
+- A snapshot reset (`reset: true`) is returned when `after` or `epoch` is absent, the supplied epoch differs from the current server epoch, `after > headSeq`, or `after` is older than the retained event window.
+- Response:
 
 ```json
 {
-  "epoch":"current-epoch",
-  "headSeq":120,
-  "reset":false,
-  "snapshot":null,
-  "events":[Event...]
-}
-```
-
-- On reset (missing `after`/`epoch`, epoch mismatch, `after > headSeq`, or gap `after < oldestSeq-1`): `reset:true`, `snapshot` is populated, `events` is `[]`:
-
-```json
-{
-  "reset": true,
-  "snapshot": {
-    "projects":[{"id":"demo","name":"Demo","allowWrite":false}],
-    "models":[CatalogModel...],
-    "profiles":[Profile...],
-    "workers":[Worker...],
-    "epoch":"current-epoch",
-    "headSeq":120
-  },
+  "epoch": "current-epoch",
+  "headSeq": 12,
+  "reset": false,
+  "snapshot": null,
   "events": []
 }
 ```
 
-- On valid cursor: `reset:false`, `snapshot:null`, `events` contains events with `seq > after` in ascending order, up to `limit`. Poll again using the last received `seq` (while `lastSeq < headSeq`). Negative/non-integer `after` or invalid `limit` → `400 invalid_request`.
+When `reset` is true, `events` is `[]` and `snapshot` contains `{projects, models, profiles, workers, epoch, headSeq}`. When false, `events` contains retained events with `seq > after` in ascending order, capped by `limit`.
 
-#### `WSS /v1/ws?after=<seq>&epoch=<epoch>`
+Event types:
 
-- Same TLS listener and Bearer authentication as the device API. Missing/invalid token fails the HTTP upgrade with `401` JSON error; invalid query values fail with `400` JSON error.
-- The server sends JSON text messages:
-  - Reset/initial connection: first message is
+- `worker.updated`: `data` is the full public `Worker` snapshot.
+- `worker.steer_accepted`: `data` is `{"requestId":"...","message":"..."}`.
+- `worker.steer_applied`: `data` is `{"requestId":"...","message":"..."}`.
 
-    ```json
-    {"type":"snapshot","epoch":"...","headSeq":120,"reset":true,"snapshot":{...}}
-    ```
+Each event has `{epoch, seq, type, workerId, occurredAt, data}`. Events are emitted only after durable SQLite commit, with monotonically increasing `seq`.
 
-    followed by live `{"type":"event","event":Event}` messages for `seq > snapshot.headSeq`.
-  - Valid cursor: first message is
+### WebSocket replay
 
-    ```json
-    {"type":"ready","epoch":"...","headSeq":120,"reset":false}
-    ```
+`GET /v1/ws?after=<seq>&epoch=<epoch>` upgrades to a WebSocket on the device listener after normal HTTP bearer authentication. Use `ws://<origin-host>:<port>/v1/ws` (or the equivalent host/port from the QR origin). The server sends:
 
-    followed by replayed events with `seq > after` in ascending order (deduplicated against `ready.headSeq`/live delivery), then live events.
-- The server sends WebSocket pings every 30 seconds; clients need not send application messages. Pings are answered automatically by standard WebSocket clients.
-- Live delivery is bounded per connection (256 events). A slow/overflowed subscriber is disconnected (close code 1013) rather than blocking server state writes; reconnect with the last applied `seq` to replay or receive a gap snapshot.
-- Workers are server-owned and continue while no device is connected or the phone disconnects. Events remain replayable subject to retention.
+- `{"type":"snapshot","epoch":"...","headSeq":12,"reset":true,"snapshot":{...}}` when a reset/snapshot is required;
+- otherwise `{"type":"ready","epoch":"...","headSeq":12,"reset":false}` followed by `{"type":"event","event":{...}}` messages for replayed `seq > after` events and then live events.
 
-## Admin API summary
+The server sends WebSocket pings every 30 seconds. A slow subscriber whose 256-event buffer overflows is disconnected; clients should reconnect with the last seen sequence or epoch and recover via reset/snapshot. Worker execution continues regardless of phone connectivity.
 
-All `/admin/api/*` routes require `X-Collab-Admin: 1`; all except `/admin/api/session` (and logout) require admin auth as described above.
+## Admin API (`/admin/api/*`)
 
-- `GET /admin/api/session` → `{mode, authenticated, serverName, version}` (returns `200` with `authenticated:false` so the SPA can show a token form).
-- `POST /admin/api/session` `{token}` → sets cookie; `401 invalid_admin_token` on mismatch. `/admin/api/session/logout` clears it.
-- `GET /admin/api/overview` → counts (`projects`, `models`, `profiles`, `archivedProfiles`, `workers`, `workersByStatus`, `devices`, `activeDevices`, `connectedDevices`), `epoch`, `headSeq`, `oldestSeq`, `eventRetention`, `startedAt`, `serverName`, `version`.
-- `GET /admin/api/projects` → `{projects:[{id,name,root,allowWrite,maxWorkers,defaultProfileId,activeWorkers}]}` (admin-only view includes host roots).
-- `GET /admin/api/models` → `{models:[CatalogModel + maxToolPolicy]}` (non-secret).
-- Pairing endpoints described above.
-- `GET /admin/api/devices` → `{devices:[{id,name,createdAt,lastSeenAt,revokedAt,connected}]}` (never exposes token hashes).
-  - `POST /admin/api/devices/{id}/revoke` → revokes token immediately, disconnects live WS, returns device.
-  - `POST /admin/api/devices/{id}/disconnect` → closes live WebSockets without revoking, returns `{device, disconnected}`.
-- `GET /admin/api/workers` → `{workers:[Worker...]}`.
-- `GET /admin/api/workers/{id}` → `{worker: Worker, steers: [{requestId,workerId,message,acceptedAt,appliedAt}]}`.
-- `POST /admin/api/workers/{id}/steer` `{message}` → Worker (`200` accepted/queued; emits the same accepted/applied events; uses a server-generated request id).
-- `POST /admin/api/workers/{id}/abort` → Worker.
-- `GET/POST /admin/api/profiles`, `PUT/DELETE /admin/api/profiles/{id}` — same validation/optimistic revision/archive semantics as the device profile endpoints.
-- `GET /admin/api/settings` → redacted configuration: server name/version, listen, publicOrigin, dataDir, ompPath, admin `{mode, tokenConfigured}` (never token), TLS pin/fingerprint/SANs/validity, projects, models, limits, epoch/head. No model credentials exist in server config/APIs.
-- `GET /admin/api/logs?limit=200` → `{logs:[{id,ts,level,source,message}]}` ascending, newest last; messages are redacted for common credential shapes. Logs never include admin tokens, device tokens, or provider credentials.
+All Admin API requests require `X-Collab-Admin: 1` and must arrive on the loopback Admin listener from a loopback remote address.
 
-## Configuration limits defaults
+### Overview
 
-| Limit | Default | Meaning |
-|---|---|---|
-| `maxActiveWorkers` | 16 | Global queued+running worker cap |
-| `maxRequestBytes` | 1048576 | HTTP request body cap |
-| `maxBriefBytes` | 65536 | Worker brief cap |
-| `maxMessageBytes` | 16384 | Steer message cap |
-| `maxPromptBytes` | 65536 | Profile prompt cap |
-| `maxReadBytes` | 262144 | `/v1/projects/read` file content cap |
-| `maxReadLines` | 2000 | File line limit cap |
-| `maxReadFileBytes` | 4194304 | Maximum file size accepted for reading |
-| `maxDirectoryEntries` | 1000 | Directory entries page cap |
-| `eventRetention` | 5000 | Retained events per epoch |
-| `eventReplayLimit` | 1000 | HTTP `/v1/events` limit cap |
-| `pairingCodeTTLSeconds` | 300 | Pairing code lifetime |
-| `startTimeoutSeconds` | 90 | omp startup/readiness timeout |
-| `commandTimeoutSeconds` | 30 | RPC command wait timeout |
-| `abortGraceSeconds` | 8 | Abort wait before process-group kill |
-| `parkGraceSeconds` | 3 | Idle park/shutdown grace |
-| `logRetention` | 2000 | Stored admin log lines |
-| `maxDevices` | 200 | Active (non-revoked) device cap |
-| `maxProfiles` | 200 | Total profile cap |
+`GET /admin/api/overview` returns:
 
-## Verified omp integration notes
+```json
+{
+  "serverName": "server name",
+  "version": "0.1.0",
+  "startedAt": "2026-01-01T00:00:00Z",
+  "projects": 2,
+  "models": 2,
+  "profiles": 2,
+  "archivedProfiles": 0,
+  "workers": 3,
+  "workersByStatus": {"idle": 2, "running": 1},
+  "devices": 1,
+  "activeDevices": 1,
+  "connectedDevices": 1,
+  "epoch": "current-epoch",
+  "headSeq": 12,
+  "oldestSeq": 1,
+  "eventRetention": 5000
+}
+```
 
-- Verified against installed `omp 19.8.14` CLI help/source and live RPC handshake (`--mode rpc --no-ui`, `get_state`, `negotiate_protocol` v2).
-- Worker processes run one per active Worker with `--cwd=<project root>`, `--session-dir=<dataDir/sessions/<workerId>>`, `--session-id=<stable lowercase UUID>`, `--model=<provider>/<modelId>`, optional `--thinking=<effort>`, `--append-system-prompt=<server-written prompt file>` (only when the snapshotted profile prompt is non-empty), `--no-tools --tools=<allowlist>`, `--no-extensions`, `--no-skills`, `--no-lsp`, `--no-pty`, `--no-title`, and `--auto-approve` only for `read_write`.
-- Read-only tool allowlist: `read,grep,glob`. Read-write allowlist: `read,grep,glob,edit,write,bash`. `task`, `eval`, `ask`, `todo`, and other/default/MCP/extension/LSP tools are excluded, preventing nested task/delegation and extra execution surfaces.
-- Tool policy is a real omp tool restriction, not an OS sandbox: `read`/`grep`/`glob` can access files the server user can read, and `read_write` `bash` can run commands as the server user. Project path containment is enforced only by `/v1/projects/read` (and omp launch cwd). The server does not implement path-scope locking between workers.
-- Model credentials are resolved only by the host `omp` process from its config/environment. The server never reads, stores, logs, or returns provider API keys. Missing auth for the host omp provider/model fails the worker visibly (`failed` with omp error) and never substitutes another model.
+### Projects
+
+A `ProjectDetail` is `{id, name, root, maxWorkers, activeWorkers, revision}`.
+
+- `GET /admin/api/projects` -> `{"projects":[ProjectDetail]}` in stable creation order.
+- `POST /admin/api/projects` with `{id, name, root, maxWorkers?}` -> `201 ProjectDetail` (`revision: 1`, `activeWorkers: 0`; `maxWorkers` defaults to 2).
+  - `id` must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`; `name` 1-100 chars and unique case-insensitively; `root` must be an existing absolute directory and is canonicalized; `maxWorkers` must be `1..limits.maxActiveWorkers`.
+  - Errors: `400 invalid_project`, `409 project_exists`, `409 project_name_conflict`.
+- `PUT /admin/api/projects/{id}` with `{name, root, maxWorkers, revision}` (optional `id` must match) -> `200 ProjectDetail` with revision incremented.
+  - Errors: `400 invalid_request` / `invalid_project`, `404 project_not_found`, `409 revision_conflict`, `409 project_name_conflict`.
+  - Editing a Project root affects Workers started later; existing Worker runners retain their launch root.
+- `DELETE /admin/api/projects/{id}?revision=N` (or JSON body `{"revision":N}`) -> `{"deleted":true,"id":"..."}`.
+  - Deletion is refused with `409 project_in_use` while any Worker (active or historical) references the Project. Revision is optional but checked when supplied (`409 revision_conflict`).
+
+### Models
+
+Admin model shape is the non-secret `CatalogModel` plus `revision`: `{alias, name, provider, modelId, efforts, defaultEffort, revision}`.
+
+- `GET /admin/api/models` -> `{"models":[AdminModel]}` in stable creation order.
+- `POST /admin/api/models` with `{alias, name, provider, modelId, efforts?, defaultEffort?}` -> `201 AdminModel` (`revision: 1`).
+- `PUT /admin/api/models/{alias}` with the same fields plus required `revision` -> `200 AdminModel` with revision incremented. Alias is immutable; a supplied alias must match the path.
+- `DELETE /admin/api/models/{alias}?revision=N` (or body revision) -> `{"deleted":true,"alias":"..."}`. Refused with `409 model_in_use` while referenced by any Profile or Worker.
+
+Validation: alias/provider match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`; name 1-100 chars; `modelId` non-empty, ≤ 200 chars, no whitespace/control chars and no leading `-`; `efforts` may be empty and must use unique values from `off, minimal, low, medium, high, xhigh, max, persistent, auto`; `defaultEffort` is either empty or one of `efforts`. Errors: `invalid_model`, `model_exists`, `model_not_found`, `revision_conflict`, `model_in_use`.
+
+### Profiles
+
+Admin routes use the same Profile shape and validation as `/v1/profiles`:
+
+- `GET /admin/api/profiles` -> `{"profiles":[Profile]}`
+- `POST /admin/api/profiles` -> `201 Profile`
+- `PUT /admin/api/profiles/{id}` -> `200 Profile` with required `revision`
+- `DELETE /admin/api/profiles/{id}?revision=N` -> `200 Profile` archived with revision incremented
+
+Admin UI behavior: profile prompts are displayed read-only and every Admin create/update payload **omits `prompt`**, so Admin edits preserve the stored prompt. The server API still honors an explicitly supplied `prompt` from programmatic or device clients.
+
+### Settings
+
+`GET /admin/api/settings` returns:
+
+```json
+{
+  "serverName": "server name",
+  "version": "0.1.0",
+  "listen": "0.0.0.0:7443",
+  "adminListen": "127.0.0.1:8080",
+  "publicOrigin": "http://192.168.1.20:7443",
+  "dataDir": "/home/user/.local/share/collab",
+  "ompPath": "omp",
+  "startedAt": "2026-01-01T00:00:00Z",
+  "epoch": "current-epoch",
+  "headSeq": 12,
+  "revision": 1,
+  "projects": [ProjectDetail],
+  "models": [AdminModel],
+  "limits": {"maxActiveWorkers": 16, "...": 0}
+}
+```
+
+`PUT /admin/api/settings` with `{serverName, publicOrigin, ompPath, limits?, revision}`:
+
+- `revision` is required; stale revisions return `409 revision_conflict`.
+- `limits` is optional; when omitted the stored limits are preserved. When supplied, provide the complete numeric limits object; partial objects fail validation.
+- `publicOrigin` must be a LAN-reachable `http://` origin as described above. `ompPath` is either a bare command name (PATH lookup) or an absolute existing path. `serverName` is 1-100 characters.
+- Every Project's `maxWorkers` must be ≤ the candidate `limits.maxActiveWorkers`.
+- Success `200` returns the updated settings payload (with revision incremented). Changes apply immediately: limits, pairing TTL, and omp path for new runner spawns update at runtime; server name and public origin are reflected in QR codes and APIs.
+
+Errors: `400 invalid_request`, `409 revision_conflict`.
+
+### Pairing
+
+- `GET /admin/api/pairing` -> `{"serverName":"...","origin":"http://...","codes":[PairingView]}`.
+- `POST /admin/api/pairing` -> `201 PairingView`.
+- `POST /admin/api/pairing/{code}/revoke` or `DELETE /admin/api/pairing/{code}` -> `{"revoked":true}`; unknown code returns `404 pairing_code_not_found`.
+
+`PairingView` is:
+
+```json
+{
+  "code": "one-time-code",
+  "expiresAt": "2026-01-01T00:05:00Z",
+  "payload": {"v":1,"origin":"http://192.168.1.20:7443","code":"one-time-code","name":"Server Name"},
+  "qrPayload": "{\"v\":1,\"origin\":\"http://192.168.1.20:7443\",\"code\":\"one-time-code\",\"name\":\"Server Name\"}",
+  "qrPngDataUrl": "data:image/png;base64,..."
+}
+```
+
+### Devices
+
+- `GET /admin/api/devices` -> `{"devices":[Device]}` including revoked devices, with live `connected` computed from WebSocket subscribers. Device tokens and hashes are never returned.
+  - Device shape: `{id, name, createdAt, lastSeenAt, revokedAt, connected}`.
+- `POST /admin/api/devices/{id}/revoke` -> `200 Device`. Revocation is permanent for that token and closes live sockets for the device.
+- `POST /admin/api/devices/{id}/disconnect` -> `{"device":Device,"disconnected":<n>}`; closes live sockets without revoking the token.
+- Unknown device -> `404 device_not_found`.
+
+### Workers
+
+- `GET /admin/api/workers` -> `{"workers":[Worker]}` (same public Worker shape as the device API; never includes prompts, tokens, or server-only record fields).
+- `GET /admin/api/workers/{id}` -> `{"worker":Worker,"steers":[WorkerSteer]}`. A steer is `{requestId, workerId, message, acceptedAt, appliedAt}`; `appliedAt` is empty until omp confirms application.
+- `POST /admin/api/workers/{id}/steer` with `{message}` -> `200 Worker` after native steer send. Admin mutations generate a server request ID; accepted steers appear in the worker's steer history and events.
+- `POST /admin/api/workers/{id}/abort` -> `200 Worker`.
+- Errors: `400 invalid_request`, `404 worker_not_found`, `409 worker_not_running`, `413 message_too_large`, `502 steer_failed` / `omp_failed`.
+
+### Logs
+
+`GET /admin/api/logs?limit=200` returns `{"logs":[LogEntry]}` newest first; limit defaults to 200 and caps at 1000. Each entry is `{id, ts, level, source, message}`. Log messages are redacted for common bearer/API-key/token shapes; device tokens, admin secrets, and provider credentials are never intentionally logged.
+
+## Worker execution contract
+
+Each active Worker owns one long-lived `omp` process started with:
+
+```text
+omp --mode=rpc --no-ui --cwd=<project-root> --session-dir=<dataDir/sessions/<workerId>>
+    --session-id=<stable-worker-uuid> --model=<provider>/<modelId>
+    --auto-approve --no-title [--thinking=<effort>]
+    [--append-system-prompt=<sessionDir/profile-prompt.md>]
+```
+
+- `--append-system-prompt` is supplied only when the snapshotted Profile prompt is non-empty; the prompt is written to a server-controlled file under the Worker's session directory.
+- Workers use the host omp installation's **normal full tool capabilities**. The server does not pass tool allowlists or disabling flags (no `--no-tools`, `--tools=...`, `--no-extensions`, `--no-skills`, `--no-lsp`, `--no-pty`). `--auto-approve` is required so headless RPC tool calls execute.
+- This is not a sandbox: omp tools run as the server OS user with that user's file and command permissions. Project reads via `/v1/projects/read` enforce root containment separately; there is no path-scope sandbox or inter-Worker file lock.
+- The server spawns `omp` with its own inherited environment; it does not inject, store, expose, or log provider credentials. Missing host omp auth or a provider rejection transitions the Worker visibly to `failed`; the server never silently substitutes another model.
+- A Worker process is kept while active and parked while idle; session files remain on disk. On server shutdown/restart, Workers that were `queued` or `running` are marked `interrupted` and never automatically replayed.
+- Native steer sends `{type:"steer", message}` without aborting. Abort is a separate operation with process-group escalation (`SIGTERM` then `SIGKILL` after the configured grace).
+
+## Error codes quick reference
+
+Common: `invalid_request`, `request_too_large`, `not_found`, `method_not_allowed`, `internal_error`, `unauthorized`, `forbidden`.
+
+Pairing/device: `invalid_pairing_code`, `pairing_limit_reached`, `pairing_code_not_found`, `device_limit_reached`, `device_not_found`.
+
+Projects/models: `project_exists`, `project_name_conflict`, `project_not_found`, `project_in_use`, `invalid_project`, `model_exists`, `model_not_found`, `model_in_use`, `invalid_model`.
+
+Profiles: `invalid_slug`, `slug_conflict`, `profile_not_found`, `profile_archived`, `profile_limit_reached`, `invalid_effort`, `prompt_too_large`, `revision_conflict`.
+
+Workers/idempotency: `worker_not_found`, `worker_limit_reached`, `worker_not_running`, `invalid_model`, `invalid_effort`, `brief_too_large`, `message_too_large`, `request_id_conflict`, `request_in_progress`, `steer_failed`, `omp_failed`.
+
+Project read: `path_outside_root`, `not_found`, `permission_denied`, `file_too_large`, `not_text`, `unsupported_file_type`.

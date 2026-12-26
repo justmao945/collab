@@ -39,7 +39,6 @@ class TaskCancelUiTest {
         modelAlias = "kimi",
         modelName = "Kimi K2",
         effort = "high",
-        toolPolicy = "read_only",
         brief = "Fix bug",
         status = "running",
         currentActivity = "Editing files",

@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"collab/server/internal/config"
 	"collab/server/internal/idgen"
 	"collab/server/internal/model"
 	"collab/server/internal/omp"
@@ -25,19 +24,23 @@ func (s *Server) runnerFor(rec model.WorkerRecord) *omp.Runner {
 	if r, ok := s.runners[rec.ID]; ok {
 		return r
 	}
+	settings := s.currentSettings()
 	root := ""
-	if p, ok := s.cfg.LookupProject(rec.ProjectID); ok {
+	// Project root is snapshotted when the runner is created (at worker start).
+	// Later project root edits apply only to new workers; active runs keep this
+	// root.
+	if p, err := s.st.GetProject(rec.ProjectID); err == nil {
 		root = p.Root
 	}
 	cfg := omp.RunnerConfig{
 		ProjectRoot:    root,
 		SessionDir:     rec.SessionDir,
 		ProfilePrompt:  rec.ProfilePrompt,
-		OMPPath:        s.cfg.OMPPath,
-		StartTimeout:   s.cfg.Limits.StartTimeout(),
-		CommandTimeout: s.cfg.Limits.CommandTimeout(),
-		AbortGrace:     s.cfg.Limits.AbortGrace(),
-		ParkGrace:      s.cfg.Limits.ParkGrace(),
+		OMPPath:        settings.OMPPath,
+		StartTimeout:   settings.Limits.StartTimeout(),
+		CommandTimeout: settings.Limits.CommandTimeout(),
+		AbortGrace:     settings.Limits.AbortGrace(),
+		ParkGrace:      settings.Limits.ParkGrace(),
 		Save: func(r *model.WorkerRecord) error {
 			_, err := s.st.UpdateWorker(r)
 			return err
@@ -218,7 +221,7 @@ func (s *Server) handleGetWorker(w http.ResponseWriter, r *http.Request, id stri
 
 func (s *Server) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 	var req createWorkerRequest
-	if err := decodeBody(r, &req, s.cfg.Limits.MaxRequestBytes); err != nil {
+	if err := decodeBody(r, &req, s.maxRequestBytes()); err != nil {
 		status, code, msg := decodeErrorStatus(err)
 		writeError(w, status, code, msg)
 		return
@@ -239,7 +242,7 @@ func (s *Server) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid_request", "brief is required")
 		return
 	}
-	if int64(len(req.Brief)) > s.cfg.Limits.MaxBriefBytes {
+	if int64(len(req.Brief)) > s.limits().MaxBriefBytes {
 		writeError(w, 413, "brief_too_large", "brief exceeds size limit")
 		return
 	}
@@ -251,9 +254,13 @@ func (s *Server) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	project, ok := s.cfg.LookupProject(req.ProjectID)
-	if !ok {
+	project, err := s.st.GetProject(req.ProjectID)
+	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, 404, "project_not_found", "project not found")
+		return
+	}
+	if err != nil {
+		writeError(w, 500, "internal_error", "failed to load project")
 		return
 	}
 	profile, err := s.st.GetProfile(req.ProfileID)
@@ -273,9 +280,13 @@ func (s *Server) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 	if req.ModelAlias != nil && strings.TrimSpace(*req.ModelAlias) != "" {
 		modelAlias = strings.TrimSpace(*req.ModelAlias)
 	}
-	mc, ok := s.cfg.LookupModel(modelAlias)
-	if !ok {
+	mc, err := s.st.GetModel(modelAlias)
+	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, 400, "invalid_model", "modelAlias is not in the catalog")
+		return
+	}
+	if err != nil {
+		writeError(w, 500, "internal_error", "failed to load model")
 		return
 	}
 	effort := profile.Effort
@@ -295,19 +306,6 @@ func (s *Server) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	toolPolicy := profile.ToolPolicy
-	if toolPolicy != config.ToolPolicyReadOnly && toolPolicy != config.ToolPolicyReadWrite {
-		writeError(w, 400, "invalid_tool_policy", "profile toolPolicy is invalid")
-		return
-	}
-	if !config.PolicyAllows(mc.MaxToolPolicy, toolPolicy) {
-		writeError(w, 400, "tool_policy_not_allowed", "model maxToolPolicy does not allow this toolPolicy")
-		return
-	}
-	if toolPolicy == config.ToolPolicyReadWrite && !project.AllowWrite {
-		writeError(w, 403, "write_not_allowed", "project does not allow read_write workers")
-		return
-	}
 	projectActive, err := s.st.CountActiveWorkers(req.ProjectID)
 	if err != nil {
 		writeError(w, 500, "internal_error", "failed to count active workers")
@@ -322,7 +320,7 @@ func (s *Server) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "internal_error", "failed to count active workers")
 		return
 	}
-	if globalActive >= s.cfg.Limits.MaxActiveWorkers {
+	if globalActive >= s.limits().MaxActiveWorkers {
 		writeError(w, 409, "worker_limit_reached", "global active worker limit reached")
 		return
 	}
@@ -345,7 +343,6 @@ func (s *Server) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 			ModelAlias:      modelAlias,
 			ModelName:       mc.Name,
 			Effort:          effort,
-			ToolPolicy:      toolPolicy,
 			Brief:           req.Brief,
 			Status:          "queued",
 			CurrentActivity: "",
@@ -359,7 +356,7 @@ func (s *Server) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 		},
 		ProfilePrompt: profile.Prompt,
 		SessionID:     idgen.UUID(),
-		SessionDir:    filepath.Join(s.cfg.DataDir, "sessions", workerID),
+		SessionDir:    filepath.Join(s.runtime.DataDir, "sessions", workerID),
 		Provider:      mc.Provider,
 		ModelID:       mc.ModelID,
 	}
@@ -369,7 +366,7 @@ func (s *Server) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.finishIdempotent(w, req.RequestID, 201, rec.Worker)
-	s.log("info", "worker", fmt.Sprintf("%s created project=%s profile=%s model=%s policy=%s", rec.ID, rec.ProjectID, rec.ProfileID, rec.ModelAlias, rec.ToolPolicy))
+	s.log("info", "worker", fmt.Sprintf("%s created project=%s profile=%s model=%s effort=%s", rec.ID, rec.ProjectID, rec.ProfileID, rec.ModelAlias, rec.Effort))
 
 	runner := s.runnerFor(rec)
 	runner.Start()
@@ -394,7 +391,7 @@ func (s *Server) validateMutationRequestID(id string) (string, bool) {
 
 func (s *Server) handleSteerWorker(w http.ResponseWriter, r *http.Request, id string, dev model.Device) {
 	var req steerRequest
-	if err := decodeBody(r, &req, s.cfg.Limits.MaxRequestBytes); err != nil {
+	if err := decodeBody(r, &req, s.maxRequestBytes()); err != nil {
 		status, code, msg := decodeErrorStatus(err)
 		writeError(w, status, code, msg)
 		return
@@ -409,7 +406,7 @@ func (s *Server) handleSteerWorker(w http.ResponseWriter, r *http.Request, id st
 		writeError(w, 400, "invalid_request", "message is required")
 		return
 	}
-	if int64(len(req.Message)) > s.cfg.Limits.MaxMessageBytes {
+	if int64(len(req.Message)) > s.limits().MaxMessageBytes {
 		writeError(w, 413, "message_too_large", "message exceeds size limit")
 		return
 	}
@@ -437,7 +434,7 @@ func (s *Server) handleSteerWorker(w http.ResponseWriter, r *http.Request, id st
 
 func (s *Server) handleAbortWorker(w http.ResponseWriter, r *http.Request, id string, dev model.Device) {
 	var req abortRequest
-	if err := decodeBody(r, &req, s.cfg.Limits.MaxRequestBytes); err != nil {
+	if err := decodeBody(r, &req, s.maxRequestBytes()); err != nil {
 		status, code, msg := decodeErrorStatus(err)
 		writeError(w, status, code, msg)
 		return

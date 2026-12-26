@@ -8,7 +8,7 @@ import (
 	"collab/server/internal/model"
 )
 
-const workerCols = "id, project_id, profile_id, profile_revision, profile_prompt, name, model_alias, model_name, effort, tool_policy, brief, status, current_activity, turn, created_at, updated_at, result, error, changed_paths, test_evidence, session_id, session_dir, model_provider, model_id"
+const workerCols = "id, project_id, profile_id, profile_revision, profile_prompt, name, model_alias, model_name, effort, brief, status, current_activity, turn, created_at, updated_at, result, error, changed_paths, test_evidence, session_id, session_dir, model_provider, model_id"
 
 type scanner interface {
 	Scan(dest ...any) error
@@ -19,7 +19,7 @@ func scanWorker(sc scanner) (model.WorkerRecord, error) {
 	var changed, evidence string
 	err := sc.Scan(
 		&rec.ID, &rec.ProjectID, &rec.ProfileID, &rec.ProfileRevision, &rec.ProfilePrompt,
-		&rec.Name, &rec.ModelAlias, &rec.ModelName, &rec.Effort, &rec.ToolPolicy, &rec.Brief,
+		&rec.Name, &rec.ModelAlias, &rec.ModelName, &rec.Effort, &rec.Brief,
 		&rec.Status, &rec.CurrentActivity, &rec.Turn, &rec.CreatedAt, &rec.UpdatedAt,
 		&rec.Result, &rec.Error, &changed, &evidence, &rec.SessionID, &rec.SessionDir, &rec.Provider, &rec.ModelID,
 	)
@@ -36,7 +36,7 @@ func scanWorker(sc scanner) (model.WorkerRecord, error) {
 	return rec, nil
 }
 
-var insertWorkerSQL = "INSERT INTO workers(" + workerCols + ") VALUES(" + placeholders(24) + ")"
+var insertWorkerSQL = "INSERT INTO workers(" + workerCols + ") VALUES(" + placeholders(23) + ")"
 
 func placeholders(n int) string {
 	s := ""
@@ -104,7 +104,7 @@ func (s *Store) CreateWorker(rec *model.WorkerRecord) (model.Event, error) {
 	defer tx.Rollback()
 	if _, err := tx.Exec(insertWorkerSQL,
 		rec.ID, rec.ProjectID, rec.ProfileID, rec.ProfileRevision, rec.ProfilePrompt,
-		rec.Name, rec.ModelAlias, rec.ModelName, rec.Effort, rec.ToolPolicy, rec.Brief,
+		rec.Name, rec.ModelAlias, rec.ModelName, rec.Effort, rec.Brief,
 		rec.Status, rec.CurrentActivity, rec.Turn, rec.CreatedAt, rec.UpdatedAt,
 		rec.Result, rec.Error, string(changed), string(evidence), rec.SessionID, rec.SessionDir, rec.Provider, rec.ModelID); err != nil {
 		return model.Event{}, err

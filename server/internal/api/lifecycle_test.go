@@ -1,7 +1,6 @@
 package api
 
 import (
-	"crypto/tls"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -27,7 +26,7 @@ func TestWorkerLifecycleSteerAbortAndEvents(t *testing.T) {
 	token := env.pairDevice("phone")
 	profile := env.createProfile(token, map[string]any{
 		"name": "Reviewer", "slug": "reviewer", "intendedUse": "reviews", "prompt": "Use careful review.",
-		"modelAlias": "m1", "effort": "low", "toolPolicy": "read_only", "defaultProjectId": "demo",
+		"modelAlias": "m1", "effort": "low",
 	})
 	profileID := profile["id"].(string)
 
@@ -76,7 +75,7 @@ func TestWorkerLifecycleSteerAbortAndEvents(t *testing.T) {
 	w1 := decodeJSON[model.Worker](t, raw1)
 	if w1.Status != "queued" || w1.ProjectID != "demo" || w1.ProfileID != profileID || w1.ProfileRevision != 1 ||
 		w1.ModelAlias != "m1" || w1.ModelName != "Model One" || w1.Effort != "low" ||
-		w1.ToolPolicy != "read_only" || w1.Result != "" || w1.Error != "" || len(w1.ChangedPaths) != 0 || len(w1.TestEvidence) != 0 {
+		w1.Result != "" || w1.Error != "" || len(w1.ChangedPaths) != 0 || len(w1.TestEvidence) != 0 {
 		t.Fatalf("created worker = %+v", w1)
 	}
 	status2, raw2 := env.do("POST", "/v1/workers", req1, withBearer(token))
@@ -109,7 +108,7 @@ func TestWorkerLifecycleSteerAbortAndEvents(t *testing.T) {
 	// Profile edits affect only newly created workers.
 	status, raw := env.do("PUT", "/v1/profiles/"+profileID, map[string]any{
 		"name": "Reviewer Edited", "slug": "reviewer", "intendedUse": "reviews", "prompt": "Changed prompt.",
-		"modelAlias": "m1", "effort": "high", "toolPolicy": "read_only", "defaultProjectId": "demo", "revision": 1,
+		"modelAlias": "m1", "effort": "high", "revision": 1,
 	}, withBearer(token))
 	if status != 200 || !strings.Contains(string(raw), `"revision":2`) {
 		t.Fatalf("profile edit = %d %s", status, raw)
@@ -240,9 +239,9 @@ func TestWorkerLifecycleSteerAbortAndEvents(t *testing.T) {
 
 	// WebSocket: snapshot, incremental replay, epoch mismatch, gap reset.
 	_, wWS := create("w-ws", "Normal ws event task")
-	wsURL := "wss" + strings.TrimPrefix(env.ts.URL, "https") + "/v1/ws"
+	wsURL := "ws" + strings.TrimPrefix(env.ts.URL, "http") + "/v1/ws"
 	dial := func(query string) *websocket.Conn {
-		d := websocket.Dialer{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
+		d := websocket.Dialer{}
 		h := http.Header{}
 		h.Set("Authorization", "Bearer "+token)
 		conn, _, err := d.Dial(wsURL+query, h)
@@ -261,7 +260,7 @@ func TestWorkerLifecycleSteerAbortAndEvents(t *testing.T) {
 		Snapshot model.Snapshot `json:"snapshot"`
 	}
 	if err := conn.ReadJSON(&first); err != nil || first.Type != "snapshot" || !first.Reset || first.Snapshot.Epoch == "" ||
-		len(first.Snapshot.Workers) == 0 || len(first.Snapshot.Projects) != 2 || len(first.Snapshot.Models) != 2 || len(first.Snapshot.Profiles) == 0 {
+		len(first.Snapshot.Workers) == 0 || len(first.Snapshot.Projects) != 2 || len(first.Snapshot.Models) != 4 || len(first.Snapshot.Profiles) == 0 {
 		t.Fatalf("ws first = %+v err=%v", first, err)
 	}
 	_ = conn.Close()
@@ -368,7 +367,7 @@ func TestWorkerListImmutableCreationOrderAcrossStatusUpdates(t *testing.T) {
 	env := newTestEnv(t)
 	token := env.pairDevice("phone")
 	status, raw := env.do("POST", "/v1/profiles", map[string]any{
-		"name": "Order Profile", "slug": "order-profile", "modelAlias": "m1", "effort": "low", "toolPolicy": "read_only",
+		"name": "Order Profile", "slug": "order-profile", "modelAlias": "m1", "effort": "low",
 	}, withBearer(token))
 	if status != 201 {
 		t.Fatalf("profile = %d %s", status, raw)

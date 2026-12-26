@@ -1,9 +1,7 @@
 package api
 
 import (
-	"crypto/hmac"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -21,19 +19,29 @@ import (
 	"collab/server/internal/model"
 	"collab/server/internal/omp"
 	"collab/server/internal/store"
-	"collab/server/internal/tlsutil"
 	"collab/server/internal/webassets"
 )
 
 // Version is reported by the health and admin endpoints.
 const Version = "0.1.0"
 
-// Server wires configuration, persistence, TLS pin metadata, worker runners,
-// pairing, events, and the device/admin HTTP APIs.
+// Runtime holds process-level listener/data-directory values supplied at
+// startup. Mutable configuration is loaded from SQLite.
+type Runtime struct {
+	DataDir      string
+	DeviceListen string
+	AdminListen  string
+}
+
+// Server wires persisted settings, SQLite projects/models/profiles/workers,
+// worker runners, pairing, events, and the HTTP APIs.
 type Server struct {
-	cfg     *config.Config
+	runtime Runtime
 	st      *store.Store
-	tlsInfo *tlsutil.Result
+
+	settingsMu sync.RWMutex
+	settings   config.Settings
+
 	hub     *hub
 	pairing *pairingManager
 
@@ -45,18 +53,41 @@ type Server struct {
 }
 
 // New constructs the server and registers the store event sink.
-func New(cfg *config.Config, st *store.Store, tlsInfo *tlsutil.Result) *Server {
+func New(runtime Runtime, st *store.Store, settings config.Settings) *Server {
 	s := &Server{
-		cfg:     cfg,
-		st:      st,
-		tlsInfo: tlsInfo,
-		hub:     newHub(),
-		pairing: newPairingManager(cfg.Limits.PairingCodeTTL()),
-		runners: map[string]*omp.Runner{},
-		started: time.Now().UTC(),
+		runtime:  runtime,
+		st:       st,
+		settings: settings,
+		hub:      newHub(),
+		pairing:  newPairingManager(settings.Limits.PairingCodeTTL()),
+		runners:  map[string]*omp.Runner{},
+		started:  time.Now().UTC(),
 	}
 	st.SetEventSink(s.hub.Publish)
 	return s
+}
+
+func (s *Server) currentSettings() config.Settings {
+	s.settingsMu.RLock()
+	defer s.settingsMu.RUnlock()
+	return s.settings
+}
+
+func (s *Server) setSettings(settings config.Settings) {
+	s.settingsMu.Lock()
+	s.settings = settings
+	s.settingsMu.Unlock()
+}
+
+func (s *Server) limits() config.LimitsConfig {
+	return s.currentSettings().Limits
+}
+
+func (s *Server) maxRequestBytes() int64 {
+	if n := s.limits().MaxRequestBytes; n > 0 {
+		return n
+	}
+	return 1 << 20
 }
 
 // Log records a redacted server/admin log line without failing requests.
@@ -96,7 +127,30 @@ func redactString(s string) string {
 	return s
 }
 
+type requestScope int
+
+const (
+	scopeLAN requestScope = iota
+	scopeAdmin
+)
+
+// ServeHTTP is the LAN plaintext HTTP device/worker listener handler. It
+// serves only /healthz and /v1/*; the Admin UI/assets and /admin/api/* are
+// never available on this listener (they return 404).
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.serveHTTP(w, r, scopeLAN)
+}
+
+// AdminHandler is the loopback-only plaintext admin listener handler. It
+// serves the embedded admin UI/assets, /admin/api/*, and /healthz; device and
+// pairing routes return 404.
+func (s *Server) AdminHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.serveHTTP(w, r, scopeAdmin)
+	})
+}
+
+func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request, scope requestScope) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			s.log("error", "http", fmt.Sprintf("panic serving %s %s: %v", r.Method, r.URL.Path, rec))
@@ -109,33 +163,62 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
 	w.Header().Set("Cache-Control", "no-store")
 
+	if scope == scopeAdmin && !s.adminLoopbackRemote(r) {
+		writeError(w, 403, "forbidden", "admin UI and API are loopback-only")
+		return
+	}
+
 	path := r.URL.Path
+	if scope == scopeAdmin {
+		switch {
+		case path == "/healthz":
+			s.handleHealthz(w, r)
+		case strings.HasPrefix(path, "/admin/api/"):
+			s.routeAdmin(w, r)
+		case path == "/v1" || strings.HasPrefix(path, "/v1/"):
+			writeError(w, 404, "not_found", "not found")
+		default:
+			s.serveStatic(w, r)
+		}
+		return
+	}
+
 	switch {
 	case path == "/healthz":
-		if r.Method != "GET" {
-			writeError(w, 405, "method_not_allowed", "method not allowed")
-			return
-		}
-		writeJSON(w, 200, map[string]any{"status": "ok", "version": Version})
+		s.handleHealthz(w, r)
 	case path == "/v1/pair":
-		if r.Method != "POST" {
-			writeError(w, 405, "method_not_allowed", "method not allowed")
-			return
-		}
-		s.handlePair(w, r)
+		s.handlePairRoute(w, r)
 	case strings.HasPrefix(path, "/v1/"):
-		dev, ok := s.authenticateDevice(r)
-		if !ok {
-			writeError(w, 401, "unauthorized", "missing or invalid device token")
-			return
-		}
-		s.st.TouchDevice(dev.ID)
-		s.routeDevice(w, r, dev)
-	case strings.HasPrefix(path, "/admin/api/"):
-		s.routeAdmin(w, r)
+		s.handleDeviceRoute(w, r)
 	default:
-		s.serveStatic(w, r)
+		writeError(w, 404, "not_found", "not found")
 	}
+}
+
+func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "GET" {
+		writeError(w, 405, "method_not_allowed", "method not allowed")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"status": "ok", "version": Version})
+}
+
+func (s *Server) handlePairRoute(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "POST" {
+		writeError(w, 405, "method_not_allowed", "method not allowed")
+		return
+	}
+	s.handlePair(w, r)
+}
+
+func (s *Server) handleDeviceRoute(w http.ResponseWriter, r *http.Request) {
+	dev, ok := s.authenticateDevice(r)
+	if !ok {
+		writeError(w, 401, "unauthorized", "missing or invalid device token")
+		return
+	}
+	s.st.TouchDevice(dev.ID)
+	s.routeDevice(w, r, dev)
 }
 
 func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request) {
@@ -171,11 +254,17 @@ func writeErrFromStore(w http.ResponseWriter, err error, what string) {
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, 404, what+"_not_found", what+" not found")
 	case errors.Is(err, store.ErrRevisionConflict):
-		writeError(w, 409, "revision_conflict", "profile revision is stale")
+		writeError(w, 409, "revision_conflict", what+" revision is stale")
 	case errors.Is(err, store.ErrArchived):
 		writeError(w, 409, "profile_archived", "profile is archived")
 	case errors.Is(err, store.ErrSlugConflict):
 		writeError(w, 409, "slug_conflict", "profile slug already exists")
+	case errors.Is(err, store.ErrNameConflict):
+		writeError(w, 409, what+"_name_conflict", what+" name already exists")
+	case errors.Is(err, store.ErrExists):
+		writeError(w, 409, what+"_exists", what+" already exists")
+	case errors.Is(err, store.ErrInUse):
+		writeError(w, 409, what+"_in_use", what+" is still in use")
 	case errors.Is(err, store.ErrLimit):
 		writeError(w, 409, what+"_limit_reached", what+" limit reached")
 	default:
@@ -242,40 +331,6 @@ func (s *Server) adminLoopbackRemote(r *http.Request) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
-}
-
-func (s *Server) adminSessionCookieValue() string {
-	keySum := sha256.Sum256([]byte("collab-admin-session-key:" + s.cfg.Admin.Token))
-	mac := hmac.New(sha256.New, keySum[:])
-	mac.Write([]byte("collab-admin-session-v1"))
-	return hex.EncodeToString(mac.Sum(nil))
-}
-
-func constantTimeEqual(a, b string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
-}
-
-func (s *Server) adminAuthorized(r *http.Request) bool {
-	switch s.cfg.Admin.Mode {
-	case config.AdminModeLoopback:
-		return s.adminLoopbackRemote(r)
-	case config.AdminModeToken:
-		h := strings.TrimSpace(r.Header.Get("Authorization"))
-		parts := strings.Fields(h)
-		if len(parts) == 2 && strings.EqualFold(parts[0], "Bearer") && constantTimeEqual(parts[1], s.cfg.Admin.Token) {
-			return true
-		}
-		c, err := r.Cookie("collab_admin")
-		if err == nil && constantTimeEqual(c.Value, s.adminSessionCookieValue()) {
-			return true
-		}
-		return false
-	default:
-		return false
-	}
 }
 
 func (s *Server) adminHeaderOK(r *http.Request) bool {

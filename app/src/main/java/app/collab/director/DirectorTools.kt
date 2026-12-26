@@ -470,7 +470,6 @@ class DirectorTools(
                             buildJsonObject {
                                 put("id", project.id)
                                 put("name", project.name)
-                                put("allowWrite", project.allowWrite)
                             },
                         )
                     }
@@ -617,7 +616,6 @@ class DirectorTools(
         val paired = cache.getPaired() ?: throw MissingPairingException()
         return ServerConnection(
             origin = paired.origin,
-            spki = paired.spki,
             serverName = paired.serverName,
             deviceId = paired.deviceId,
             token = paired.token,

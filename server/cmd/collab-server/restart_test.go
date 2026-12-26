@@ -1,14 +1,8 @@
 package main
 
 import (
-	"bytes"
-	"crypto/tls"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net"
-	"net/http"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -21,197 +15,223 @@ func TestSingleBinaryRestartReconcilesActiveWorkerWithoutReplay(t *testing.T) {
 	if testing.Short() {
 		t.Skip("binary restart test skipped in -short mode")
 	}
+	serverBin, fakeBin := buildTestBinaries(t)
 	base := t.TempDir()
-	fakeBin := filepath.Join(base, "fakeomp")
-	if out, err := exec.Command("go", "build", "-o", fakeBin, "../../testdata/fakeomp").CombinedOutput(); err != nil {
-		t.Fatalf("build fake omp: %v\n%s", err, out)
+	devicePort := freeTCPPort(t, "127.0.0.1")
+	adminPort := freeTCPPort(t, "127.0.0.1")
+	for adminPort == devicePort {
+		adminPort = freeTCPPort(t, "127.0.0.1")
 	}
-	serverBin := filepath.Join(base, "collab-server")
-	if out, err := exec.Command("go", "build", "-o", serverBin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build collab-server: %v\n%s", err, out)
-	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	_ = ln.Close()
-	origin := fmt.Sprintf("https://127.0.0.1:%d", port)
-	project := filepath.Join(base, "project")
-	if err := os.MkdirAll(project, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	adminToken := "restart-admin-token-0123456789abcdef"
-	cfg := map[string]any{
-		"name": "restart server", "listen": fmt.Sprintf("127.0.0.1:%d", port), "publicOrigin": origin,
-		"dataDir": filepath.Join(base, "data"), "ompPath": fakeBin,
-		"admin":    map[string]any{"mode": "token", "token": adminToken},
-		"projects": []any{map[string]any{"id": "demo", "name": "Demo", "root": project, "allowWrite": true, "maxWorkers": 2}},
-		"models":   []any{map[string]any{"alias": "m1", "name": "Model One", "provider": "fake", "modelId": "model-1", "efforts": []string{"low"}, "defaultEffort": "low", "maxToolPolicy": "read_write"}},
-		"limits":   map[string]any{"startTimeoutSeconds": 10, "commandTimeoutSeconds": 5, "abortGraceSeconds": 2, "parkGraceSeconds": 1},
-	}
-	rawCfg, _ := json.MarshalIndent(cfg, "", "  ")
-	cfgPath := filepath.Join(base, "server.json")
-	if err := os.WriteFile(cfgPath, rawCfg, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}, Timeout: 10 * time.Second}
-	do := func(method, path string, body any, headers map[string]string) (int, []byte) {
-		t.Helper()
-		var r io.Reader
-		if body != nil {
-			b, _ := json.Marshal(body)
-			r = bytes.NewReader(b)
-		}
-		req, err := http.NewRequest(method, origin+path, r)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if body != nil {
-			req.Header.Set("Content-Type", "application/json")
-		}
-		for k, v := range headers {
-			req.Header.Set(k, v)
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			t.Fatalf("%s %s: %v", method, path, err)
-		}
-		defer resp.Body.Close()
-		b, _ := io.ReadAll(resp.Body)
-		return resp.StatusCode, b
-	}
-	startServer := func() (*exec.Cmd, *bytes.Buffer) {
-		var logs bytes.Buffer
-		cmd := exec.Command(serverBin, "-config", cfgPath)
-		cmd.Stdout = &logs
-		cmd.Stderr = &logs
-		if err := cmd.Start(); err != nil {
-			t.Fatalf("start server: %v", err)
-		}
-		deadline := time.Now().Add(15 * time.Second)
-		for time.Now().Before(deadline) {
-			resp, err := client.Get(origin + "/healthz")
-			if err == nil {
-				resp.Body.Close()
-				if resp.StatusCode == 200 {
-					return cmd, &logs
-				}
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-		_ = cmd.Process.Kill()
-		t.Fatalf("server did not become healthy\nlogs:\n%s", logs.String())
-		return nil, nil
-	}
-	stopGracefully := func(cmd *exec.Cmd) {
-		if cmd == nil || cmd.Process == nil {
-			return
-		}
-		_ = cmd.Process.Signal(syscall.SIGTERM)
-		done := make(chan error, 1)
-		go func() { done <- cmd.Wait() }()
-		select {
-		case <-done:
-		case <-time.After(10 * time.Second):
-			_ = cmd.Process.Kill()
-			<-done
-		}
+	deviceBase := fmt.Sprintf("http://127.0.0.1:%d", devicePort)
+	adminBase := fmt.Sprintf("http://127.0.0.1:%d", adminPort)
+	publicOrigin := fmt.Sprintf("http://192.168.3.82:%d", devicePort)
+	project := writeTestProject(t, base)
+	dataDir := filepath.Join(base, "data")
+	baseArgs := []string{
+		"-dataDir", dataDir,
+		"-listen", fmt.Sprintf("127.0.0.1:%d", devicePort),
+		"-adminListen", fmt.Sprintf("127.0.0.1:%d", adminPort),
 	}
 
-	cmd, _ := startServer()
-	adminHeaders := map[string]string{"X-Collab-Admin": "1", "Authorization": "Bearer " + adminToken}
-	status, raw := do("POST", "/admin/api/pairing", nil, adminHeaders)
-	if status != 201 {
-		t.Fatalf("pairing = %d %s", status, raw)
+	startServer := func(extra ...string) (*exec.Cmd, *strings.Builder, chan error) {
+		t.Helper()
+		args := append(append([]string{}, baseArgs...), extra...)
+		cmd, logs, waitCh := startServerProcess(t, serverBin, args...)
+		waitHTTPReady(t, adminBase+"/healthz", 15*time.Second)
+		waitHTTPReady(t, deviceBase+"/healthz", 15*time.Second)
+		return cmd, logs, waitCh
 	}
-	var view struct {
-		Code string `json:"code"`
+
+	cmd, logs, waitCh := startServer("-publicOrigin", publicOrigin)
+	stopped := false
+	t.Cleanup(func() {
+		if !stopped && cmd.Process != nil {
+			_ = cmd.Process.Kill()
+			select {
+			case <-waitCh:
+			case <-time.After(5 * time.Second):
+			}
+		}
+	})
+
+	// Configure SQLite settings/project through Admin HTTP.
+	res := httpRequest(t, "GET", adminBase+"/admin/api/settings", nil, adminHeaders())
+	if res.status != 200 {
+		t.Fatalf("get settings = %d %s\nlogs:\n%s", res.status, res.body, logs.String())
 	}
-	if err := json.Unmarshal(raw, &view); err != nil {
+	var settings struct {
+		Revision int            `json:"revision"`
+		Limits   map[string]any `json:"limits"`
+	}
+	if err := json.Unmarshal(res.body, &settings); err != nil {
 		t.Fatal(err)
 	}
-	status, raw = do("POST", "/v1/pair", map[string]string{"code": view.Code, "deviceName": "phone"}, nil)
-	if status != 200 {
-		t.Fatalf("pair = %d %s", status, raw)
+	settings.Limits["startTimeoutSeconds"] = 10
+	settings.Limits["commandTimeoutSeconds"] = 5
+	settings.Limits["abortGraceSeconds"] = 2
+	settings.Limits["parkGraceSeconds"] = 1
+	res = httpRequest(t, "PUT", adminBase+"/admin/api/settings", map[string]any{
+		"serverName": "restart server", "publicOrigin": publicOrigin, "ompPath": fakeBin,
+		"limits": settings.Limits, "revision": settings.Revision,
+	}, adminHeaders())
+	if res.status != 200 {
+		t.Fatalf("update settings = %d %s", res.status, res.body)
+	}
+	res = httpRequest(t, "POST", adminBase+"/admin/api/projects", map[string]any{
+		"id": "demo", "name": "Demo", "root": project, "maxWorkers": 2,
+	}, adminHeaders())
+	if res.status != 201 {
+		t.Fatalf("create project = %d %s", res.status, res.body)
+	}
+
+	res = httpRequest(t, "POST", adminBase+"/admin/api/pairing", nil, adminHeaders())
+	if res.status != 201 {
+		t.Fatalf("pairing = %d %s", res.status, res.body)
+	}
+	var pairing struct {
+		Code    string `json:"code"`
+		Payload struct {
+			Origin string `json:"origin"`
+		} `json:"payload"`
+	}
+	if err := json.Unmarshal(res.body, &pairing); err != nil || pairing.Payload.Origin != publicOrigin {
+		t.Fatalf("pairing view = %s err=%v", res.body, err)
+	}
+	res = httpRequest(t, "POST", deviceBase+"/v1/pair", map[string]string{
+		"code": pairing.Code, "deviceName": "phone",
+	}, nil)
+	if res.status != 200 {
+		t.Fatalf("pair = %d %s", res.status, res.body)
 	}
 	var paired struct {
 		DeviceToken string `json:"deviceToken"`
 	}
-	if err := json.Unmarshal(raw, &paired); err != nil {
+	if err := json.Unmarshal(res.body, &paired); err != nil {
 		t.Fatal(err)
 	}
-	devHeaders := map[string]string{"Authorization": "Bearer " + paired.DeviceToken}
-	status, raw = do("POST", "/v1/profiles", map[string]any{
-		"name": "P", "slug": "p", "modelAlias": "m1", "toolPolicy": "read_only",
-	}, devHeaders)
-	if status != 201 {
-		t.Fatalf("profile = %d %s", status, raw)
-	}
-	var profile struct {
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal(raw, &profile); err != nil {
-		t.Fatal(err)
-	}
+	deviceHeaders := map[string]string{"Authorization": "Bearer " + paired.DeviceToken}
+
 	mkWorker := func(reqID, brief string) string {
-		status, raw := do("POST", "/v1/workers", map[string]any{
-			"requestId": reqID, "projectId": "demo", "profileId": profile.ID, "brief": brief,
-		}, devHeaders)
-		if status != 201 {
-			t.Fatalf("worker create = %d %s", status, raw)
+		t.Helper()
+		res := httpRequest(t, "POST", deviceBase+"/v1/workers", map[string]any{
+			"requestId": reqID, "projectId": "demo", "profileId": "task", "brief": brief,
+		}, deviceHeaders)
+		if res.status != 201 {
+			t.Fatalf("worker create = %d %s\nlogs:\n%s", res.status, res.body, logs.String())
 		}
 		var wk struct {
 			ID string `json:"id"`
 		}
-		if err := json.Unmarshal(raw, &wk); err != nil {
+		if err := json.Unmarshal(res.body, &wk); err != nil {
 			t.Fatal(err)
 		}
 		return wk.ID
 	}
 	getWorker := func(id string) map[string]any {
-		status, raw := do("GET", "/v1/workers/"+id, nil, devHeaders)
-		if status != 200 {
-			t.Fatalf("worker get = %d %s", status, raw)
+		t.Helper()
+		res := httpRequest(t, "GET", deviceBase+"/v1/workers/"+id, nil, deviceHeaders)
+		if res.status != 200 {
+			t.Fatalf("worker get = %d %s", res.status, res.body)
 		}
 		var wk map[string]any
-		if err := json.Unmarshal(raw, &wk); err != nil {
+		if err := json.Unmarshal(res.body, &wk); err != nil {
 			t.Fatal(err)
 		}
 		return wk
 	}
-	waitStatus := func(id, want string) map[string]any {
-		deadline := time.Now().Add(8 * time.Second)
+	waitStatus := func(id, want string, timeout time.Duration) map[string]any {
+		t.Helper()
+		deadline := time.Now().Add(timeout)
+		var last map[string]any
 		for time.Now().Before(deadline) {
-			wk := getWorker(id)
-			if wk["status"] == want {
-				return wk
+			last = getWorker(id)
+			if last["status"] == want {
+				return last
 			}
 			time.Sleep(40 * time.Millisecond)
 		}
-		t.Fatalf("worker %s did not reach %s", id, want)
+		t.Fatalf("worker %s did not reach %s: %+v\nlogs:\n%s", id, want, last, logs.String())
 		return nil
 	}
 
 	idleID := mkWorker("idle-1", "normal idle task")
-	idle := waitStatus(idleID, "idle")
+	idle := waitStatus(idleID, "idle", 8*time.Second)
 	if idle["result"] != "Result for: normal idle task" {
 		t.Fatalf("idle result = %+v", idle)
 	}
 	activeID := mkWorker("active-1", "WAIT_ABORT stuck turn")
-	waitStatus(activeID, "running")
+	waitStatus(activeID, "running", 8*time.Second)
 
 	// Simulate a hard server crash while the worker is mid-turn.
 	if err := cmd.Process.Signal(syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
-	_ = cmd.Wait()
-	// Give the orphaned fake omp process time to observe stdin EOF and exit,
-	// then restart the same binary on the same data directory.
+	select {
+	case <-waitCh:
+		stopped = true
+	case <-time.After(5 * time.Second):
+		t.Fatal("server did not die after SIGKILL")
+	}
 	time.Sleep(150 * time.Millisecond)
-	cmd2, logs2 := startServer()
-	defer stopGracefully(cmd2)
 
+	// Restart without -publicOrigin: settings/projects/models and the HTTP
+	// publicOrigin must come from SQLite.
+	cmd2, logs2, waitCh2 := startServer()
+	stopped2 := false
+	t.Cleanup(func() {
+		if !stopped2 && cmd2.Process != nil {
+			_ = cmd2.Process.Kill()
+			select {
+			case <-waitCh2:
+			case <-time.After(5 * time.Second):
+			}
+		}
+	})
+
+	res = httpRequest(t, "GET", adminBase+"/admin/api/settings", nil, adminHeaders())
+	if res.status != 200 {
+		t.Fatalf("settings after restart = %d %s\nlogs:\n%s", res.status, res.body, logs2.String())
+	}
+	var persistedSettings struct {
+		ServerName   string `json:"serverName"`
+		PublicOrigin string `json:"publicOrigin"`
+		OMPPath      string `json:"ompPath"`
+		Revision     int    `json:"revision"`
+	}
+	if err := json.Unmarshal(res.body, &persistedSettings); err != nil {
+		t.Fatal(err)
+	}
+	if persistedSettings.ServerName != "restart server" || persistedSettings.PublicOrigin != publicOrigin ||
+		persistedSettings.OMPPath != fakeBin || persistedSettings.Revision != 2 {
+		t.Fatalf("settings did not persist across restart: %+v body=%s", persistedSettings, res.body)
+	}
+	res = httpRequest(t, "GET", adminBase+"/admin/api/projects", nil, adminHeaders())
+	if res.status != 200 || !strings.Contains(string(res.body), `"id":"demo"`) ||
+		strings.Contains(string(res.body), "allowWrite") || strings.Contains(string(res.body), "defaultProfileId") {
+		t.Fatalf("projects did not persist across restart: %d %s", res.status, res.body)
+	}
+	res = httpRequest(t, "GET", adminBase+"/admin/api/models", nil, adminHeaders())
+	if res.status != 200 || !strings.Contains(string(res.body), `"alias":"deepseek-v4.1-flash"`) ||
+		!strings.Contains(string(res.body), `"alias":"k3.1-pro"`) {
+		t.Fatalf("models did not persist across restart: %d %s", res.status, res.body)
+	}
+	res = httpRequest(t, "GET", adminBase+"/admin/api/profiles", nil, adminHeaders())
+	if res.status != 200 || !strings.Contains(string(res.body), `"id":"task"`) ||
+		!strings.Contains(string(res.body), `"id":"designer"`) {
+		t.Fatalf("profiles did not persist across restart: %d %s", res.status, res.body)
+	}
+	res = httpRequest(t, "POST", adminBase+"/admin/api/pairing", nil, adminHeaders())
+	var pairing2 struct {
+		Payload struct {
+			Origin string `json:"origin"`
+		} `json:"payload"`
+	}
+	if err := json.Unmarshal(res.body, &pairing2); res.status != 201 || err != nil || pairing2.Payload.Origin != publicOrigin {
+		t.Fatalf("pairing origin after restart = %d %s err=%v", res.status, res.body, err)
+	}
+
+	// Persistent device token and worker records survive; active worker is
+	// marked interrupted and never replayed.
 	idleAfter := getWorker(idleID)
 	if idleAfter["status"] != "idle" || idleAfter["result"] != "Result for: normal idle task" {
 		t.Fatalf("idle worker lost across restart: %+v", idleAfter)
@@ -224,5 +244,18 @@ func TestSingleBinaryRestartReconcilesActiveWorkerWithoutReplay(t *testing.T) {
 	again := getWorker(activeID)
 	if again["status"] != "interrupted" || again["result"] != "" || again["brief"] != "WAIT_ABORT stuck turn" {
 		t.Fatalf("interrupted worker was unexpectedly replayed: %+v", again)
+	}
+
+	if err := cmd2.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-waitCh2:
+		stopped2 = true
+		if err != nil {
+			t.Fatalf("second server shutdown: %v\nlogs:\n%s", err, logs2.String())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("second server did not shut down\nlogs:\n%s", logs2.String())
 	}
 }

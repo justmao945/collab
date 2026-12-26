@@ -1,14 +1,13 @@
 export interface Project {
   id: string;
   name: string;
-  allowWrite: boolean;
 }
 
 export interface ProjectDetail extends Project {
   root: string;
   maxWorkers: number;
-  defaultProfileId: string;
   activeWorkers: number;
+  revision: number;
 }
 
 export interface CatalogModel {
@@ -21,7 +20,7 @@ export interface CatalogModel {
 }
 
 export interface AdminModel extends CatalogModel {
-  maxToolPolicy: string;
+  revision: number;
 }
 
 export interface Profile {
@@ -32,8 +31,6 @@ export interface Profile {
   prompt: string;
   modelAlias: string;
   effort: string;
-  toolPolicy: string;
-  defaultProjectId: string;
   revision: number;
   archived: boolean;
 }
@@ -47,7 +44,6 @@ export interface Worker {
   modelAlias: string;
   modelName: string;
   effort: string;
-  toolPolicy: string;
   brief: string;
   status: string;
   currentActivity: string;
@@ -81,7 +77,6 @@ export interface PairingPayload {
   v: number;
   origin: string;
   code: string;
-  spki: string;
   name: string;
 }
 
@@ -96,7 +91,6 @@ export interface PairingView {
 export interface PairingList {
   serverName: string;
   origin: string;
-  spki: string;
   codes: PairingView[];
 }
 
@@ -127,38 +121,21 @@ export interface Overview {
   eventRetention: number;
 }
 
-export interface TLSInfo {
-  spki: string;
-  fingerprint: string;
-  dnsNames: string[];
-  ips: string[];
-  notBefore: string;
-  notAfter: string;
-  selfSigned: boolean;
-}
-
 export interface Settings {
   serverName: string;
   version: string;
   listen: string;
+  adminListen: string;
   publicOrigin: string;
   dataDir: string;
   ompPath: string;
   startedAt: string;
   epoch: string;
   headSeq: number;
-  admin: { mode: string; tokenConfigured: boolean };
-  tls: TLSInfo;
+  revision: number;
   projects: ProjectDetail[];
   models: AdminModel[];
   limits: Record<string, number>;
-}
-
-export interface SessionInfo {
-  mode: string;
-  authenticated: boolean;
-  serverName: string;
-  version: string;
 }
 
 export interface WorkerDetail {

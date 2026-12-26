@@ -1,10 +1,15 @@
 package store
 
 import (
+	"database/sql"
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"collab/server/internal/config"
 	"collab/server/internal/model"
 )
 
@@ -25,7 +30,7 @@ func TestProfilesOptimisticRevisionAndArchive(t *testing.T) {
 	st := openTestStore(t, 100)
 	p := model.Profile{
 		ID: "p1", Slug: "reviewer", Name: "Reviewer", IntendedUse: "reviews",
-		Prompt: "Be careful", ModelAlias: "m1", Effort: "low", ToolPolicy: "read_only", DefaultProjectID: "demo",
+		Prompt: "Be careful", ModelAlias: "m1", Effort: "low",
 	}
 	if err := st.CreateProfile(&p); err != nil {
 		t.Fatalf("create profile: %v", err)
@@ -122,7 +127,7 @@ func TestEventsReplayRetentionGapAndEpoch(t *testing.T) {
 	}
 	var sink []model.Event
 	st.SetEventSink(func(ev model.Event) { sink = append(sink, ev) })
-	p := model.Profile{ID: "p1", Slug: "p1", Name: "P1", ModelAlias: "m1", ToolPolicy: "read_only"}
+	p := model.Profile{ID: "p1", Slug: "p1", Name: "P1", ModelAlias: "m1"}
 	if err := st.CreateProfile(&p); err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +135,7 @@ func TestEventsReplayRetentionGapAndEpoch(t *testing.T) {
 	rec := model.WorkerRecord{
 		Worker: model.Worker{
 			ID: "w1", ProjectID: "demo", ProfileID: "p1", ProfileRevision: 1, Name: "w", ModelAlias: "m1",
-			ModelName: "M", ToolPolicy: "read_only", Brief: "b", Status: "queued", CreatedAt: now, UpdatedAt: now,
+			ModelName: "M", Brief: "b", Status: "queued", CreatedAt: now, UpdatedAt: now,
 			ChangedPaths: []string{}, TestEvidence: []string{},
 		},
 		SessionID: "session-1", SessionDir: "/tmp/s1", Provider: "fake", ModelID: "m1",
@@ -208,7 +213,7 @@ func TestWorkerReconcileAndSteers(t *testing.T) {
 	rec := model.WorkerRecord{
 		Worker: model.Worker{
 			ID: "w1", ProjectID: "demo", ProfileID: "p1", ProfileRevision: 1, Name: "w", ModelAlias: "m1",
-			ModelName: "M", ToolPolicy: "read_only", Brief: "b", Status: "running", CreatedAt: now, UpdatedAt: now,
+			ModelName: "M", Brief: "b", Status: "running", CreatedAt: now, UpdatedAt: now,
 			ChangedPaths: []string{}, TestEvidence: []string{},
 		},
 		SessionID: "sess", SessionDir: "/tmp/sess", Provider: "fake", ModelID: "m1",
@@ -273,13 +278,498 @@ func TestDevicesAndLimits(t *testing.T) {
 		t.Fatalf("revoked lookup err = %v", err)
 	}
 	// Profile limit is 1.
-	p := model.Profile{ID: "p1", Slug: "p1", Name: "P1", ModelAlias: "m1", ToolPolicy: "read_only"}
+	p := model.Profile{ID: "p1", Slug: "p1", Name: "P1", ModelAlias: "m1"}
 	if err := st.CreateProfile(&p); err != nil {
 		t.Fatal(err)
 	}
-	p2 := model.Profile{ID: "p2", Slug: "p2", Name: "P2", ModelAlias: "m1", ToolPolicy: "read_only"}
+	p2 := model.Profile{ID: "p2", Slug: "p2", Name: "P2", ModelAlias: "m1"}
 	if err := st.CreateProfile(&p2); !errors.Is(err, ErrLimit) {
 		t.Fatalf("profile limit err = %v", err)
+	}
+}
+
+func TestSettingsPersistenceRevisionAndLimits(t *testing.T) {
+	dir := t.TempDir()
+	st, err := Open(dir, 100, 50, 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, found, err := st.GetSettings(); err != nil || found {
+		t.Fatalf("fresh GetSettings found=%v err=%v", found, err)
+	}
+	settings := config.Settings{
+		Name: "server one", PublicOrigin: "https://192.168.1.5:7443",
+		OMPPath: "/usr/bin/omp", Limits: config.DefaultLimits(),
+	}
+	settings.Limits.EventRetention = 123
+	if err := st.CreateSettings(&settings); err != nil {
+		t.Fatal(err)
+	}
+	if settings.Revision != 1 {
+		t.Fatalf("created revision = %d", settings.Revision)
+	}
+	if err := st.CreateSettings(&settings); !errors.Is(err, ErrExists) {
+		t.Fatalf("duplicate settings create err = %v", err)
+	}
+	got, found, err := st.GetSettings()
+	if err != nil || !found || got.Name != "server one" || got.Limits.EventRetention != 123 || got.Revision != 1 {
+		t.Fatalf("get settings = %+v found=%v err=%v", got, found, err)
+	}
+	stale := got
+	stale.Revision = 0
+	if err := st.UpdateSettings(&stale); !errors.Is(err, ErrRevisionConflict) {
+		t.Fatalf("stale settings update err = %v", err)
+	}
+	got.Name = "server two"
+	got.OMPPath = "omp"
+	got.Limits.EventReplayLimit = 77
+	if err := st.UpdateSettings(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Revision != 2 {
+		t.Fatalf("updated revision = %d", got.Revision)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st2, err := Open(dir, 100, 50, 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st2.Close()
+	persisted, found, err := st2.GetSettings()
+	if err != nil || !found || persisted.Name != "server two" || persisted.OMPPath != "omp" ||
+		persisted.Limits.EventReplayLimit != 77 || persisted.Revision != 2 {
+		t.Fatalf("persisted settings = %+v found=%v err=%v", persisted, found, err)
+	}
+	st2.ApplyLimits(config.LimitsConfig{EventRetention: 10, LogRetention: 20, MaxProfiles: 3, MaxDevices: 4})
+	if st2.eventRetention != 10 || st2.logRetention != 20 || st2.maxProfiles != 3 || st2.maxDevices != 4 {
+		t.Fatalf("limits not applied: %+v", st2)
+	}
+}
+
+func TestProjectsCRUDRevisionPersistenceAndDeleteInUse(t *testing.T) {
+	base := t.TempDir()
+	rootA := filepath.Join(base, "a")
+	rootB := filepath.Join(base, "b")
+	for _, dir := range []string{rootA, rootB} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := filepath.Join(base, "data")
+	st, err := Open(dir, 100, 50, 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	p1 := config.ProjectConfig{ID: "one", Name: "One", Root: rootA, MaxWorkers: 2}
+	if err := st.CreateProject(&p1); err != nil {
+		t.Fatal(err)
+	}
+	if p1.Revision != 1 {
+		t.Fatalf("project revision = %d", p1.Revision)
+	}
+	dupID := p1
+	if err := st.CreateProject(&dupID); !errors.Is(err, ErrExists) {
+		t.Fatalf("duplicate project id err = %v", err)
+	}
+	dupName := config.ProjectConfig{ID: "other", Name: "ONE", Root: rootB}
+	if err := st.CreateProject(&dupName); !errors.Is(err, ErrNameConflict) {
+		t.Fatalf("duplicate project name err = %v", err)
+	}
+	p2 := config.ProjectConfig{ID: "two", Name: "Two", Root: rootB}
+	if err := st.CreateProject(&p2); err != nil {
+		t.Fatal(err)
+	}
+
+	stale := p1
+	stale.Revision = 0
+	stale.Root = rootB
+	if err := st.UpdateProject(&stale); !errors.Is(err, ErrRevisionConflict) {
+		t.Fatalf("stale project update err = %v", err)
+	}
+	p1.Name = "One Edited"
+	p1.Root = rootB
+	if err := st.UpdateProject(&p1); err != nil {
+		t.Fatal(err)
+	}
+	if p1.Revision != 2 {
+		t.Fatalf("updated project revision = %d", p1.Revision)
+	}
+	got, err := st.GetProject("one")
+	if err != nil || got.Name != "One Edited" || got.Root != rootB || got.Revision != 2 {
+		t.Fatalf("get project = %+v, %v", got, err)
+	}
+
+	// A project referenced by Worker history cannot be deleted.
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	rec := model.WorkerRecord{
+		Worker: model.Worker{
+			ID: "w1", ProjectID: "one", ProfileID: "p1", ProfileRevision: 1, Name: "w",
+			ModelAlias: "m1", ModelName: "M", Brief: "b",
+			Status: "idle", CreatedAt: now, UpdatedAt: now,
+			ChangedPaths: []string{}, TestEvidence: []string{},
+		},
+		SessionID: "s", SessionDir: "/tmp/s", Provider: "fake", ModelID: "m1",
+	}
+	if _, err := st.CreateWorker(&rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteProject("one", nil); !errors.Is(err, ErrInUse) {
+		t.Fatalf("delete in-use project err = %v", err)
+	}
+
+	// Unreferenced project deletion checks revision and persists.
+	staleRev := 0
+	if err := st.DeleteProject("two", &staleRev); !errors.Is(err, ErrRevisionConflict) {
+		t.Fatalf("stale project delete err = %v", err)
+	}
+	rev1 := 1
+	if err := st.DeleteProject("two", &rev1); err != nil {
+		t.Fatalf("delete project two: %v", err)
+	}
+	if _, err := st.GetProject("two"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("deleted project still present: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st2, err := Open(dir, 100, 50, 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st2.Close()
+	persisted, err := st2.GetProject("one")
+	if err != nil || persisted.Name != "One Edited" || persisted.Root != rootB || persisted.Revision != 2 {
+		t.Fatalf("persisted project = %+v, %v", persisted, err)
+	}
+}
+
+func TestModelsCRUDRevisionPersistenceAndDeleteInUse(t *testing.T) {
+	dir := t.TempDir()
+	st, err := Open(dir, 100, 50, 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m1 := config.ModelConfig{
+		Alias: "m1", Name: "Model One", Provider: "acme", ModelID: "m1-pro",
+		Efforts: []string{"low", "high"}, DefaultEffort: "low",
+	}
+	if err := st.CreateModel(&m1); err != nil {
+		t.Fatal(err)
+	}
+	if m1.Revision != 1 {
+		t.Fatalf("model revision = %d", m1.Revision)
+	}
+	dup := m1
+	if err := st.CreateModel(&dup); !errors.Is(err, ErrExists) {
+		t.Fatalf("duplicate model alias err = %v", err)
+	}
+	stale := m1
+	stale.Revision = 0
+	stale.Name = "Stale"
+	if err := st.UpdateModel(&stale); !errors.Is(err, ErrRevisionConflict) {
+		t.Fatalf("stale model update err = %v", err)
+	}
+	m1.Name = "Model One Edited"
+	m1.Efforts = []string{"medium"}
+	m1.DefaultEffort = "medium"
+	if err := st.UpdateModel(&m1); err != nil {
+		t.Fatal(err)
+	}
+	if m1.Revision != 2 {
+		t.Fatalf("updated model revision = %d", m1.Revision)
+	}
+	got, err := st.GetModel("m1")
+	if err != nil || got.Name != "Model One Edited" || len(got.Efforts) != 1 || got.Efforts[0] != "medium" || got.Revision != 2 {
+		t.Fatalf("get model = %+v, %v", got, err)
+	}
+	m2 := config.ModelConfig{
+		Alias: "m2", Name: "Model Two", Provider: "acme", ModelID: "m2-pro",
+	}
+	if err := st.CreateModel(&m2); err != nil {
+		t.Fatal(err)
+	}
+	// A model referenced by a Profile cannot be deleted.
+	profile := model.Profile{ID: "p1", Slug: "p1", Name: "P1", ModelAlias: "m1"}
+	if err := st.CreateProfile(&profile); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteModel("m1", nil); !errors.Is(err, ErrInUse) {
+		t.Fatalf("delete in-use model err = %v", err)
+	}
+	staleRev := 0
+	if err := st.DeleteModel("m2", &staleRev); !errors.Is(err, ErrRevisionConflict) {
+		t.Fatalf("stale model delete err = %v", err)
+	}
+	rev1 := 1
+	if err := st.DeleteModel("m2", &rev1); err != nil {
+		t.Fatalf("delete model m2: %v", err)
+	}
+	if _, err := st.GetModel("m2"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("deleted model still present: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st2, err := Open(dir, 100, 50, 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st2.Close()
+	persisted, err := st2.GetModel("m1")
+	if err != nil || persisted.Name != "Model One Edited" || persisted.Revision != 2 || len(persisted.Efforts) != 1 {
+		t.Fatalf("persisted model = %+v, %v", persisted, err)
+	}
+}
+
+func TestSeedBuiltinDefaultsOneTimeAndPreservesEdits(t *testing.T) {
+	dir := t.TempDir()
+	st, err := Open(dir, 100, 50, 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SeedBuiltinDefaults(); err != nil {
+		t.Fatalf("seed builtins: %v", err)
+	}
+	models, err := st.ListModels()
+	if err != nil {
+		t.Fatal(err)
+	}
+	byAlias := map[string]config.ModelConfig{}
+	for _, m := range models {
+		byAlias[m.Alias] = m
+	}
+	ds, ok := byAlias["deepseek-v4.1-flash"]
+	if !ok || ds.Name != "DeepSeek V4.1 Flash" || ds.Provider != "opencode-go" || ds.ModelID != "deepseek-v4.1-flash" ||
+		len(ds.Efforts) != 3 || strings.Join(ds.Efforts, ",") != "low,high,max" || ds.DefaultEffort != "" {
+		t.Fatalf("deepseek builtin = %+v ok=%v", ds, ok)
+	}
+	kimi, ok := byAlias["k3.1-pro"]
+	if !ok || kimi.Name != "Kimi K3.1 Pro" || kimi.Provider != "kimi-code" || kimi.ModelID != "k3.1-pro" ||
+		len(kimi.Efforts) != 3 || strings.Join(kimi.Efforts, ",") != "low,high,max" || kimi.DefaultEffort != "high" {
+		t.Fatalf("kimi builtin = %+v ok=%v", kimi, ok)
+	}
+
+	task, err := st.GetProfile("task")
+	if err != nil || task.Slug != "task" || task.Name != "General Worker" || task.ModelAlias != "deepseek-v4.1-flash" ||
+		task.Effort != "" || task.Archived {
+		t.Fatalf("task builtin = %+v err=%v", task, err)
+	}
+	if !strings.Contains(strings.ToLower(task.Prompt), "do not commit") {
+		t.Fatalf("task prompt missing commit rule: %q", task.Prompt)
+	}
+	if strings.Contains(strings.ToLower(task.Prompt), "delegate") {
+		t.Fatalf("task prompt still restricts nested delegation: %q", task.Prompt)
+	}
+	designer, err := st.GetProfile("designer")
+	if err != nil || designer.Slug != "designer" || designer.Name != "Designer" || designer.ModelAlias != "k3.1-pro" ||
+		designer.Effort != "high" || designer.Archived {
+		t.Fatalf("designer builtin = %+v err=%v", designer, err)
+	}
+	lowerPrompt := strings.ToLower(designer.Prompt)
+	for _, want := range []string{"48dp", "dark/light", "chinese/english", "empty", "loading", "error", "offline"} {
+		if !strings.Contains(lowerPrompt, want) {
+			t.Fatalf("designer prompt missing %q: %q", want, designer.Prompt)
+		}
+	}
+	if strings.Contains(lowerPrompt, "delegate") {
+		t.Fatalf("designer prompt still restricts nested delegation: %q", designer.Prompt)
+	}
+
+	// Later user edits and archives must survive a second seed/restart.
+	task.Name = "My Task"
+	task.Prompt = "Custom task prompt"
+	if err := st.UpdateProfile(&task); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ArchiveProfile("designer", nil); err != nil {
+		t.Fatal(err)
+	}
+	kimi.Name = "My Kimi"
+	if err := st.UpdateModel(&kimi); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	st2, err := Open(dir, 100, 50, 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st2.Close()
+	if err := st2.SeedBuiltinDefaults(); err != nil {
+		t.Fatal(err)
+	}
+	task2, err := st2.GetProfile("task")
+	if err != nil || task2.Name != "My Task" || task2.Prompt != "Custom task prompt" || task2.Revision != 2 {
+		t.Fatalf("task edit overwritten: %+v err=%v", task2, err)
+	}
+	designer2, err := st2.GetProfile("designer")
+	if err != nil || !designer2.Archived || designer2.Name != "Designer" {
+		t.Fatalf("designer archive recreated/reset: %+v err=%v", designer2, err)
+	}
+	kimi2, err := st2.GetModel("k3.1-pro")
+	if err != nil || kimi2.Name != "My Kimi" || kimi2.Revision != 2 {
+		t.Fatalf("model edit overwritten: %+v err=%v", kimi2, err)
+	}
+}
+
+func TestSeedBuiltinDefaultsSkipsExistingRows(t *testing.T) {
+	st := openTestStore(t, 100)
+	customModel := config.ModelConfig{
+		Alias: "deepseek-v4.1-flash", Name: "Custom DeepSeek", Provider: "custom",
+		ModelID: "custom-model", Efforts: []string{"low"}, DefaultEffort: "low",
+	}
+	if err := st.CreateModel(&customModel); err != nil {
+		t.Fatal(err)
+	}
+	customProfile := model.Profile{
+		ID: "task", Slug: "task", Name: "Custom Task", IntendedUse: "custom",
+		Prompt: "custom prompt", ModelAlias: "deepseek-v4.1-flash",
+	}
+	if err := st.CreateProfile(&customProfile); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SeedBuiltinDefaults(); err != nil {
+		t.Fatal(err)
+	}
+	gotModel, err := st.GetModel("deepseek-v4.1-flash")
+	if err != nil || gotModel.Name != "Custom DeepSeek" || gotModel.Provider != "custom" || gotModel.Revision != 1 {
+		t.Fatalf("existing model overwritten: %+v err=%v", gotModel, err)
+	}
+	gotProfile, err := st.GetProfile("task")
+	if err != nil || gotProfile.Name != "Custom Task" || gotProfile.Prompt != "custom prompt" || gotProfile.Revision != 1 {
+		t.Fatalf("existing profile overwritten: %+v err=%v", gotProfile, err)
+	}
+	if _, err := st.GetModel("k3.1-pro"); err != nil {
+		t.Fatalf("missing builtin model not seeded: %v", err)
+	}
+	if _, err := st.GetProfile("designer"); err != nil {
+		t.Fatalf("missing builtin profile not seeded: %v", err)
+	}
+}
+
+func TestMigrationDropsObsoletePolicyAndRoutingColumnsPreservingHistory(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "collab.db")
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(dbPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldSchema := []string{
+		`CREATE TABLE profiles (
+			id TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+			intended_use TEXT NOT NULL DEFAULT '', prompt TEXT NOT NULL DEFAULT '',
+			model_alias TEXT NOT NULL, effort TEXT NOT NULL DEFAULT '',
+			tool_policy TEXT NOT NULL, default_project_id TEXT NOT NULL DEFAULT '',
+			revision INTEGER NOT NULL, archived INTEGER NOT NULL DEFAULT 0,
+			created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+		)`,
+		`CREATE TABLE workers (
+			id TEXT PRIMARY KEY, project_id TEXT NOT NULL, profile_id TEXT NOT NULL,
+			profile_revision INTEGER NOT NULL, profile_prompt TEXT NOT NULL DEFAULT '',
+			name TEXT NOT NULL, model_alias TEXT NOT NULL, model_name TEXT NOT NULL,
+			effort TEXT NOT NULL DEFAULT '', tool_policy TEXT NOT NULL, brief TEXT NOT NULL,
+			status TEXT NOT NULL, current_activity TEXT NOT NULL DEFAULT '', turn INTEGER NOT NULL DEFAULT 0,
+			created_at TEXT NOT NULL, updated_at TEXT NOT NULL, result TEXT NOT NULL DEFAULT '',
+			error TEXT NOT NULL DEFAULT '', changed_paths TEXT NOT NULL DEFAULT '[]',
+			test_evidence TEXT NOT NULL DEFAULT '[]', session_id TEXT NOT NULL,
+			session_dir TEXT NOT NULL, model_provider TEXT NOT NULL DEFAULT '',
+			model_id TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE TABLE projects (
+			id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE, root TEXT NOT NULL,
+			allow_write INTEGER NOT NULL DEFAULT 0, max_workers INTEGER NOT NULL,
+			default_profile_id TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL,
+			created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+		)`,
+		`CREATE TABLE models (
+			alias TEXT PRIMARY KEY, name TEXT NOT NULL, provider TEXT NOT NULL, model_id TEXT NOT NULL,
+			efforts TEXT NOT NULL DEFAULT '[]', default_effort TEXT NOT NULL DEFAULT '',
+			max_tool_policy TEXT NOT NULL DEFAULT 'read_only', revision INTEGER NOT NULL,
+			created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+		)`,
+	}
+	for _, stmt := range oldSchema {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	stmts := []struct {
+		q    string
+		args []any
+	}{
+		{`INSERT INTO profiles(id, slug, name, intended_use, prompt, model_alias, effort, tool_policy, default_project_id, revision, archived, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			[]any{"p-old", "old", "Old Profile", "legacy", "Legacy prompt", "m-old", "low", "read_only", "proj-old", 3, 0, now, now}},
+		{`INSERT INTO workers(id, project_id, profile_id, profile_revision, profile_prompt, name, model_alias, model_name, effort, tool_policy, brief, status, current_activity, turn, created_at, updated_at, result, error, changed_paths, test_evidence, session_id, session_dir, model_provider, model_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			[]any{"w-old", "proj-old", "p-old", 3, "Legacy prompt", "Old Worker", "m-old", "Old Model", "low", "read_only", "legacy brief", "idle", "", 2, now, now, "legacy result", "", `["a.txt"]`, `[]`, "sess-old", "/tmp/sess-old", "legacy", "legacy-model"}},
+		{`INSERT INTO projects(id, name, root, allow_write, max_workers, default_profile_id, revision, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?)`,
+			[]any{"proj-old", "Old Project", "/tmp/old-project", 1, 4, "p-old", 2, now, now}},
+		{`INSERT INTO models(alias, name, provider, model_id, efforts, default_effort, max_tool_policy, revision, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+			[]any{"m-old", "Old Model", "legacy", "legacy-model", `["low","high"]`, "low", "read_write", 2, now, now}},
+	}
+	for _, ins := range stmts {
+		if _, err := db.Exec(ins.q, ins.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := Open(dir, 100, 50, 10, 10)
+	if err != nil {
+		t.Fatalf("Open/migrate old schema: %v", err)
+	}
+	defer st.Close()
+	for _, col := range []struct{ table, column string }{
+		{"profiles", "tool_policy"}, {"profiles", "default_project_id"}, {"workers", "tool_policy"},
+		{"projects", "allow_write"}, {"projects", "default_profile_id"}, {"models", "max_tool_policy"},
+	} {
+		rows, err := st.db.Query(`PRAGMA table_info(` + col.table + `)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for rows.Next() {
+			var cid, notnull, pk int
+			var name, ctype string
+			var dflt sql.NullString
+			if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+				rows.Close()
+				t.Fatal(err)
+			}
+			if name == col.column {
+				found = true
+			}
+		}
+		_ = rows.Close()
+		if found {
+			t.Fatalf("obsolete column %s.%s still present after migration", col.table, col.column)
+		}
+	}
+	prof, err := st.GetProfile("p-old")
+	if err != nil || prof.Name != "Old Profile" || prof.Prompt != "Legacy prompt" || prof.ModelAlias != "m-old" || prof.Revision != 3 {
+		t.Fatalf("profile history not preserved: %+v err=%v", prof, err)
+	}
+	rec, err := st.GetWorker("w-old")
+	if err != nil || rec.ProjectID != "proj-old" || rec.ProfilePrompt != "Legacy prompt" ||
+		rec.Status != "idle" || rec.Result != "legacy result" || len(rec.ChangedPaths) != 1 ||
+		rec.Provider != "legacy" || rec.ModelID != "legacy-model" {
+		t.Fatalf("worker history not preserved: %+v err=%v", rec, err)
+	}
+	proj, err := st.GetProject("proj-old")
+	if err != nil || proj.Name != "Old Project" || proj.Root != "/tmp/old-project" || proj.MaxWorkers != 4 || proj.Revision != 2 {
+		t.Fatalf("project not preserved: %+v err=%v", proj, err)
+	}
+	mod, err := st.GetModel("m-old")
+	if err != nil || mod.Name != "Old Model" || mod.Provider != "legacy" || len(mod.Efforts) != 2 || mod.Revision != 2 {
+		t.Fatalf("model not preserved: %+v err=%v", mod, err)
 	}
 }
 
@@ -291,7 +781,7 @@ func TestWorkerListImmutableCreationOrder(t *testing.T) {
 		return model.WorkerRecord{
 			Worker: model.Worker{
 				ID: id, ProjectID: "demo", ProfileID: "p1", ProfileRevision: 1, Name: id,
-				ModelAlias: "m1", ModelName: "M", ToolPolicy: "read_only", Brief: "b",
+				ModelAlias: "m1", ModelName: "M", Brief: "b",
 				Status: status, CreatedAt: createdAt, UpdatedAt: createdAt,
 				ChangedPaths: []string{}, TestEvidence: []string{},
 			},

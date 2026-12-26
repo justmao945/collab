@@ -30,7 +30,7 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
         IdempotencyEntity::class,
         DirectorTriggerEntity::class,
     ],
-    version = 2,
+    version = 4,
     exportSchema = true,
 )
 abstract class CollabDatabase : RoomDatabase() {
@@ -60,7 +60,110 @@ object CollabMigrations {
         }
     }
 
-    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2)
+    /**
+     * Removes the legacy TLS SPKI pin and clears any HTTPS/SPKI pairing so a fresh plaintext HTTP
+     * QR pair is required. Local chat, documents, to-dos, settings and cached data are preserved.
+     */
+    val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "INSERT OR REPLACE INTO settings (key, value) " +
+                    "SELECT 'pairing_reset_for_http', '1' WHERE EXISTS (SELECT 1 FROM paired_server WHERE id = 1)",
+            )
+            db.execSQL("DROP TABLE paired_server")
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `paired_server` (" +
+                    "`id` INTEGER NOT NULL, " +
+                    "`origin` TEXT NOT NULL, " +
+                    "`serverName` TEXT NOT NULL, " +
+                    "`deviceId` TEXT NOT NULL, " +
+                    "`token` TEXT NOT NULL, " +
+                    "`pairedAt` INTEGER NOT NULL, " +
+                    "PRIMARY KEY(`id`))",
+            )
+            db.execSQL("DELETE FROM sync_state")
+        }
+    }
+
+    /**
+     * Child agent profiles no longer carry tool policy or default project fields, and workers run
+     * remote omp with its normal tools. Rebuild both cache tables to drop obsolete columns while
+     * preserving every cached row. Local chat, documents and to-dos are untouched.
+     */
+    val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `profile_cache_new` (" +
+                    "`id` TEXT NOT NULL, " +
+                    "`slug` TEXT NOT NULL, " +
+                    "`name` TEXT NOT NULL, " +
+                    "`intendedUse` TEXT NOT NULL, " +
+                    "`prompt` TEXT NOT NULL, " +
+                    "`modelAlias` TEXT NOT NULL, " +
+                    "`effort` TEXT NOT NULL, " +
+                    "`revision` INTEGER NOT NULL, " +
+                    "`archived` INTEGER NOT NULL, " +
+                    "`updatedAt` INTEGER NOT NULL, " +
+                    "PRIMARY KEY(`id`))",
+            )
+            db.execSQL(
+                "INSERT INTO `profile_cache_new` " +
+                    "(`id`, `slug`, `name`, `intendedUse`, `prompt`, `modelAlias`, `effort`, " +
+                    "`revision`, `archived`, `updatedAt`) " +
+                    "SELECT `id`, `slug`, `name`, `intendedUse`, `prompt`, `modelAlias`, `effort`, " +
+                    "`revision`, `archived`, `updatedAt` FROM `profile_cache`",
+            )
+            db.execSQL("DROP TABLE `profile_cache`")
+            db.execSQL("ALTER TABLE `profile_cache_new` RENAME TO `profile_cache`")
+
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `worker_cache_new` (" +
+                    "`id` TEXT NOT NULL, " +
+                    "`projectId` TEXT NOT NULL, " +
+                    "`profileId` TEXT NOT NULL, " +
+                    "`profileRevision` INTEGER NOT NULL, " +
+                    "`name` TEXT NOT NULL, " +
+                    "`modelAlias` TEXT NOT NULL, " +
+                    "`modelName` TEXT NOT NULL, " +
+                    "`effort` TEXT NOT NULL, " +
+                    "`brief` TEXT NOT NULL, " +
+                    "`status` TEXT NOT NULL, " +
+                    "`currentActivity` TEXT NOT NULL, " +
+                    "`turn` INTEGER NOT NULL, " +
+                    "`createdAt` INTEGER NOT NULL, " +
+                    "`updatedAt` INTEGER NOT NULL, " +
+                    "`result` TEXT, " +
+                    "`error` TEXT, " +
+                    "`changedPathsJson` TEXT NOT NULL, " +
+                    "`testEvidenceJson` TEXT NOT NULL, " +
+                    "`listOrdinal` INTEGER NOT NULL DEFAULT 0, " +
+                    "PRIMARY KEY(`id`))",
+            )
+            db.execSQL(
+                "INSERT INTO `worker_cache_new` " +
+                    "(`id`, `projectId`, `profileId`, `profileRevision`, `name`, `modelAlias`, " +
+                    "`modelName`, `effort`, `brief`, `status`, `currentActivity`, `turn`, " +
+                    "`createdAt`, `updatedAt`, `result`, `error`, `changedPathsJson`, " +
+                    "`testEvidenceJson`, `listOrdinal`) " +
+                    "SELECT `id`, `projectId`, `profileId`, `profileRevision`, `name`, `modelAlias`, " +
+                    "`modelName`, `effort`, `brief`, `status`, `currentActivity`, `turn`, " +
+                    "`createdAt`, `updatedAt`, `result`, `error`, `changedPathsJson`, " +
+                    "`testEvidenceJson`, `listOrdinal` FROM `worker_cache`",
+            )
+            db.execSQL("DROP TABLE `worker_cache`")
+            db.execSQL("ALTER TABLE `worker_cache_new` RENAME TO `worker_cache`")
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_worker_cache_createdAt` " +
+                    "ON `worker_cache` (`createdAt`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_worker_cache_listOrdinal` " +
+                    "ON `worker_cache` (`listOrdinal`)",
+            )
+        }
+    }
+
+    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
 }
 
 object CollabDatabaseFactory {

@@ -154,19 +154,23 @@ func TestReadProjectFileCapsAndText(t *testing.T) {
 }
 
 func TestPairingPayloadAndRedaction(t *testing.T) {
-	view, err := buildPairingView("short-code", time.Unix(1800000000, 0).UTC(), "https://example.test:7443", "c3BraQ==", "Server")
+	view, err := buildPairingView("short-code", time.Unix(1800000000, 0).UTC(), "http://example.test:7443", "Server")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if view.Payload.V != 1 || view.Payload.Origin != "https://example.test:7443" || view.Payload.Code != "short-code" ||
-		view.Payload.SPKI != "c3BraQ==" || view.Payload.Name != "Server" {
+	if view.Payload.V != 1 || view.Payload.Origin != "http://example.test:7443" || view.Payload.Code != "short-code" ||
+		view.Payload.Name != "Server" {
 		t.Fatalf("payload = %+v", view.Payload)
 	}
 	if !strings.HasPrefix(view.QRPNGDataURL, "data:image/png;base64,") {
 		t.Fatal("missing QR PNG data URL")
 	}
-	if !strings.Contains(view.QRPayload, `"v":1`) || !strings.Contains(view.QRPayload, `"origin":"https://example.test:7443"`) {
-		t.Fatalf("qrPayload = %s", view.QRPayload)
+	wantQR := `{"v":1,"origin":"http://example.test:7443","code":"short-code","name":"Server"}`
+	if view.QRPayload != wantQR {
+		t.Fatalf("qrPayload = %s want %s", view.QRPayload, wantQR)
+	}
+	if strings.Contains(view.QRPayload, "spki") || strings.Contains(view.QRPayload, "https://") {
+		t.Fatalf("qrPayload contains stale TLS contract: %s", view.QRPayload)
 	}
 	redacted := redactString("Authorization: Bearer abc.def.ghi api_key=supersecret sk-1234567890abcdef")
 	if strings.Contains(redacted, "abc.def.ghi") || strings.Contains(redacted, "supersecret") || strings.Contains(redacted, "sk-1234567890abcdef") {

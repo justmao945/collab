@@ -94,26 +94,24 @@ class RealServerIntegrationTest {
         }
         val paired = requireNotNull(viewModel.uiState.value.pairedServer)
         assertEquals(origin, paired.origin)
+        assertTrue("real server fixture must use plain HTTP", paired.origin.startsWith("http://"))
         assertEquals(serverName, paired.serverName)
-        assertTrue(paired.spki.isNotBlank())
 
-        // Projects and profiles arrive through the authenticated TLS sync path.
+        // Projects and profiles arrive through the authenticated plaintext HTTP sync path.
         CollabTestSupport.waitFor("projects/profiles synced") {
             val state = viewModel.uiState.value
             state.projects.any { it.id == projectId } && state.profiles.any { it.id == profileId }
         }
         val stateAfterPair = viewModel.uiState.value
         val project = stateAfterPair.projects.first { it.id == projectId }
-        assertTrue("fixture project is read-write", project.allowWrite)
+        assertEquals("Fixture Project", project.name)
         val profile = stateAfterPair.profiles.first { it.id == profileId }
-        assertEquals("General", profile.name)
-        assertEquals("read_only", profile.toolPolicy)
+        assertEquals("General Worker", profile.name)
 
         val stores = app.container.stores!!
         val gateway = app.container.serverGateway
         val connection = ServerConnection(
             origin = paired.origin,
-            spki = paired.spki,
             serverName = paired.serverName,
             deviceId = paired.deviceId,
             token = paired.token,

@@ -318,8 +318,7 @@ class DirectorEngineTest {
             )
             val serverData = FakeServerDataStore(
                 paired = PairedServer(
-                    origin = "https://collab.example:8443",
-                    spki = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+                    origin = "http://collab.example:7443",
                     serverName = "Test",
                     deviceId = "device-1",
                     token = "token-1",

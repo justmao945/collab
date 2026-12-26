@@ -1,5 +1,7 @@
 package app.collab.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,11 +12,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -24,17 +27,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -47,14 +48,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.collab.AppRoute
 import app.collab.CollabUiState
 import app.collab.CollabViewModel
@@ -63,13 +69,9 @@ import app.collab.UiLogic
 import app.collab.model.ChildProfile
 import app.collab.model.DEFAULT_AGENT_PROMPT
 import app.collab.model.KIMI_CHAT_ENDPOINT
-import app.collab.model.KIMI_MODEL
 import app.collab.model.ModelInfo
 import app.collab.model.ProfileWriteRequest
 import app.collab.model.THINKING_EFFORTS
-import app.collab.model.TOOL_POLICIES
-import app.collab.model.TOOL_POLICY_READ_ONLY
-import app.collab.model.TOOL_POLICY_READ_WRITE
 import java.text.NumberFormat
 import kotlin.math.roundToInt
 
@@ -86,60 +88,49 @@ fun SettingsRootScreen(
             title = stringResource(R.string.settings_title),
             onBack = { viewModel.back() },
         )
-        Column(
+        Box(
             modifier = Modifier
-                .fillMaxSize()
-                .navigationBarsPadding()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .weight(1f)
+                .fillMaxWidth(),
         ) {
-            SettingsNavRow(
-                title = stringResource(R.string.settings_large_models),
-                onClick = { viewModel.navigate(AppRoute.LargeModels) },
-                testTag = "settings_large_models",
-            )
-            SettingsNavRow(
-                title = stringResource(R.string.settings_agent),
-                onClick = { viewModel.navigate(AppRoute.Agent) },
-                testTag = "settings_agent",
-            )
-            SettingsNavRow(
-                title = stringResource(R.string.settings_server),
-                onClick = { viewModel.navigate(AppRoute.Server) },
-                testTag = "settings_server",
-            )
-        }
-    }
-}
-
-@Composable
-private fun SettingsNavRow(
-    title: String,
-    onClick: () -> Unit,
-    testTag: String,
-) {
-    QuietCard(
-        modifier = Modifier
-            .testTag(testTag)
-            .clickable(onClick = onClick),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = "›",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .widthIn(max = 640.dp)
+                    .fillMaxSize()
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+            ) {
+                QuietCard {
+                    Column {
+                        SettingsRow(
+                            title = stringResource(R.string.settings_large_models),
+                            subtitle = stringResource(R.string.settings_large_models_summary),
+                            iconRes = R.drawable.ic_models,
+                            onClick = { viewModel.navigate(AppRoute.LargeModels) },
+                            testTag = "settings_large_models",
+                        )
+                        Hairline(Modifier.padding(start = 64.dp, end = 14.dp))
+                        SettingsRow(
+                            title = stringResource(R.string.settings_agent),
+                            subtitle = stringResource(R.string.settings_agent_summary),
+                            iconRes = R.drawable.ic_agent,
+                            onClick = { viewModel.navigate(AppRoute.Agent) },
+                            testTag = "settings_agent",
+                        )
+                        Hairline(Modifier.padding(start = 64.dp, end = 14.dp))
+                        SettingsRow(
+                            title = stringResource(R.string.settings_server),
+                            subtitle = stringResource(R.string.settings_server_summary),
+                            iconRes = R.drawable.ic_server,
+                            onClick = { viewModel.navigate(AppRoute.Server) },
+                            testTag = "settings_server",
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
         }
     }
 }
@@ -169,151 +160,206 @@ fun LargeModelsScreen(
             title = stringResource(R.string.settings_large_models_title),
             onBack = { viewModel.back() },
         )
-        Column(
+        Box(
             modifier = Modifier
-                .fillMaxSize()
-                .bottomBarAndImePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .weight(1f)
+                .fillMaxWidth(),
         ) {
-            SectionTitle(stringResource(R.string.kimi_section_title))
-            QuietCard {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.kimi_endpoint_label),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = KIMI_CHAT_ENDPOINT,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = stringResource(
-                            if (state.kimiKeyPresent) {
-                                R.string.kimi_api_key_saved_state
-                            } else {
-                                R.string.kimi_api_key_missing_state
-                            },
-                        ),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (state.kimiKeyPresent) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                    OutlinedTextField(
-                        value = keyInput,
-                        onValueChange = { keyInput = it },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("kimi_key_input"),
-                        label = { Text(stringResource(R.string.kimi_api_key_label)) },
-                        placeholder = { Text(stringResource(R.string.kimi_api_key_hint)) },
-                        singleLine = true,
-                        visualTransformation = if (reveal) {
-                            VisualTransformation.None
-                        } else {
-                            PasswordVisualTransformation()
-                        },
-                        shape = RoundedCornerShape(16.dp),
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .widthIn(max = 640.dp)
+                    .fillMaxSize()
+                    .bottomBarAndImePadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                SectionTitle(stringResource(R.string.kimi_section_title))
+                QuietCard {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        TextButton(
-                            onClick = { reveal = !reveal },
-                            modifier = Modifier.testTag("kimi_toggle_reveal"),
-                        ) {
-                            Text(
-                                stringResource(
-                                    if (reveal) R.string.kimi_hide_key else R.string.kimi_show_key,
-                                ),
-                            )
-                        }
-                        Spacer(Modifier.weight(1f))
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Button(
-                            onClick = {
-                                val clean = keyInput.trim()
-                                keyInput = clean
-                                viewModel.saveApiKey(clean)
-                            },
-                            modifier = Modifier.testTag("kimi_save_button"),
-                        ) {
-                            Text(stringResource(R.string.kimi_save_action))
-                        }
-                        OutlinedButton(
-                            onClick = { viewModel.testApiKey(keyInput) },
-                            enabled = !state.kimiTestRunning,
-                            modifier = Modifier.testTag("kimi_test_button"),
-                        ) {
-                            Text(stringResource(R.string.kimi_test_action))
-                        }
-                        TextButton(
-                            onClick = {
-                                keyInput = ""
-                                reveal = false
-                                viewModel.clearApiKey()
-                            },
-                            modifier = Modifier.testTag("kimi_clear_button"),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.kimi_clear_action),
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
-                    }
-                    if (state.kimiTestRunning) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
+                            StatusDot(
+                                color = if (state.kimiKeyPresent) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                size = 7.dp,
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = stringResource(R.string.kimi_test_running),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = stringResource(
+                                    if (state.kimiKeyPresent) {
+                                        R.string.kimi_api_key_saved_state
+                                    } else {
+                                        R.string.kimi_api_key_missing_state
+                                    },
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (state.kimiKeyPresent) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                fontWeight = FontWeight.SemiBold,
                             )
                         }
-                    } else {
-                        state.kimiTestStatus?.let { status ->
-                            BannerMessage(
-                                text = status.asString(),
-                                isError = status.resId == R.string.kimi_test_failed,
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                text = stringResource(R.string.kimi_endpoint_label),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            Text(
+                                text = KIMI_CHAT_ENDPOINT,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        OutlinedTextField(
+                            value = keyInput,
+                            onValueChange = { keyInput = it },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("kimi_key_input"),
+                            label = { Text(stringResource(R.string.kimi_api_key_label)) },
+                            placeholder = { Text(stringResource(R.string.kimi_api_key_hint)) },
+                            singleLine = true,
+                            visualTransformation = if (reveal) {
+                                VisualTransformation.None
+                            } else {
+                                PasswordVisualTransformation()
+                            },
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = { reveal = !reveal },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("kimi_toggle_reveal"),
+                                ) {
+                                    Icon(
+                                        painter = painterResource(
+                                            if (reveal) {
+                                                R.drawable.ic_visibility_off
+                                            } else {
+                                                R.drawable.ic_visibility
+                                            },
+                                        ),
+                                        contentDescription = stringResource(
+                                            if (reveal) R.string.kimi_hide_key else R.string.kimi_show_key,
+                                        ),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            },
+                            shape = CollabFieldShape,
+                            colors = collabTextFieldColors(),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CollabPrimaryButton(
+                                text = stringResource(R.string.kimi_save_action),
+                                onClick = {
+                                    val clean = keyInput.trim()
+                                    keyInput = clean
+                                    viewModel.saveApiKey(clean)
+                                },
+                                enabled = keyInput.isNotBlank(),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("kimi_save_button"),
+                            )
+                            CollabSecondaryButton(
+                                text = stringResource(R.string.kimi_test_action),
+                                onClick = { viewModel.testApiKey(keyInput) },
+                                enabled = !state.kimiTestRunning,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("kimi_test_button"),
+                            )
+                        }
+                        if (state.kimiTestRunning) {
+                            Row(
+                                modifier = Modifier.heightIn(min = 24.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(15.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = stringResource(R.string.kimi_test_running),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        } else {
+                            state.kimiTestStatus?.let { status ->
+                                BannerMessage(
+                                    text = status.asString(),
+                                    isError = status.resId != R.string.kimi_test_success,
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.CenterEnd,
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    keyInput = ""
+                                    reveal = false
+                                    viewModel.clearApiKey()
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("kimi_clear_button"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.kimi_clear_action),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.error,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            SectionTitle(stringResource(R.string.settings_models_catalog_title))
-            if (state.models.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.settings_models_catalog_empty),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                for (model in state.models) {
-                    ModelCatalogRow(model)
+                SectionTitle(stringResource(R.string.settings_models_catalog_title))
+                if (state.models.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.settings_models_catalog_empty),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                } else {
+                    QuietCard {
+                        Column {
+                            state.models.forEachIndexed { index, model ->
+                                if (index > 0) {
+                                    Hairline(Modifier.padding(horizontal = 14.dp))
+                                }
+                                ModelCatalogRow(model)
+                            }
+                        }
+                    }
                 }
+                Spacer(Modifier.height(8.dp))
             }
-            Spacer(Modifier.height(8.dp))
         }
     }
 }
@@ -324,30 +370,35 @@ private fun ModelCatalogRow(model: ModelInfo) {
     val defaultEffort = model.defaultEffort?.takeIf { it.isNotBlank() }?.let {
         " · " + stringResource(R.string.settings_models_default, effortLabel(it))
     }.orEmpty()
-    QuietCard(modifier = Modifier.testTag("model_row_${model.alias}")) {
-        Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            Text(
-                text = model.name.ifBlank { model.alias },
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = "${model.alias} · ${model.provider} · ${model.modelId}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = stringResource(R.string.settings_models_efforts, efforts) + defaultEffort,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .testTag("model_row_${model.alias}"),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Text(
+            text = model.name.ifBlank { model.alias },
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = "${model.alias} · ${model.provider} · ${model.modelId}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = stringResource(R.string.settings_models_efforts, efforts) + defaultEffort,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -361,6 +412,7 @@ fun AgentSettingsScreen(
     var thresholdPercent by rememberSaveable {
         mutableIntStateOf(state.agentSettings.contextThresholdPercent)
     }
+    var promptExpanded by rememberSaveable { mutableStateOf(false) }
     var showResetConfirm by rememberSaveable { mutableStateOf(false) }
 
     Column(
@@ -372,124 +424,189 @@ fun AgentSettingsScreen(
             title = stringResource(R.string.settings_agent_title),
             onBack = { viewModel.back() },
         )
-        Column(
+        Box(
             modifier = Modifier
-                .fillMaxSize()
-                .bottomBarAndImePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .weight(1f)
+                .fillMaxWidth(),
         ) {
-            OutlinedTextField(
-                value = prompt,
-                onValueChange = { prompt = it },
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("agent_prompt_input"),
-                label = { Text(stringResource(R.string.agent_prompt_label)) },
-                minLines = 5,
-                maxLines = 12,
-                shape = RoundedCornerShape(16.dp),
-            )
-            QuietCard {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.agent_model_label),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = stringResource(R.string.agent_model_fixed),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-            }
-            Text(
-                text = stringResource(R.string.agent_effort_label),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (option in THINKING_EFFORTS) {
-                    FilterChip(
-                        selected = effort == option,
-                        onClick = { effort = option },
-                        label = { Text(effortLabel(option)) },
-                        modifier = Modifier.testTag("agent_effort_$option"),
-                    )
-                }
-            }
-            val tokens = state.agentSettings.copy(contextThresholdPercent = thresholdPercent).thresholdTokens
-            Text(
-                text = stringResource(
-                    R.string.agent_threshold_label,
-                    thresholdPercent,
-                    NumberFormat.getIntegerInstance().format(tokens),
-                ),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Slider(
-                value = thresholdPercent.toFloat(),
-                onValueChange = {
-                    thresholdPercent = it.roundToInt().coerceIn(10, 95)
-                },
-                valueRange = 10f..95f,
-                steps = 84,
-                modifier = Modifier.testTag("agent_threshold_slider"),
-            )
-            Button(
-                onClick = {
-                    val cleanPrompt = prompt.trim().ifBlank { DEFAULT_AGENT_PROMPT }
-                    prompt = cleanPrompt
-                    viewModel.saveAgentSettings(cleanPrompt, effort, thresholdPercent)
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("agent_save_button"),
+                    .align(Alignment.TopCenter)
+                    .widthIn(max = 640.dp)
+                    .fillMaxSize()
+                    .bottomBarAndImePadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(stringResource(R.string.agent_save_action))
-            }
-            QuietCard(
-                modifier = Modifier
-                    .testTag("settings_child_agents_row")
-                    .clickable { viewModel.navigate(AppRoute.ChildAgents) },
-            ) {
-                Row(
+                QuietCard {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.agent_prompt_label),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = { promptExpanded = !promptExpanded },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("agent_prompt_toggle"),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        if (promptExpanded) {
+                                            R.string.agent_prompt_done
+                                        } else {
+                                            R.string.agent_prompt_edit
+                                        },
+                                    ),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                        if (promptExpanded) {
+                            OutlinedTextField(
+                                value = prompt,
+                                onValueChange = { prompt = it },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp)
+                                    .heightIn(min = 176.dp, max = 340.dp)
+                                    .testTag("agent_prompt_input"),
+                                label = { Text(stringResource(R.string.agent_prompt_label)) },
+                                minLines = 6,
+                                maxLines = 12,
+                                shape = CollabFieldShape,
+                                colors = collabTextFieldColors(),
+                            )
+                        } else {
+                            Text(
+                                text = prompt.ifBlank { stringResource(R.string.agent_prompt_label) },
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontSize = 14.sp,
+                                lineHeight = 21.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 2.dp, end = 2.dp, bottom = 10.dp)
+                                    .testTag("agent_prompt_preview"),
+                            )
+                        }
+                    }
+                }
+
+                QuietCard {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.agent_model_label),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = stringResource(R.string.agent_model_fixed),
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontSize = 15.sp,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+                }
+
+                SectionTitle(stringResource(R.string.agent_effort_label))
+                SegmentedChoice(
+                    options = THINKING_EFFORTS.map { option -> option to effortLabel(option) },
+                    selected = effort,
+                    onSelect = { effort = it },
+                    tagPrefix = "agent_effort",
+                )
+
+                QuietCard {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        val tokens = state.agentSettings
+                            .copy(contextThresholdPercent = thresholdPercent)
+                            .thresholdTokens
+                        Text(
+                            text = stringResource(
+                                R.string.agent_threshold_label,
+                                thresholdPercent,
+                                NumberFormat.getIntegerInstance().format(tokens),
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontSize = 14.sp,
+                            lineHeight = 21.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        CollabSlider(
+                            value = thresholdPercent.toFloat(),
+                            onValueChange = {
+                                thresholdPercent = it.roundToInt().coerceIn(10, 95)
+                            },
+                            valueRange = 10f..95f,
+                            modifier = Modifier.testTag("agent_threshold_slider"),
+                        )
+                    }
+                }
+
+                CollabPrimaryButton(
+                    text = stringResource(R.string.agent_save_action),
+                    onClick = {
+                        val cleanPrompt = prompt.trim().ifBlank { DEFAULT_AGENT_PROMPT }
+                        prompt = cleanPrompt
+                        promptExpanded = false
+                        viewModel.saveAgentSettings(cleanPrompt, effort, thresholdPercent)
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(R.string.settings_agent_child_agents),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = "›",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        .testTag("agent_save_button"),
+                )
+
+                QuietCard {
+                    SettingsRow(
+                        title = stringResource(R.string.settings_agent_child_agents),
+                        subtitle = stringResource(R.string.settings_child_agents_summary),
+                        iconRes = R.drawable.ic_children,
+                        onClick = { viewModel.navigate(AppRoute.ChildAgents) },
+                        testTag = "settings_child_agents_row",
                     )
                 }
-            }
-            OutlinedButton(
-                onClick = { showResetConfirm = true },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("agent_reset_context_button"),
-            ) {
-                Text(
+
+                Hairline(Modifier.padding(horizontal = 4.dp))
+                CollabSecondaryButton(
                     text = stringResource(R.string.agent_reset_context_action),
-                    color = MaterialTheme.colorScheme.error,
+                    onClick = { showResetConfirm = true },
+                    destructive = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("agent_reset_context_button"),
                 )
+                Spacer(Modifier.height(8.dp))
             }
-            Spacer(Modifier.height(8.dp))
         }
     }
 
@@ -538,7 +655,9 @@ fun ChildAgentsScreen(
             actions = {
                 IconButton(
                     onClick = { viewModel.syncNow() },
-                    modifier = Modifier.testTag("child_agents_refresh"),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("child_agents_refresh"),
                 ) {
                     Icon(
                         imageVector = Icons.Default.Refresh,
@@ -546,52 +665,85 @@ fun ChildAgentsScreen(
                         tint = MaterialTheme.colorScheme.onBackground,
                     )
                 }
+                val addEnabled = state.pairedServer != null
                 IconButton(
                     onClick = { viewModel.navigate(AppRoute.ChildProfileEdit(null)) },
-                    enabled = state.pairedServer != null,
-                    modifier = Modifier.testTag("child_agents_new"),
+                    enabled = addEnabled,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("child_agents_new"),
                 ) {
                     Icon(
                         imageVector = Icons.Default.Add,
                         contentDescription = stringResource(R.string.child_agents_new),
-                        tint = MaterialTheme.colorScheme.onBackground,
+                        tint = if (addEnabled) {
+                            MaterialTheme.colorScheme.onBackground
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                        },
                     )
                 }
             },
         )
         if (state.pairedServer == null) {
-            Text(
+            BannerMessage(
                 text = stringResource(R.string.child_agents_unpaired),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+                isError = false,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 4.dp),
             )
         }
-        if (profiles.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = stringResource(R.string.child_agents_empty),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding(),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                items(items = profiles, key = { it.id }) { profile ->
-                    ChildProfileRow(
-                        profile = profile,
-                        state = state,
-                        onClick = { viewModel.navigate(AppRoute.ChildProfileEdit(profile.id)) },
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+        ) {
+            if (profiles.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .widthIn(max = 320.dp)
+                        .padding(horizontal = 32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_children),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(25.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = stringResource(R.string.child_agents_empty),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
                     )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .widthIn(max = 720.dp)
+                        .fillMaxSize()
+                        .navigationBarsPadding(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(items = profiles, key = { it.id }) { profile ->
+                        ChildProfileRow(
+                            profile = profile,
+                            state = state,
+                            onClick = { viewModel.navigate(AppRoute.ChildProfileEdit(profile.id)) },
+                        )
+                    }
                 }
             }
         }
@@ -614,48 +766,74 @@ private fun ChildProfileRow(
     QuietCard(
         modifier = Modifier
             .testTag("profile_row_${profile.id}")
-            .clickable(onClick = onClick),
+            .clickable(role = Role.Button, onClick = onClick),
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+                .heightIn(min = 64.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = profile.name,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = stringResource(R.string.child_profile_revision, profile.revision),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_children),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(19.dp),
                 )
             }
-            Text(
-                text = stringResource(R.string.worker_model_label, modelEffort),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (profile.intendedUse.isNotBlank()) {
+            Spacer(Modifier.width(12.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = profile.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.child_profile_revision, profile.revision),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Text(
-                    text = profile.intendedUse,
+                    text = stringResource(R.string.worker_model_label, modelEffort),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (profile.intendedUse.isNotBlank()) {
+                    Text(
+                        text = profile.intendedUse,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-            Text(
-                text = toolPolicyLabel(profile.toolPolicy),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                painter = painterResource(R.drawable.ic_chevron_right),
+                contentDescription = null,
+                tint = LocalCollabColors.current.chevron,
+                modifier = Modifier.size(18.dp),
             )
         }
     }
@@ -674,23 +852,24 @@ fun ChildProfileEditScreen(
     var prompt by rememberSaveable(profileId) { mutableStateOf("") }
     var modelAlias by rememberSaveable(profileId) { mutableStateOf("") }
     var effort by rememberSaveable(profileId) { mutableStateOf("") }
-    var toolPolicy by rememberSaveable(profileId) { mutableStateOf(TOOL_POLICY_READ_ONLY) }
-    var defaultProjectId by rememberSaveable(profileId) { mutableStateOf("") }
     var revision by rememberSaveable(profileId) { mutableStateOf<Int?>(null) }
     var validationError by rememberSaveable(profileId) { mutableStateOf(false) }
     var showArchiveConfirm by rememberSaveable(profileId) { mutableStateOf(false) }
 
     LaunchedEffect(profileId, profile?.revision) {
-        if (!initialized && profile != null) {
+        if (profile == null) return@LaunchedEffect
+        if (!initialized) {
             name = profile.name
             intendedUse = profile.intendedUse
             prompt = profile.prompt
             modelAlias = profile.modelAlias
             effort = profile.effort
-            toolPolicy = profile.toolPolicy.takeIf { it in TOOL_POLICIES } ?: TOOL_POLICY_READ_ONLY
-            defaultProjectId = profile.defaultProjectId.orEmpty()
             revision = profile.revision
             initialized = true
+        } else if (revision != profile.revision) {
+            // After a revision conflict the store syncs the latest profile; adopt the fresh
+            // revision without discarding the user's unsaved fields.
+            revision = profile.revision
         }
     }
 
@@ -714,7 +893,11 @@ fun ChildProfileEditScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center,
             ) {
-                CircularProgressIndicator()
+                CircularProgressIndicator(
+                    modifier = Modifier.size(24.dp),
+                    strokeWidth = 2.4.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                )
             }
         } else {
             val selectedModel = state.models.firstOrNull { it.alias == modelAlias }
@@ -729,170 +912,153 @@ fun ChildProfileEditScreen(
                     effortLabel(option)
                 }
             }
-            val projectOptions = listOf("" to stringResource(R.string.child_profile_none)) +
-                state.projects.map { it.id to it.name }
-            Column(
+            Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .bottomBarAndImePadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .weight(1f)
+                    .fillMaxWidth(),
             ) {
-                if (profileId != null && profile != null) {
-                    Text(
-                        text = stringResource(R.string.child_profile_revision, profile.revision),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = {
-                        name = it
-                        validationError = false
-                    },
+                Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("profile_name_input"),
-                    label = { Text(stringResource(R.string.child_profile_name_label)) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                )
-                OutlinedTextField(
-                    value = intendedUse,
-                    onValueChange = { intendedUse = it },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("profile_intended_use_input"),
-                    label = { Text(stringResource(R.string.child_profile_intended_use_label)) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                )
-                OutlinedTextField(
-                    value = prompt,
-                    onValueChange = {
-                        prompt = it
-                        validationError = false
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("profile_prompt_input"),
-                    label = { Text(stringResource(R.string.child_profile_prompt_label)) },
-                    minLines = 4,
-                    maxLines = 10,
-                    shape = RoundedCornerShape(16.dp),
-                )
-                if (state.models.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.child_profile_model_unavailable),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-                DropdownField(
-                    label = stringResource(R.string.child_profile_model_label),
-                    value = modelOptions.firstOrNull { it.first == modelAlias }?.second
-                        ?: modelAlias.ifBlank { stringResource(R.string.worker_none) },
-                    options = modelOptions,
-                    onSelect = { alias ->
-                        modelAlias = alias
-                        val newModel = state.models.firstOrNull { it.alias == alias }
-                        val options = UiLogic.profileEffortOptions(newModel, effort)
-                        if (effort !in options) effort = ""
-                        validationError = false
-                    },
-                    enabled = modelOptions.isNotEmpty(),
-                    testTag = "profile_model_field",
-                )
-                DropdownField(
-                    label = stringResource(R.string.child_profile_effort_label),
-                    value = if (effort.isBlank()) {
-                        stringResource(R.string.effort_default)
-                    } else {
-                        effortLabel(effort)
-                    },
-                    options = effortMenuOptions,
-                    onSelect = { effort = it },
-                    enabled = effortMenuOptions.isNotEmpty(),
-                    testTag = "profile_effort_field",
-                )
-                Text(
-                    text = stringResource(R.string.child_profile_tool_policy_label),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (policy in TOOL_POLICIES) {
-                        FilterChip(
-                            selected = toolPolicy == policy,
-                            onClick = { toolPolicy = policy },
-                            label = { Text(toolPolicyLabel(policy)) },
-                            modifier = Modifier.testTag("profile_tool_$policy"),
+                        .align(Alignment.TopCenter)
+                        .widthIn(max = 640.dp)
+                        .fillMaxSize()
+                        .bottomBarAndImePadding()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    val shownRevision = revision ?: profile?.revision
+                    if (profileId != null && shownRevision != null) {
+                        Text(
+                            text = stringResource(R.string.child_profile_revision, shownRevision),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp),
                         )
                     }
-                }
-                DropdownField(
-                    label = stringResource(R.string.child_profile_default_project_label),
-                    value = projectOptions.firstOrNull { it.first == defaultProjectId }?.second
-                        ?: stringResource(R.string.child_profile_none),
-                    options = projectOptions,
-                    onSelect = { defaultProjectId = it },
-                    enabled = state.projects.isNotEmpty(),
-                    testTag = "profile_default_project_field",
-                )
-                if (validationError) {
-                    BannerMessage(
-                        text = stringResource(R.string.child_profile_required),
-                        isError = true,
-                    )
-                }
-                Button(
-                    onClick = {
-                        val cleanName = name.trim()
-                        val cleanPrompt = prompt.trim()
-                        if (cleanName.isEmpty() || cleanPrompt.isEmpty() || modelAlias.isBlank()) {
-                            validationError = true
-                        } else {
-                            viewModel.saveProfile(
-                                profileId = profileId,
-                                draft = ProfileWriteRequest(
-                                    id = profileId,
-                                    slug = profile?.slug,
-                                    name = cleanName,
-                                    intendedUse = intendedUse.trim(),
-                                    prompt = cleanPrompt,
-                                    modelAlias = modelAlias,
-                                    effort = effort.trim(),
-                                    toolPolicy = toolPolicy,
-                                    defaultProjectId = defaultProjectId.takeIf { it.isNotBlank() },
-                                    revision = revision,
-                                ),
-                            ) {
-                                viewModel.navigate(AppRoute.ChildAgents)
-                            }
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("profile_save_button"),
-                ) {
-                    Text(stringResource(R.string.child_profile_save_action))
-                }
-                if (profileId != null && profile != null) {
-                    OutlinedButton(
-                        onClick = { showArchiveConfirm = true },
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = {
+                            name = it
+                            validationError = false
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("profile_archive_button"),
-                    ) {
+                            .testTag("profile_name_input"),
+                        label = { Text(stringResource(R.string.child_profile_name_label)) },
+                        singleLine = true,
+                        shape = CollabFieldShape,
+                        colors = collabTextFieldColors(),
+                    )
+                    OutlinedTextField(
+                        value = intendedUse,
+                        onValueChange = { intendedUse = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_intended_use_input"),
+                        label = { Text(stringResource(R.string.child_profile_intended_use_label)) },
+                        singleLine = true,
+                        shape = CollabFieldShape,
+                        colors = collabTextFieldColors(),
+                    )
+                    OutlinedTextField(
+                        value = prompt,
+                        onValueChange = {
+                            prompt = it
+                            validationError = false
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 112.dp, max = 190.dp)
+                            .testTag("profile_prompt_input"),
+                        label = { Text(stringResource(R.string.child_profile_prompt_label)) },
+                        minLines = 3,
+                        maxLines = 6,
+                        shape = CollabFieldShape,
+                        colors = collabTextFieldColors(),
+                    )
+                    if (state.models.isEmpty()) {
                         Text(
-                            text = stringResource(R.string.child_profile_archive_action),
-                            color = MaterialTheme.colorScheme.error,
+                            text = stringResource(R.string.child_profile_model_unavailable),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp),
                         )
                     }
+                    DropdownField(
+                        label = stringResource(R.string.child_profile_model_label),
+                        value = modelOptions.firstOrNull { it.first == modelAlias }?.second
+                            ?: modelAlias.ifBlank { stringResource(R.string.worker_none) },
+                        options = modelOptions,
+                        onSelect = { alias ->
+                            modelAlias = alias
+                            val newModel = state.models.firstOrNull { it.alias == alias }
+                            val options = UiLogic.profileEffortOptions(newModel, effort)
+                            if (effort !in options) effort = ""
+                            validationError = false
+                        },
+                        enabled = modelOptions.isNotEmpty(),
+                        testTag = "profile_model_field",
+                    )
+                    DropdownField(
+                        label = stringResource(R.string.child_profile_effort_label),
+                        value = if (effort.isBlank()) {
+                            stringResource(R.string.effort_default)
+                        } else {
+                            effortLabel(effort)
+                        },
+                        options = effortMenuOptions,
+                        onSelect = { effort = it },
+                        enabled = effortMenuOptions.isNotEmpty(),
+                        testTag = "profile_effort_field",
+                    )
+                    if (validationError) {
+                        BannerMessage(
+                            text = stringResource(R.string.child_profile_required),
+                            isError = true,
+                        )
+                    }
+                    CollabPrimaryButton(
+                        text = stringResource(R.string.child_profile_save_action),
+                        onClick = {
+                            val cleanName = name.trim()
+                            val cleanPrompt = prompt.trim()
+                            if (cleanName.isEmpty() || cleanPrompt.isEmpty() || modelAlias.isBlank()) {
+                                validationError = true
+                            } else {
+                                viewModel.saveProfile(
+                                    profileId = profileId,
+                                    draft = ProfileWriteRequest(
+                                        id = profileId,
+                                        slug = profile?.slug,
+                                        name = cleanName,
+                                        intendedUse = intendedUse.trim(),
+                                        prompt = cleanPrompt,
+                                        modelAlias = modelAlias,
+                                        effort = effort.trim(),
+                                        revision = revision,
+                                    ),
+                                ) {
+                                    viewModel.navigate(AppRoute.ChildAgents)
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_save_button"),
+                    )
+                    if (profileId != null && profile != null) {
+                        CollabSecondaryButton(
+                            text = stringResource(R.string.child_profile_archive_action),
+                            onClick = { showArchiveConfirm = true },
+                            destructive = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("profile_archive_button"),
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
                 }
-                Spacer(Modifier.height(8.dp))
             }
         }
     }
@@ -944,35 +1110,76 @@ private fun DropdownField(
             enabled = enabled,
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 58.dp)
                 .testTag(testTag),
-            shape = RoundedCornerShape(16.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            shape = CollabFieldShape,
+            border = BorderStroke(
+                1.dp,
+                if (enabled) {
+                    LocalCollabColors.current.cardBorder
+                } else {
+                    LocalCollabColors.current.cardBorder.copy(alpha = 0.55f)
+                },
+            ),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            ),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
         ) {
-            Column(
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = value,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = value,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontSize = 14.5.sp,
+                        color = if (enabled) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Icon(
+                    painter = painterResource(R.drawable.ic_chevron_down),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(14.dp),
         ) {
             for ((key, text) in options) {
                 DropdownMenuItem(
-                    text = { Text(text) },
+                    text = {
+                        Text(
+                            text = text,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontSize = 14.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    },
                     onClick = {
                         expanded = false
                         onSelect(key)
@@ -1001,115 +1208,173 @@ fun ServerSettingsScreen(
             title = stringResource(R.string.server_title),
             onBack = { viewModel.back() },
         )
-        Column(
+        Box(
             modifier = Modifier
-                .fillMaxSize()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .weight(1f)
+                .fillMaxWidth(),
         ) {
-            QuietCard {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.server_status_label),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = stringResource(
-                            if (paired == null) R.string.server_not_paired else R.string.server_paired,
-                        ),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (paired == null) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.primary
-                        },
-                    )
-                    if (paired != null) {
-                        Text(
-                            text = stringResource(R.string.server_name_label, paired.serverName),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = stringResource(R.string.server_origin_label, paired.origin),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = stringResource(R.string.server_device_label, paired.deviceId),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = stringResource(
-                                R.string.server_cursor_label,
-                                state.syncCursor.epoch ?: "—",
-                                state.syncCursor.lastSeq,
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        val syncStateText = when {
-                            syncStatus.usingWebSocket -> stringResource(R.string.server_sync_state_websocket)
-                            syncStatus.connected -> stringResource(R.string.server_sync_state_polling)
-                            else -> stringResource(R.string.server_sync_state_offline)
-                        }
-                        Text(
-                            text = syncStateText,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (syncStatus.connected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        )
-                        syncStatus.lastError?.takeIf { it.isNotBlank() }?.let { error ->
-                            BannerMessage(
-                                text = stringResource(R.string.server_sync_error, error.take(200)),
-                                isError = true,
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .widthIn(max = 640.dp)
+                    .fillMaxSize()
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                QuietCard {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            StatusDot(
+                                color = if (paired == null) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                                size = 8.dp,
                             )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.server_status_label),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = stringResource(
+                                    if (paired == null) {
+                                        R.string.server_not_paired
+                                    } else {
+                                        R.string.server_paired
+                                    },
+                                ),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (paired == null) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                            )
+                        }
+                        if (paired == null && state.pairingResetRequired) {
+                            BannerMessage(
+                                text = stringResource(R.string.server_pairing_reset_notice),
+                                isError = true,
+                                modifier = Modifier.testTag("server_pairing_reset_notice"),
+                            )
+                        }
+                        if (paired == null) {
+                            Text(
+                                text = stringResource(R.string.server_unpaired_hint),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                        } else {
+                            Hairline(Modifier.padding(vertical = 4.dp))
+                            ServerInfoLine(
+                                text = stringResource(R.string.server_name_label, paired.serverName),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 3,
+                            )
+                            ServerInfoLine(
+                                text = stringResource(R.string.server_origin_label, paired.origin),
+                                maxLines = 3,
+                            )
+                            ServerInfoLine(
+                                text = stringResource(R.string.server_device_label, paired.deviceId),
+                                maxLines = 2,
+                            )
+                            ServerInfoLine(
+                                text = stringResource(
+                                    R.string.server_cursor_label,
+                                    state.syncCursor.epoch ?: "—",
+                                    state.syncCursor.lastSeq,
+                                ),
+                                maxLines = 2,
+                            )
+                            Hairline(Modifier.padding(vertical = 4.dp))
+                            val syncStateText = when {
+                                syncStatus.usingWebSocket -> stringResource(
+                                    R.string.server_sync_state_websocket,
+                                )
+                                syncStatus.connected -> stringResource(
+                                    R.string.server_sync_state_polling,
+                                )
+                                else -> stringResource(R.string.server_sync_state_offline)
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                StatusDot(
+                                    color = if (syncStatus.connected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    size = 6.dp,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = syncStateText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (syncStatus.connected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                            syncStatus.lastError?.takeIf { it.isNotBlank() }?.let { error ->
+                                BannerMessage(
+                                    text = stringResource(R.string.server_sync_error, error.take(200)),
+                                    isError = true,
+                                )
+                            }
                         }
                     }
                 }
-            }
-            Button(
-                onClick = { viewModel.navigate(AppRoute.PairScanner) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("server_pair_button"),
-            ) {
-                Text(stringResource(R.string.server_pair_action))
-            }
-            if (paired != null) {
-                OutlinedButton(
-                    onClick = { viewModel.syncNow() },
-                    enabled = !syncStatus.syncing,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("server_sync_button"),
-                ) {
-                    Text(stringResource(R.string.server_sync_now_action))
-                }
-                OutlinedButton(
-                    onClick = { showRevokeConfirm = true },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("server_revoke_button"),
-                ) {
-                    Text(
+
+                if (paired == null) {
+                    CollabPrimaryButton(
+                        text = stringResource(R.string.server_pair_action),
+                        onClick = { viewModel.navigate(AppRoute.PairScanner) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("server_pair_button"),
+                    )
+                } else {
+                    CollabPrimaryButton(
+                        text = stringResource(R.string.server_sync_now_action),
+                        onClick = { viewModel.syncNow() },
+                        enabled = !syncStatus.syncing,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("server_sync_button"),
+                    )
+                    CollabSecondaryButton(
+                        text = stringResource(R.string.server_pair_action),
+                        onClick = { viewModel.navigate(AppRoute.PairScanner) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("server_pair_button"),
+                    )
+                    Hairline(Modifier.padding(vertical = 4.dp))
+                    CollabSecondaryButton(
                         text = stringResource(R.string.server_revoke_action),
-                        color = MaterialTheme.colorScheme.error,
+                        onClick = { showRevokeConfirm = true },
+                        destructive = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("server_revoke_button"),
                     )
                 }
+                Spacer(Modifier.height(8.dp))
             }
-            Spacer(Modifier.height(8.dp))
         }
     }
 
@@ -1142,6 +1407,23 @@ fun ServerSettingsScreen(
 }
 
 @Composable
+private fun ServerInfoLine(
+    text: String,
+    color: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    maxLines: Int = 2,
+) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        fontSize = 12.5.sp,
+        lineHeight = 19.sp,
+        color = color,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
 fun effortLabel(effort: String): String {
     val res = when (effort) {
         "low" -> R.string.effort_low
@@ -1150,11 +1432,4 @@ fun effortLabel(effort: String): String {
         else -> null
     }
     return if (res != null) stringResource(res) else effort
-}
-
-@Composable
-fun toolPolicyLabel(policy: String): String = when (policy) {
-    TOOL_POLICY_READ_WRITE -> stringResource(R.string.tool_policy_read_write)
-    TOOL_POLICY_READ_ONLY -> stringResource(R.string.tool_policy_read_only)
-    else -> policy
 }

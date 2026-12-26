@@ -23,6 +23,7 @@ import app.collab.net.EventSocketListener
 import app.collab.net.KimiGateway
 import app.collab.net.QrPayload
 import app.collab.net.ServerConnection
+import app.collab.net.ServerException
 import app.collab.net.ServerGateway
 import app.collab.net.ServerTransportException
 import java.util.Collections
@@ -35,8 +36,7 @@ import org.junit.Assert.assertTrue
 
 object CollabTestSupport {
     const val PACKAGE_NAME = "app.collab"
-    const val TEST_SPKI = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
-    const val TEST_ORIGIN = "https://collab.example:8443"
+    const val TEST_ORIGIN = "http://10.0.2.2:7443"
     const val TEST_DEVICE_ID = "device-ui"
     const val TEST_TOKEN = "token-ui"
 
@@ -86,7 +86,6 @@ object CollabTestSupport {
 
     fun pairedServer(): PairedServer = PairedServer(
         origin = TEST_ORIGIN,
-        spki = TEST_SPKI,
         serverName = "Test Server",
         deviceId = TEST_DEVICE_ID,
         token = TEST_TOKEN,
@@ -176,6 +175,9 @@ class FakeUiServerGateway : ServerGateway {
     var abortFailuresRemaining: Int = 0
 
     @Volatile
+    var profileConflictsRemaining: Int = 0
+
+    @Volatile
     var projects: List<ProjectInfo> = emptyList()
 
     @Volatile
@@ -189,7 +191,7 @@ class FakeUiServerGateway : ServerGateway {
 
     override suspend fun pair(qr: QrPayload, deviceName: String): ServerConnection {
         calls += "pair"
-        return ServerConnection(qr.origin, qr.spki, qr.name ?: "Test", "device-ui", "token-ui")
+        return ServerConnection(qr.origin, qr.name ?: "Test", "device-ui", "token-ui")
     }
 
     override suspend fun getProjects(connection: ServerConnection): List<ProjectInfo> {
@@ -229,8 +231,6 @@ class FakeUiServerGateway : ServerGateway {
             prompt = draft.prompt,
             modelAlias = draft.modelAlias,
             effort = draft.effort,
-            toolPolicy = draft.toolPolicy,
-            defaultProjectId = draft.defaultProjectId,
             revision = 1,
         )
         profiles = profiles + created
@@ -245,14 +245,21 @@ class FakeUiServerGateway : ServerGateway {
         profileWrites += draft
         calls += "updateProfile:$id:${draft.revision}"
         val existing = profiles.firstOrNull { it.id == id }
+        if (profileConflictsRemaining > 0) {
+            profileConflictsRemaining--
+            if (existing != null) {
+                profiles = profiles.map {
+                    if (it.id == id) it.copy(revision = it.revision + 1) else it
+                }
+            }
+            throw ServerException(409, "revision_conflict", "Profile revision changed")
+        }
         val updated = (existing ?: ChildProfile(id = id)).copy(
             name = draft.name,
             intendedUse = draft.intendedUse,
             prompt = draft.prompt,
             modelAlias = draft.modelAlias,
             effort = draft.effort,
-            toolPolicy = draft.toolPolicy,
-            defaultProjectId = draft.defaultProjectId,
             revision = (draft.revision ?: 0) + 1,
         )
         profiles = profiles.map { if (it.id == id) updated else it }

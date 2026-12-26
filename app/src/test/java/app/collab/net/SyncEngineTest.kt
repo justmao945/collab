@@ -24,7 +24,7 @@ class SyncEngineTest {
             """{"type":"snapshot","epoch":"e1","headSeq":4,"reset":true,"snapshot":{""" +
                 """"projects":[{"id":"p1","name":"Proj","allowWrite":true}],""" +
                 """"models":[{"alias":"kimi","name":"Kimi K2","provider":"kimi","modelId":"k2","efforts":["low","high"],"defaultEffort":"low"}],""" +
-                """"profiles":[{"id":"prof1","slug":"builder","name":"Builder","intendedUse":"code","prompt":"p","modelAlias":"kimi","effort":"","toolPolicy":"read_write","defaultProjectId":"p1","revision":2,"archived":false}],""" +
+                """"profiles":[{"id":"prof1","slug":"builder","name":"Builder","intendedUse":"code","prompt":"p","modelAlias":"kimi","effort":"","revision":2,"archived":false}],""" +
                 """"workers":[${workerJson("w1", status = "idle", createdAt = "2026-12-26T00:00:00Z", updatedAt = "2026-12-26T00:00:01Z")}]}}""",
         ) as JsonObject
         val parsed = SyncPayloadParser.parse(snapshotFrame) as ParsedSyncPayload.Snapshot
@@ -308,6 +308,6 @@ class SyncEngineTest {
         error: String = "",
         turn: Int = 2,
     ): String {
-        return """{"id":"$id","projectId":"p1","profileId":"prof1","profileRevision":1,"name":"Builder","modelAlias":"kimi","modelName":"Kimi K2","effort":"high","toolPolicy":"read_write","brief":"Build it","status":"$status","currentActivity":"working","turn":$turn,"createdAt":"$createdAt","updatedAt":"$updatedAt","result":"$result","error":"$error","changedPaths":["a/b.kt"],"testEvidence":["unit"]}"""
+        return """{"id":"$id","projectId":"p1","profileId":"prof1","profileRevision":1,"name":"Builder","modelAlias":"kimi","modelName":"Kimi K2","effort":"high","brief":"Build it","status":"$status","currentActivity":"working","turn":$turn,"createdAt":"$createdAt","updatedAt":"$updatedAt","result":"$result","error":"$error","changedPaths":["a/b.kt"],"testEvidence":["unit"]}"""
     }
 }

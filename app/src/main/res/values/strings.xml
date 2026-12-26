@@ -22,6 +22,9 @@
     <string name="message_error_generic">Something went wrong.</string>
     <string name="message_stopped">Stopped</string>
     <string name="task_card_title">Task</string>
+    <string name="agent_reasoning_label">Thought process</string>
+    <string name="agent_reasoning_show">Show thought process</string>
+    <string name="agent_reasoning_hide">Hide thought process</string>
 
     <string name="task_cancel_dialog_title">Cancel worker?</string>
     <string name="task_cancel_dialog_worker">Worker: %1$s</string>
@@ -31,12 +34,17 @@
     <string name="function_tasks">Tasks</string>
     <string name="function_documents">Documents</string>
     <string name="function_settings">Settings</string>
-    <string name="function_badge_description">%1$d running tasks</string>
+    <string name="function_badge_description">Running tasks: %1$d</string>
 
     <string name="error_no_api_key">Add a Kimi Code API key in Settings to chat with Super Agent.</string>
     <string name="error_not_paired">Pair a collab server in Settings first.</string>
     <string name="error_request_failed">Request failed: %1$s</string>
     <string name="error_not_found">Item not found.</string>
+    <string name="error_message_too_long">Message is too long.</string>
+    <string name="error_document_title_too_long">Document title is too long.</string>
+    <string name="error_document_content_too_large">Document content is too large.</string>
+    <string name="error_todo_too_long">To-do text is too long.</string>
+    <string name="error_unsupported_effort">Unsupported thinking effort.</string>
 
     <string name="database_error_title">Cannot open encrypted local data</string>
     <string name="database_error_message">The encrypted collab database could not be unlocked. It was not opened in plaintext. Reset native collab data on this device to continue; chat history, documents, to-dos, profiles and pairing will be erased.</string>
@@ -90,6 +98,7 @@
     <string name="worker_updated_label">Updated: %1$s</string>
     <string name="worker_none">—</string>
     <string name="worker_unpaired_hint">Pair a server in Settings to manage workers.</string>
+    <string name="server_unpaired_hint">Pair a server to sync projects, models and workers.</string>
 
     <string name="documents_title">Documents</string>
     <string name="documents_new">New document</string>
@@ -120,11 +129,15 @@
 
     <string name="settings_title">Settings</string>
     <string name="settings_large_models">Large models</string>
+    <string name="settings_large_models_summary">Kimi Code key and model catalog</string>
     <string name="settings_agent">Agent</string>
+    <string name="settings_agent_summary">Prompt, thinking and context</string>
     <string name="settings_server">Server</string>
+    <string name="settings_server_summary">Pairing and sync status</string>
     <string name="settings_large_models_title">Large models</string>
     <string name="settings_agent_title">Agent</string>
     <string name="settings_agent_child_agents">Child agents</string>
+    <string name="settings_child_agents_summary">Profiles for delegated workers</string>
     <string name="settings_models_catalog_title">Available models</string>
     <string name="settings_models_catalog_empty">Pair a server to load the model catalog.</string>
     <string name="settings_models_efforts">Efforts: %1$s</string>
@@ -143,9 +156,13 @@
     <string name="kimi_test_running">Testing…</string>
     <string name="kimi_key_saved">API key saved on this device.</string>
     <string name="kimi_key_cleared">API key cleared.</string>
+    <string name="kimi_key_required">Enter an API key first.</string>
     <string name="kimi_test_success">Connection succeeded.</string>
     <string name="kimi_test_failed">Connection test failed: %1$s</string>
+    <string name="kimi_test_no_key">Enter or save an API key first.</string>
     <string name="agent_prompt_label">Super Agent prompt</string>
+    <string name="agent_prompt_edit">Edit</string>
+    <string name="agent_prompt_done">Done</string>
     <string name="agent_model_label">Model</string>
     <string name="agent_model_fixed">k3.1-pro (fixed)</string>
     <string name="agent_effort_label">Thinking</string>
@@ -174,11 +191,6 @@
     <string name="child_profile_model_label">Model</string>
     <string name="child_profile_model_unavailable">No model catalog available; pair a server and refresh.</string>
     <string name="child_profile_effort_label">Thinking</string>
-    <string name="child_profile_tool_policy_label">Tool access</string>
-    <string name="tool_policy_read_only">Read only</string>
-    <string name="tool_policy_read_write">Read &amp; write</string>
-    <string name="child_profile_default_project_label">Default project</string>
-    <string name="child_profile_none">None</string>
     <string name="child_profile_save_action">Save</string>
     <string name="child_profile_saved">Profile saved.</string>
     <string name="child_profile_conflict">Profile changed on the server. Reloaded the latest profiles; try again.</string>
@@ -204,17 +216,21 @@
     <string name="server_pair_action">Pair with QR code</string>
     <string name="server_revoke_action">Revoke pairing</string>
     <string name="server_revoke_confirm_title">Revoke pairing?</string>
-    <string name="server_revoke_confirm_message">This removes the server address, pinned SPKI and Bearer token from this device. Local chat, documents, to-dos and profiles remain.</string>
+    <string name="server_revoke_confirm_message">This removes the server address and Bearer token from this device. Local chat, documents, to-dos and profiles remain.</string>
     <string name="server_revoke_confirm_action">Revoke</string>
     <string name="server_revoke_done">Pairing revoked on this device.</string>
     <string name="server_pair_success">Paired with %1$s.</string>
-    <string name="server_pair_invalid_qr">This is not a valid collab pairing QR code.</string>
+    <string name="server_pair_invalid_qr">This is not a valid collab pairing QR code. The server origin must be a plain http:// LAN address.</string>
+    <string name="server_pairing_reset_notice">Pairing was reset because collab now uses plain HTTP on the local network. Scan a fresh server QR code to pair again.</string>
     <string name="server_pair_failed">Pairing failed: %1$s</string>
     <string name="server_synced">Synced.</string>
     <string name="server_sync_failed">Sync failed: %1$s</string>
     <string name="server_sync_error">Last sync error: %1$s</string>
     <string name="pair_scanner_title">Scan pairing QR code</string>
     <string name="pair_scanner_instruction">Place the server pairing QR code inside the frame</string>
+    <string name="pair_http_warning">Plain HTTP on trusted LAN only. Collab traffic and the device token are not encrypted and can be seen by other devices on the local network. Never expose the server to a public network.</string>
+    <string name="pair_http_origin_hint">Expected server origin: http://&lt;LAN-IP&gt;:7443 (plain HTTP)</string>
+    <string name="pair_http_origin_label">Server origin: %1$s (plain HTTP)</string>
     <string name="pairing_in_progress">Pairing…</string>
 
     <string name="camera_not_found_title">No camera detected</string>

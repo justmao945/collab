@@ -1,15 +1,23 @@
 package api
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 )
 
-func TestEmbeddedAdminAssetsServedWithJavascriptAndCSSMimeTypes(t *testing.T) {
+func loopbackRequest(method, path string) *http.Request {
+	req := httptest.NewRequest(method, path, nil)
+	req.RemoteAddr = "127.0.0.1:5555"
+	return req
+}
+
+func TestEmbeddedAdminAssetsServedOverLoopbackAdminHandler(t *testing.T) {
 	s := &Server{}
+	h := s.AdminHandler()
 	index := httptest.NewRecorder()
-	s.ServeHTTP(index, httptest.NewRequest("GET", "/", nil))
+	h.ServeHTTP(index, loopbackRequest("GET", "/"))
 	if index.Code != 200 {
 		t.Fatalf("GET / status=%d body=%s", index.Code, index.Body.String())
 	}
@@ -35,7 +43,7 @@ func TestEmbeddedAdminAssetsServedWithJavascriptAndCSSMimeTypes(t *testing.T) {
 	check := func(path string, accept func(string) bool) {
 		t.Helper()
 		rec := httptest.NewRecorder()
-		s.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		h.ServeHTTP(rec, loopbackRequest("GET", path))
 		if rec.Code != 200 {
 			t.Fatalf("GET %s status=%d body=%s", path, rec.Code, rec.Body.String())
 		}
@@ -52,5 +60,19 @@ func TestEmbeddedAdminAssetsServedWithJavascriptAndCSSMimeTypes(t *testing.T) {
 	}
 	for _, path := range cssPaths {
 		check(path, func(contentType string) bool { return strings.HasPrefix(contentType, "text/css") })
+	}
+
+	// The same static/SPA route must be 404 on the LAN device listener.
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	if rec.Code != 404 {
+		t.Fatalf("LAN GET / status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Device API is unavailable on loopback admin HTTP.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, loopbackRequest("GET", "/v1/projects"))
+	if rec.Code != 404 {
+		t.Fatalf("admin GET /v1/projects status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }

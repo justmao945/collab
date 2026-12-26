@@ -7,7 +7,6 @@ import type {
   PairingView,
   Profile,
   ProjectDetail,
-  SessionInfo,
   Settings,
   Worker,
   WorkerDetail,
@@ -63,29 +62,67 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   return data as T;
 }
 
+export interface ProjectPayload {
+  id?: string;
+  name: string;
+  root: string;
+  maxWorkers: number;
+  revision?: number;
+}
+
+export interface ModelPayload {
+  alias?: string;
+  name: string;
+  provider: string;
+  modelId: string;
+  efforts: string[];
+  defaultEffort: string;
+  revision?: number;
+}
+
 export interface ProfilePayload {
   slug: string;
   name: string;
   intendedUse: string;
-  prompt: string;
   modelAlias: string;
   effort: string;
-  toolPolicy: string;
-  defaultProjectId: string;
   revision?: number;
 }
 
+export interface SettingsPayload {
+  serverName: string;
+  publicOrigin: string;
+  ompPath: string;
+  limits: Record<string, number>;
+  revision: number;
+}
+
 export const api = {
-  session: () => request<SessionInfo>("/admin/api/session"),
-  login: (token: string) =>
-    request<{ authenticated: boolean; mode: string }>("/admin/api/session", {
-      method: "POST",
-      body: { token },
-    }),
-  logout: () => request<{ authenticated: boolean }>("/admin/api/session/logout", { method: "POST" }),
   overview: () => request<Overview>("/admin/api/overview"),
-  projects: () => request<{ projects: ProjectDetail[] }>("/admin/api/projects"),
-  models: () => request<{ models: AdminModel[] }>("/admin/api/models"),
+  projects: {
+    list: () => request<{ projects: ProjectDetail[] }>("/admin/api/projects"),
+    create: (payload: ProjectPayload) =>
+      request<ProjectDetail>("/admin/api/projects", { method: "POST", body: payload }),
+    update: (id: string, payload: ProjectPayload & { revision: number }) =>
+      request<ProjectDetail>(`/admin/api/projects/${encodeURIComponent(id)}`, { method: "PUT", body: payload }),
+    remove: (id: string, revision: number) =>
+      request<{ deleted: boolean; id: string }>(
+        `/admin/api/projects/${encodeURIComponent(id)}?revision=${revision}`,
+        { method: "DELETE" },
+      ),
+  },
+  models: {
+    list: () => request<{ models: AdminModel[] }>("/admin/api/models"),
+    create: (payload: ModelPayload) =>
+      request<AdminModel>("/admin/api/models", { method: "POST", body: payload }),
+    update: (alias: string, payload: ModelPayload & { revision: number }) =>
+      request<AdminModel>(`/admin/api/models/${encodeURIComponent(alias)}`, { method: "PUT", body: payload }),
+    remove: (alias: string, revision: number) =>
+      request<{ deleted: boolean; alias: string }>(
+        `/admin/api/models/${encodeURIComponent(alias)}?revision=${revision}`,
+        { method: "DELETE" },
+      ),
+  },
   pairing: {
     list: () => request<PairingList>("/admin/api/pairing"),
     create: () => request<PairingView>("/admin/api/pairing", { method: "POST" }),
@@ -121,5 +158,7 @@ export const api = {
       request<Profile>(`/admin/api/profiles/${encodeURIComponent(id)}?revision=${revision}`, { method: "DELETE" }),
   },
   settings: () => request<Settings>("/admin/api/settings"),
+  settingsUpdate: (payload: SettingsPayload) =>
+    request<Settings>("/admin/api/settings", { method: "PUT", body: payload }),
   logs: (limit = 200) => request<{ logs: LogEntry[] }>(`/admin/api/logs?limit=${limit}`),
 };

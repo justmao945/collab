@@ -13,6 +13,7 @@ import app.collab.model.ProfileWriteRequest
 import app.collab.net.ServerException
 import app.collab.net.ServerTransportException
 import app.collab.net.QrFormatException
+import app.collab.net.QrPayloadParser
 import app.collab.net.ServerSyncController
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -117,7 +118,7 @@ class CollabViewModel(
         }
         launchCollector {
             stores.documents.observeAll().collect { list ->
-                _uiState.update { it.copy(documents = list) }
+                _uiState.update { it.copy(documents = list, documentsLoaded = true) }
             }
         }
         launchCollector {
@@ -163,6 +164,11 @@ class CollabViewModel(
                         it.copy(agentSettings = settings, kimiKeyPresent = keyPresent)
                     }
                 }
+        }
+        launchCollector {
+            stores.settings.observePairingResetNotice().collect { resetRequired ->
+                _uiState.update { it.copy(pairingResetRequired = resetRequired) }
+            }
         }
     }
 
@@ -212,13 +218,33 @@ class CollabViewModel(
 
     fun navigate(route: AppRoute) {
         val state = _uiState.value
+        val previousRoute = state.route
         val leavingLargeModels = state.route == AppRoute.LargeModels && route != AppRoute.LargeModels
+        // Child agents can be opened from Tasks or from Agent settings. Preserve that sibling
+        // origin while moving through the ChildAgents -> ChildProfileEdit stack.
+        val existingChildParent = savedStateHandle.get<String>(KEY_CHILD_AGENTS_PARENT)
+        val childParent = when {
+            route == AppRoute.ChildAgents -> when (previousRoute) {
+                AppRoute.Tasks -> RouteCodec.encode(AppRoute.Tasks)
+                AppRoute.Agent -> RouteCodec.encode(AppRoute.Agent)
+                is AppRoute.ChildProfileEdit -> existingChildParent
+                else -> null
+            }
+            route is AppRoute.ChildProfileEdit -> existingChildParent
+            else -> null
+        }
+        if (childParent != null) {
+            savedStateHandle[KEY_CHILD_AGENTS_PARENT] = childParent
+        } else {
+            savedStateHandle.remove<String>(KEY_CHILD_AGENTS_PARENT)
+        }
         _uiState.update {
             it.copy(
                 route = route,
                 kimiKeyLoaded = if (leavingLargeModels) null else it.kimiKeyLoaded,
                 kimiKeyLoadedReady = if (leavingLargeModels) false else it.kimiKeyLoadedReady,
                 kimiTestStatus = if (leavingLargeModels) null else it.kimiTestStatus,
+                pairingOrigin = if (route == AppRoute.PairScanner) null else it.pairingOrigin,
                 pairingError = if (route == AppRoute.PairScanner) null else it.pairingError,
             )
         }
@@ -234,7 +260,15 @@ class CollabViewModel(
     }
 
     fun back(): Boolean {
-        val parent = RouteCodec.parent(_uiState.value.route) ?: return false
+        val current = _uiState.value.route
+        val parent = if (current == AppRoute.ChildAgents) {
+            savedStateHandle.get<String>(KEY_CHILD_AGENTS_PARENT)
+                ?.let { RouteCodec.decode(it) }
+                ?: RouteCodec.parent(current)
+                ?: return false
+        } else {
+            RouteCodec.parent(current) ?: return false
+        }
         navigate(parent)
         return true
     }
@@ -251,8 +285,13 @@ class CollabViewModel(
     }
 
     fun saveApiKey(input: String) {
+        val clean = input.trim()
+        if (clean.isEmpty()) {
+            setMessage(UiText(R.string.kimi_key_required))
+            return
+        }
         viewModelScope.launch {
-            val result = container.saveApiKey(input)
+            val result = container.saveApiKey(clean)
             if (result.isSuccess) {
                 val key = container.readApiKey()
                 _uiState.update { it.copy(kimiKeyLoaded = key, kimiKeyLoadedReady = true) }
@@ -282,12 +321,15 @@ class CollabViewModel(
         viewModelScope.launch {
             val result = container.testApiKey(input)
             _uiState.update {
+                val error = result.exceptionOrNull()
                 it.copy(
                     kimiTestRunning = false,
                     kimiTestStatus = if (result.isSuccess) {
                         UiText(R.string.kimi_test_success)
+                    } else if (error is ClientError && error.code == "missing_api_key") {
+                        UiText(R.string.kimi_test_no_key)
                     } else {
-                        val detail = result.exceptionOrNull()?.message?.take(200).orEmpty()
+                        val detail = error?.message?.take(200).orEmpty()
                         UiText(R.string.kimi_test_failed, listOf(detail))
                     },
                 )
@@ -311,7 +353,8 @@ class CollabViewModel(
 
     fun pairWithQr(raw: String) {
         if (_uiState.value.pairing) return
-        _uiState.update { it.copy(pairing = true, pairingError = null) }
+        val scannedOrigin = runCatching { QrPayloadParser.parse(raw).origin }.getOrNull()
+        _uiState.update { it.copy(pairing = true, pairingOrigin = scannedOrigin, pairingError = null) }
         viewModelScope.launch {
             val result = container.pair(raw)
             if (result.isSuccess) {
@@ -326,8 +369,8 @@ class CollabViewModel(
                 navigate(AppRoute.Server)
             } else {
                 val error = result.exceptionOrNull()
-                val pairingError = if (error is ClientError && error.code == "invalid_qr") {
-                    UiText(R.string.server_pair_invalid_qr)
+                val pairingError = if (error is ClientError) {
+                    errorText(error)
                 } else {
                     UiText(
                         R.string.server_pair_failed,
@@ -357,8 +400,17 @@ class CollabViewModel(
             if (result.isSuccess) {
                 setMessage(UiText(R.string.server_synced))
             } else {
-                val detail = result.exceptionOrNull()?.message?.take(200).orEmpty()
-                setMessage(UiText(R.string.server_sync_failed, listOf(detail)))
+                val error = result.exceptionOrNull()
+                setMessage(
+                    if (error is ClientError || error?.message == "Not paired") {
+                        errorText(error)
+                    } else {
+                        UiText(
+                            R.string.server_sync_failed,
+                            listOf(error?.message?.take(200).orEmpty()),
+                        )
+                    },
+                )
             }
         }
     }
@@ -581,11 +633,14 @@ class CollabViewModel(
                         timeline = emptyList(),
                         todo = emptyList(),
                         documents = emptyList(),
+                        documentsLoaded = false,
                         workers = emptyList(),
                         profiles = emptyList(),
                         models = emptyList(),
                         projects = emptyList(),
                         pairedServer = null,
+                        pairingOrigin = null,
+                        pairingResetRequired = false,
                         pendingTaskCancel = null,
                         draft = "",
                     )
@@ -623,6 +678,27 @@ class CollabViewModel(
         is QrFormatException -> UiText(R.string.server_pair_invalid_qr)
         is DocumentNotFoundException -> UiText(R.string.error_not_found)
         is CancellationException -> UiText(R.string.error_request_failed, listOf(""))
+        is IllegalArgumentException -> {
+            val message = error.message.orEmpty()
+            when {
+                message.contains("content is too large", ignoreCase = true) ->
+                    UiText(R.string.error_document_content_too_large)
+                message.contains("title is too long", ignoreCase = true) ->
+                    UiText(R.string.error_document_title_too_long)
+                message.contains("To-do text is too long", ignoreCase = true) ->
+                    UiText(R.string.error_todo_too_long)
+                message.contains("Message is too long", ignoreCase = true) ->
+                    UiText(R.string.error_message_too_long)
+                message.contains("Unsupported thinking effort", ignoreCase = true) ->
+                    UiText(R.string.error_unsupported_effort)
+                else -> UiText(R.string.error_request_failed, listOf(message.take(200)))
+            }
+        }
+        is IllegalStateException -> if (error.message == "Not paired") {
+            UiText(R.string.error_not_paired)
+        } else {
+            UiText(R.string.error_request_failed, listOf(error.message?.take(200).orEmpty()))
+        }
         else -> UiText(
             R.string.error_request_failed,
             listOf(error.message?.take(200)?.ifBlank { error.javaClass.simpleName } ?: error.javaClass.simpleName),
@@ -638,5 +714,6 @@ class CollabViewModel(
     companion object {
         const val KEY_ROUTE = "route"
         const val KEY_DRAFT = "draft"
+        private const val KEY_CHILD_AGENTS_PARENT = "child_agents_parent"
     }
 }

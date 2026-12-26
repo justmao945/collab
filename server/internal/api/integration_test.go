@@ -1,39 +1,35 @@
 package api
 
 import (
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
-	"errors"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"collab/server/internal/tlsutil"
 )
 
-func TestAdminAuthPairingTLSPinAndDeviceBasics(t *testing.T) {
+func TestAdminAuthPairingPlainHTTPAndDeviceBasics(t *testing.T) {
 	env := newTestEnv(t)
 
 	status, raw := env.do("GET", "/healthz", nil)
 	if status != 200 || !strings.Contains(string(raw), `"status":"ok"`) {
 		t.Fatalf("healthz = %d %s", status, raw)
 	}
-	// Admin APIs require the custom header and authentication.
-	if status, _ := env.do("GET", "/admin/api/overview", nil); status != 403 {
+	// Admin APIs live only on the loopback plaintext listener, require the
+	// CSRF custom header, and need no password/token login.
+	if status, _ := env.adminDo("GET", "/admin/api/overview", nil); status != 403 {
 		t.Fatalf("admin without header status = %d", status)
 	}
-	if status, _ := env.do("GET", "/admin/api/overview", nil, withAdminHeader()); status != 401 {
-		t.Fatalf("admin without auth status = %d", status)
+	if status, _ := env.adminDo("GET", "/admin/api/overview", nil, withAdminHeader()); status != 200 {
+		t.Fatalf("loopback admin without credentials status = %d", status)
 	}
-	if status, _ := env.do("POST", "/admin/api/session", map[string]string{"token": "wrong-token-000000"}, withAdminHeader()); status != 401 {
-		t.Fatalf("wrong admin token status = %d", status)
+	if status, _ := env.do("GET", "/admin/api/overview", nil, withAdminHeader()); status != 404 {
+		t.Fatalf("LAN admin route status = %d", status)
 	}
-	// Loopback/token separation: device token must not authenticate admin.
-	cookie := env.adminLogin()
-	status, raw = env.do("GET", "/admin/api/overview", nil, withAdminHeader(), func(r *http.Request) { r.AddCookie(cookie) })
+	if status, _ := env.do("GET", "/", nil); status != 404 {
+		t.Fatalf("LAN admin UI status = %d", status)
+	}
+	status, raw = env.adminReq("GET", "/admin/api/overview", nil)
 	if status != 200 || !strings.Contains(string(raw), `"serverName":"test server"`) {
 		t.Fatalf("overview = %d %s", status, raw)
 	}
@@ -44,14 +40,17 @@ func TestAdminAuthPairingTLSPinAndDeviceBasics(t *testing.T) {
 		t.Fatalf("pairing create = %d %s", status, raw)
 	}
 	view := decodeJSON[pairingViewResp](t, raw)
-	if view.Payload.V != 1 || view.Payload.Origin != "https://127.0.0.1:7443" ||
-		view.Payload.Code != view.Code || view.Payload.SPKI != env.tlsRes.Info.SPKI || view.Payload.Name != "test server" {
+	if view.Payload.V != 1 || view.Payload.Origin != env.settings.PublicOrigin ||
+		view.Payload.Code != view.Code || view.Payload.Name != "test server" {
 		t.Fatalf("pairing payload = %+v", view)
 	}
-	if !strings.HasPrefix(view.QRPNGDataURL, "data:image/png;base64,") || !strings.Contains(view.QRPayload, `"spki":"`+env.tlsRes.Info.SPKI+`"`) {
+	if !strings.HasPrefix(view.QRPNGDataURL, "data:image/png;base64,") ||
+		!strings.Contains(view.QRPayload, `"origin":"http://192.168.3.82:7443"`) ||
+		!strings.Contains(view.QRPayload, `"code":"`+view.Code+`"`) {
 		t.Fatalf("pairing QR fields missing: %s", view.QRPayload)
 	}
-	if strings.Contains(view.QRPayload, "token") || strings.Contains(view.QRPayload, "api") {
+	if strings.Contains(view.QRPayload, "spki") || strings.Contains(view.QRPayload, "https://") ||
+		strings.Contains(view.QRPayload, "token") || strings.Contains(view.QRPayload, "api") {
 		t.Fatalf("QR payload contains unexpected fields: %s", view.QRPayload)
 	}
 	// Pairing code is one-time; wrong/used codes fail.
@@ -80,60 +79,30 @@ func TestAdminAuthPairingTLSPinAndDeviceBasics(t *testing.T) {
 	if status, raw := env.do("GET", "/v1/projects", nil); status != 401 || !strings.Contains(string(raw), `"code":"unauthorized"`) {
 		t.Fatalf("unauth projects = %d %s", status, raw)
 	}
-	// A device token cannot access admin APIs.
-	if status, _ := env.do("GET", "/admin/api/overview", nil, withAdminHeader(), withBearer(paired.DeviceToken)); status != 401 {
-		t.Fatalf("device token admin access = %d", status)
+	if !strings.HasPrefix(env.ts.URL, "http://") {
+		t.Fatalf("device test listener is not plaintext HTTP: %s", env.ts.URL)
 	}
-
-	// TLS SPKI pin + hostname validation as the Android app performs it.
-	var pinnedErr error
-	pinnedClient := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{
-		InsecureSkipVerify: true,
-		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
-			if len(rawCerts) == 0 {
-				pinnedErr = errors.New("no certificate")
-				return pinnedErr
-			}
-			leaf, err := x509.ParseCertificate(rawCerts[0])
-			if err != nil {
-				pinnedErr = err
-				return err
-			}
-			if err := leaf.VerifyHostname("127.0.0.1"); err != nil {
-				pinnedErr = err
-				return err
-			}
-			pin, err := tlsutil.SPKIPin(leaf)
-			if err != nil {
-				pinnedErr = err
-				return err
-			}
-			if pin != view.Payload.SPKI {
-				pinnedErr = errors.New("SPKI mismatch")
-				return pinnedErr
-			}
-			return nil
-		},
-	}}}
-	resp, err := pinnedClient.Get(env.ts.URL + "/healthz")
+	resp, err := env.client.Get(env.ts.URL + "/healthz")
 	if err != nil {
-		t.Fatalf("pinned TLS request failed: %v", err)
+		t.Fatalf("plain HTTP health request failed: %v", err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != 200 || pinnedErr != nil {
-		t.Fatalf("pinned TLS check status=%d err=%v", resp.StatusCode, pinnedErr)
+	if resp.StatusCode != 200 {
+		t.Fatalf("plain HTTP health status=%d", resp.StatusCode)
 	}
 
-	// Device projects omit host roots; catalog omits maxToolPolicy.
+	// Device projects omit host roots; catalog contains no policy fields.
 	status, raw = env.do("GET", "/v1/projects", nil, withBearer(paired.DeviceToken))
 	if status != 200 {
 		t.Fatalf("projects = %d %s", status, raw)
 	}
-	if !strings.Contains(string(raw), `"allowWrite":true`) || strings.Contains(string(raw), env.project) || strings.Contains(string(raw), `"root"`) {
+	if !strings.Contains(string(raw), `"id":"demo"`) || strings.Contains(string(raw), env.project) ||
+		strings.Contains(string(raw), `"root"`) || strings.Contains(string(raw), "allowWrite") {
 		t.Fatalf("projects leaked or wrong: %s", raw)
 	}
 	status, raw = env.do("GET", "/v1/catalog", nil, withBearer(paired.DeviceToken))
-	if status != 200 || !strings.Contains(string(raw), `"alias":"m1"`) || strings.Contains(string(raw), "maxToolPolicy") {
+	if status != 200 || !strings.Contains(string(raw), `"alias":"m1"`) ||
+		strings.Contains(string(raw), "maxToolPolicy") || strings.Contains(string(raw), "toolPolicy") {
 		t.Fatalf("catalog = %d %s", status, raw)
 	}
 
@@ -177,7 +146,7 @@ func TestAdminAuthPairingTLSPinAndDeviceBasics(t *testing.T) {
 	// Profiles: create, optimistic revisions, validation, archive.
 	status, raw = env.do("POST", "/v1/profiles", map[string]any{
 		"name": "Reviewer", "slug": "reviewer", "intendedUse": "reviews", "prompt": "Be careful.",
-		"modelAlias": "m1", "effort": "low", "toolPolicy": "read_only", "defaultProjectId": "demo",
+		"modelAlias": "m1", "effort": "low",
 	}, withBearer(paired.DeviceToken))
 	if status != 201 {
 		t.Fatalf("create profile = %d %s", status, raw)
@@ -186,6 +155,12 @@ func TestAdminAuthPairingTLSPinAndDeviceBasics(t *testing.T) {
 	if profile["revision"].(float64) != 1 || profile["archived"].(bool) || profile["id"] == "" {
 		t.Fatalf("profile = %s", raw)
 	}
+	if _, exists := profile["toolPolicy"]; exists {
+		t.Fatalf("profile still exposes toolPolicy: %s", raw)
+	}
+	if _, exists := profile["defaultProjectId"]; exists {
+		t.Fatalf("profile still exposes defaultProjectId: %s", raw)
+	}
 	profileID := profile["id"].(string)
 	status, raw = env.do("GET", "/v1/profiles", nil, withBearer(paired.DeviceToken))
 	if status != 200 || !strings.Contains(string(raw), profileID) {
@@ -193,7 +168,7 @@ func TestAdminAuthPairingTLSPinAndDeviceBasics(t *testing.T) {
 	}
 	updateBody := map[string]any{
 		"name": "Reviewer 2", "slug": "reviewer", "intendedUse": "reviews", "prompt": "Be careful.",
-		"modelAlias": "m1", "effort": "low", "toolPolicy": "read_only", "defaultProjectId": "demo", "revision": 1,
+		"modelAlias": "m1", "effort": "low", "revision": 1,
 	}
 	status, raw = env.do("PUT", "/v1/profiles/"+profileID, updateBody, withBearer(paired.DeviceToken))
 	if status != 200 || !strings.Contains(string(raw), `"revision":2`) {
@@ -203,24 +178,9 @@ func TestAdminAuthPairingTLSPinAndDeviceBasics(t *testing.T) {
 	if status != 409 || !strings.Contains(string(raw), `"code":"revision_conflict"`) {
 		t.Fatalf("stale profile update = %d %s", status, raw)
 	}
-	bad := map[string]any{"name": "Bad", "modelAlias": "m1", "effort": "max", "toolPolicy": "read_only", "revision": 2}
+	bad := map[string]any{"name": "Bad", "modelAlias": "m1", "effort": "max", "revision": 2}
 	if status, raw := env.do("PUT", "/v1/profiles/"+profileID, bad, withBearer(paired.DeviceToken)); status != 400 || !strings.Contains(string(raw), `"code":"invalid_effort"`) {
 		t.Fatalf("invalid effort update = %d %s", status, raw)
-	}
-	bad = map[string]any{"name": "Too broad", "modelAlias": "ro", "toolPolicy": "read_write", "revision": 2}
-	if status, raw := env.do("PUT", "/v1/profiles/"+profileID, bad, withBearer(paired.DeviceToken)); status != 400 || !strings.Contains(string(raw), `"code":"tool_policy_not_allowed"`) {
-		t.Fatalf("policy update on same profile = %d %s", status, raw)
-	}
-	// A separate read_write profile for project allowWrite enforcement.
-	rw := env.createProfile(paired.DeviceToken, map[string]any{
-		"name": "Writer", "slug": "writer", "modelAlias": "m1", "toolPolicy": "read_write",
-	})
-	rwID := rw["id"].(string)
-	status, raw = env.do("POST", "/v1/workers", map[string]any{
-		"requestId": "rw-readonly-project", "projectId": "readonly", "profileId": rwID, "brief": "write",
-	}, withBearer(paired.DeviceToken))
-	if status != 403 || !strings.Contains(string(raw), `"code":"write_not_allowed"`) {
-		t.Fatalf("read_write on readonly project = %d %s", status, raw)
 	}
 
 	status, raw = env.do("DELETE", "/v1/profiles/"+profileID+"?revision=2", nil, withBearer(paired.DeviceToken))
@@ -245,20 +205,20 @@ func TestAdminAuthPairingTLSPinAndDeviceBasics(t *testing.T) {
 		t.Fatalf("revoked token status = %d", status)
 	}
 
-	// Admin logs must not expose admin or device tokens.
+	// Admin logs must not expose device tokens or model credentials.
 	status, raw = env.adminReq("GET", "/admin/api/logs?limit=100", nil)
 	if status != 200 {
 		t.Fatalf("logs = %d %s", status, raw)
 	}
-	if strings.Contains(string(raw), paired.DeviceToken) || strings.Contains(string(raw), env.adminToken) {
+	if strings.Contains(string(raw), paired.DeviceToken) {
 		t.Fatalf("secret leaked into admin logs: %s", raw)
 	}
 	if !strings.Contains(string(raw), "device") {
 		t.Fatalf("expected pairing log entries: %s", raw)
 	}
-	// Settings redacts admin token.
+	// Settings exposes SQLite-backed configuration without tokens/secrets.
 	status, raw = env.adminReq("GET", "/admin/api/settings", nil)
-	if status != 200 || strings.Contains(string(raw), env.adminToken) || !strings.Contains(string(raw), `"tokenConfigured":true`) {
+	if status != 200 || strings.Contains(string(raw), "tokenConfigured") || strings.Contains(string(raw), "adminToken") {
 		t.Fatalf("settings = %d %s", status, raw)
 	}
 }

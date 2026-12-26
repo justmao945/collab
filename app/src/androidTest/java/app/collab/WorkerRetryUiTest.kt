@@ -39,7 +39,6 @@ class WorkerRetryUiTest {
         modelAlias = "kimi",
         modelName = "Kimi K2",
         effort = "high",
-        toolPolicy = "read_only",
         brief = "Fix bug",
         status = "running",
         currentActivity = "Editing files",
@@ -83,6 +82,7 @@ class WorkerRetryUiTest {
             ViewModelProvider(activity)[CollabViewModel::class.java].navigate(AppRoute.WorkerDetail("w1"))
         }
         waitForTag("worker_detail_screen")
+        waitForTag("worker_detail_steer_input")
         composeRule.onNodeWithTag("worker_detail_steer_input").assertIsDisplayed()
 
         // Manual retry after a transport failure must reuse the stable requestId and payload.

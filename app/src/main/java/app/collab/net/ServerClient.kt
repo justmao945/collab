@@ -11,16 +11,8 @@ import app.collab.model.WorkerCreateRequest
 import app.collab.model.WorkerSnapshot
 import app.collab.model.WorkerSteerRequest
 import java.io.IOException
-import java.security.MessageDigest
-import java.security.SecureRandom
-import java.security.cert.CertificateException
-import java.security.cert.X509Certificate
-import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
-import javax.net.ssl.SSLContext
-import javax.net.ssl.TrustManager
-import javax.net.ssl.X509TrustManager
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -65,13 +57,11 @@ internal val ServerJson: Json = Json {
 data class QrPayload(
     val origin: String,
     val code: String,
-    val spki: String,
     val name: String?,
 )
 
 data class ServerConnection(
     val origin: String,
-    val spki: String,
     val serverName: String,
     val deviceId: String,
     val token: String,
@@ -96,7 +86,10 @@ interface EventSocketListener {
     fun onClosed() {}
 }
 
-/** Shared server contract client boundary. All production calls use HTTPS with an exact SPKI pin. */
+/**
+ * Shared server contract client boundary. All production calls use plaintext HTTP/WS on the
+ * trusted local network; the transport is intentionally not encrypted.
+ */
 interface ServerGateway {
     suspend fun pair(qr: QrPayload, deviceName: String): ServerConnection
 
@@ -172,7 +165,6 @@ object QrPayloadParser {
     private const val MAX_QR_CHARS = 8192
     private const val MAX_CODE_CHARS = 2048
     private const val MAX_NAME_CHARS = 200
-    private const val SPKI_BYTES = 32
 
     fun parse(raw: String): QrPayload {
         if (raw.length > MAX_QR_CHARS) throw QrFormatException("QR payload is too large.")
@@ -193,55 +185,42 @@ object QrPayloadParser {
         val origin = normalizeOrigin(originRaw)
 
         val code = obj["code"].strictString()?.trim().orEmpty()
-        if (code.isEmpty() || code.length > MAX_CODE_CHARS) {
+        if (
+            code.isEmpty() ||
+            code.length > MAX_CODE_CHARS ||
+            code.any { it.isWhitespace() || it.isISOControl() }
+        ) {
             throw QrFormatException("QR payload has an invalid pairing code.")
         }
-
-        val spkiRaw = obj["spki"].strictString()
-            ?: throw QrFormatException("QR payload is missing SPKI pin.")
-        val spki = canonicalSpki(spkiRaw)
 
         val name = obj["name"].strictString()
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
             ?.take(MAX_NAME_CHARS)
 
-        return QrPayload(origin = origin, code = code, spki = spki, name = name)
+        return QrPayload(origin = origin, code = code, name = name)
     }
 
     fun normalizeOrigin(raw: String): String {
         val url = raw.trim().toHttpUrlOrNull()
-            ?: throw QrFormatException("QR origin is not a valid URL.")
-        if (!url.scheme.equals("https", ignoreCase = true)) {
-            throw QrFormatException("Pairing requires HTTPS.")
+            ?: throw QrFormatException("Server origin is not a valid URL.")
+        if (url.scheme.equals("https", ignoreCase = true)) {
+            throw QrFormatException("Collab server origin must use http://, not https://.")
+        }
+        if (!url.scheme.equals("http", ignoreCase = true)) {
+            throw QrFormatException("Collab server origin must use http://.")
+        }
+        if (url.host.isBlank()) {
+            throw QrFormatException("Server origin is missing a host.")
         }
         if (url.username.isNotEmpty() || url.password.isNotEmpty()) {
-            throw QrFormatException("QR origin must not contain credentials.")
+            throw QrFormatException("Server origin must not contain credentials.")
         }
         if (url.query != null || url.fragment != null || url.encodedPath != "/") {
-            throw QrFormatException("QR origin must not contain a path, query or fragment.")
+            throw QrFormatException("Server origin must not contain a path, query or fragment.")
         }
         return url.newBuilder().encodedPath("/").build().toString().trimEnd('/')
     }
-
-    fun decodeSpki(base64: String): ByteArray {
-        val cleaned = base64.trim()
-        if (cleaned.isEmpty() || cleaned.length > 256) {
-            throw QrFormatException("Invalid SPKI pin.")
-        }
-        if (cleaned.any { it.isWhitespace() }) throw QrFormatException("Invalid SPKI pin.")
-        val padded = cleaned + "=".repeat((4 - cleaned.length % 4) % 4)
-        val bytes = try {
-            Base64.getDecoder().decode(padded)
-        } catch (e: IllegalArgumentException) {
-            throw QrFormatException("Invalid SPKI base64.", e)
-        }
-        if (bytes.size != SPKI_BYTES) throw QrFormatException("SPKI pin must be 32 bytes.")
-        return bytes
-    }
-
-    fun canonicalSpki(base64: String): String =
-        Base64.getEncoder().encodeToString(decodeSpki(base64))
 
     private fun JsonElement?.strictString(): String? {
         val primitive = this as? JsonPrimitive ?: return null
@@ -250,39 +229,9 @@ object QrPayloadParser {
     }
 }
 
-/**
- * Trusts the TLS peer only when its leaf certificate's SHA-256 SubjectPublicKeyInfo equals the
- * pairing pin exactly, and the leaf certificate is currently valid. This supports the server's
- * self-signed default certificate as well as CA-issued certificates (the exact leaf SPKI pin is
- * the trust anchor). Normal hostname/SAN validation remains active through OkHttp's default
- * hostname verifier; we never install a permissive hostname verifier.
- */
-class SpkiPinningTrustManager(spkiBase64: String) : X509TrustManager {
-    private val expected: ByteArray = QrPayloadParser.decodeSpki(spkiBase64)
-
-    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
-        val leaf = chain.firstOrNull() ?: throw CertificateException("Server sent no certificate.")
-        try {
-            leaf.checkValidity()
-        } catch (e: CertificateException) {
-            throw CertificateException("Server leaf certificate is expired or not yet valid.", e)
-        }
-        val actual = MessageDigest.getInstance("SHA-256").digest(leaf.publicKey.encoded)
-        if (!MessageDigest.isEqual(actual, expected)) {
-            throw CertificateException("Server leaf SPKI does not match the pairing pin.")
-        }
-    }
-
-    override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {
-        throw CertificateException("Client certificate authentication is not supported.")
-    }
-
-    override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-}
-
 class HttpServerClient internal constructor(
-    private val clientProvider: (origin: String, spki: String, webSocket: Boolean) -> OkHttpClient =
-        { origin, spki, webSocket -> buildPinnedClient(origin, spki, webSocket) },
+    private val clientProvider: (origin: String, webSocket: Boolean) -> OkHttpClient =
+        { origin, webSocket -> buildClient(origin, webSocket) },
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val json: Json = ServerJson,
     private val maxTransportAttempts: Int = 3,
@@ -291,10 +240,9 @@ class HttpServerClient internal constructor(
     private val clientCache = ConcurrentHashMap<String, OkHttpClient>()
 
     override suspend fun pair(qr: QrPayload, deviceName: String): ServerConnection {
-        // Re-validate the QR payload at the network boundary; never allow HTTP or unpinned pairing.
+        // Re-validate the QR payload at the network boundary; never allow HTTPS or otherwise invalid origins.
         val origin = QrPayloadParser.normalizeOrigin(qr.origin)
-        val spki = QrPayloadParser.canonicalSpki(qr.spki)
-        val client = clientFor(origin, spki)
+        val client = clientFor(origin)
         val body = json.encodeToString(
             PairRequest.serializer(),
             PairRequest(code = qr.code, deviceName = deviceName.trim().ifEmpty { "Android" }),
@@ -312,7 +260,6 @@ class HttpServerClient internal constructor(
         }
         return ServerConnection(
             origin = origin,
-            spki = spki,
             serverName = parsed.serverName.ifBlank { qr.name ?: origin.toHttpUrl().host },
             deviceId = parsed.deviceId,
             token = parsed.deviceToken,
@@ -492,9 +439,9 @@ class HttpServerClient internal constructor(
         epoch: String?,
         listener: EventSocketListener,
     ): EventSocketHandle {
-        val originUrl = connection.origin.toHttpUrl()
-        val wsUrl = originUrl.newBuilder()
-            .scheme("wss")
+        // OkHttp upgrades a plaintext http:// URL via a WebSocket handshake (ws:// on the wire);
+        // HttpUrl only accepts http/https schemes and never wss here.
+        val wsUrl = originUrl(connection).newBuilder()
             .addPathSegments("v1/ws")
             .addQueryParameter("after", afterSeq.toString())
             .apply { if (!epoch.isNullOrBlank()) addQueryParameter("epoch", epoch) }
@@ -532,15 +479,18 @@ class HttpServerClient internal constructor(
     }
 
     private fun clientFor(connection: ServerConnection, webSocket: Boolean = false): OkHttpClient =
-        clientFor(connection.origin, connection.spki, webSocket)
+        clientFor(connection.origin, webSocket)
 
-    private fun clientFor(origin: String, spki: String, webSocket: Boolean = false): OkHttpClient {
-        val key = "$origin|$spki|ws=$webSocket"
-        return clientCache.getOrPut(key) { clientProvider(origin, spki, webSocket) }
+    private fun clientFor(origin: String, webSocket: Boolean = false): OkHttpClient {
+        val key = "$origin|ws=$webSocket"
+        return clientCache.getOrPut(key) { clientProvider(origin, webSocket) }
     }
 
+    private fun originUrl(connection: ServerConnection): HttpUrl =
+        QrPayloadParser.normalizeOrigin(connection.origin).toHttpUrl()
+
     private fun url(connection: ServerConnection, vararg segments: String): HttpUrl {
-        val builder = connection.origin.toHttpUrl().newBuilder()
+        val builder = originUrl(connection).newBuilder()
         for (segment in segments) builder.addPathSegment(segment)
         return builder.build()
     }
@@ -629,8 +579,6 @@ class HttpServerClient internal constructor(
         put("prompt", draft.prompt)
         put("modelAlias", draft.modelAlias)
         put("effort", draft.effort)
-        put("toolPolicy", draft.toolPolicy)
-        put("defaultProjectId", draft.defaultProjectId.orEmpty())
         if (revision != null) put("revision", revision)
     }
 
@@ -681,23 +629,13 @@ class HttpServerClient internal constructor(
 
         fun create(): HttpServerClient = HttpServerClient()
 
-        internal fun buildPinnedClient(
+        internal fun buildClient(
             origin: String,
-            spki: String,
             webSocket: Boolean = false,
         ): OkHttpClient {
-            val url = origin.toHttpUrlOrNull()
-                ?: throw QrFormatException("Invalid server origin.")
-            if (!url.scheme.equals("https", ignoreCase = true)) {
-                throw QrFormatException("Server origin must be HTTPS.")
-            }
-            val trustManager = SpkiPinningTrustManager(spki)
-            val sslContext = SSLContext.getInstance("TLS").apply {
-                init(null, arrayOf<TrustManager>(trustManager), SecureRandom())
-            }
+            // Validate the exact plaintext HTTP origin before building any cleartext client.
+            QrPayloadParser.normalizeOrigin(origin).toHttpUrl()
             val builder = OkHttpClient.Builder()
-                .sslSocketFactory(sslContext.socketFactory, trustManager)
-                // Default OkHttp hostname verification remains active; no custom bypass verifier.
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .writeTimeout(30, TimeUnit.SECONDS)
             if (webSocket) {

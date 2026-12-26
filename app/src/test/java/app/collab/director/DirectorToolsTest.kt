@@ -67,8 +67,7 @@ class DirectorToolsTest {
         timelineDao = FakeTimelineDao()
         serverData = FakeServerDataStore(
             paired = PairedServer(
-                origin = "https://collab.example:8443",
-                spki = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+                origin = "http://collab.example:7443",
                 serverName = "Test",
                 deviceId = "device-1",
                 token = "token-1",
@@ -327,7 +326,7 @@ class DirectorToolsTest {
     fun serverToolsValidateArgumentsAndDelegateTaskReusesPersistentRequestId() = runTest {
         serverGateway.projects = listOf(ProjectInfo("p1", "App", true))
         serverGateway.profiles = listOf(
-            ChildProfile(id = "prof-1", name = "Builder", modelAlias = "kimi", toolPolicy = "read_write"),
+            ChildProfile(id = "prof-1", name = "Builder", modelAlias = "kimi"),
         )
         serverGateway.workers = listOf(
             WorkerSnapshot(
@@ -367,6 +366,25 @@ class DirectorToolsTest {
             "delegate_task",
             """{"projectId":"p1","profileId":"prof-1","modelAlias":"kimi","effort":"high","brief":"Build the app"}""",
         )
+        val missingProject = tools.execute(
+            ModelToolCall(
+                "call_missing_project",
+                "delegate_task",
+                """{"profileId":"prof-1","brief":"Build the app"}""",
+            ),
+            "assistant:prompt-1:1",
+        )
+        assertEquals("invalid_arguments", errorCode(missingProject))
+        val missingProfile = tools.execute(
+            ModelToolCall(
+                "call_missing_profile",
+                "delegate_task",
+                """{"projectId":"p1","brief":"Build the app"}""",
+            ),
+            "assistant:prompt-1:1",
+        )
+        assertEquals("invalid_arguments", errorCode(missingProfile))
+
         val first = tools.execute(delegateCall, "assistant:prompt-1:1")
         val second = tools.execute(delegateCall, "assistant:prompt-1:1")
         val firstWorker = parseObject(first)

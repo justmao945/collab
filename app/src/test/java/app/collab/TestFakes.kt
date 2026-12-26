@@ -264,8 +264,6 @@ class FakeServerGateway : ServerGateway {
             prompt = draft.prompt,
             modelAlias = draft.modelAlias,
             effort = draft.effort,
-            toolPolicy = draft.toolPolicy,
-            defaultProjectId = draft.defaultProjectId,
             revision = (draft.revision ?: 0) + 1,
         )
     }
@@ -278,8 +276,6 @@ class FakeServerGateway : ServerGateway {
             prompt = draft.prompt,
             modelAlias = draft.modelAlias,
             effort = draft.effort,
-            toolPolicy = draft.toolPolicy,
-            defaultProjectId = draft.defaultProjectId,
             revision = 1,
         )
     }
@@ -289,7 +285,7 @@ class FakeServerGateway : ServerGateway {
 
     override suspend fun pair(qr: app.collab.net.QrPayload, deviceName: String): ServerConnection {
         calls += "pair:${qr.origin}:$deviceName"
-        return ServerConnection(qr.origin, qr.spki, qr.name ?: "server", "device-1", "token-1")
+        return ServerConnection(qr.origin, qr.name ?: "server", "device-1", "token-1")
     }
     override suspend fun getProjects(connection: ServerConnection): List<ProjectInfo> {
         calls += "getProjects"

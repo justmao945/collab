@@ -30,8 +30,6 @@ data class ChildProfile(
     val prompt: String = "",
     val modelAlias: String = "",
     val effort: String = "",
-    val toolPolicy: String = TOOL_POLICY_READ_ONLY,
-    val defaultProjectId: String? = null,
     val revision: Int = 0,
     val archived: Boolean = false,
 )
@@ -46,7 +44,6 @@ data class WorkerSnapshot(
     val modelAlias: String = "",
     val modelName: String = "",
     val effort: String = "",
-    val toolPolicy: String = "",
     val brief: String = "",
     val status: String = STATUS_QUEUED,
     val currentActivity: String = "",
@@ -91,8 +88,6 @@ data class ProfileWriteRequest(
     val prompt: String,
     val modelAlias: String,
     val effort: String,
-    val toolPolicy: String,
-    val defaultProjectId: String? = null,
     val revision: Int? = null,
 )
 
@@ -132,7 +127,6 @@ data class AgentSettings(
 
 data class PairedServer(
     val origin: String,
-    val spki: String,
     val serverName: String,
     val deviceId: String,
     val token: String,
@@ -155,10 +149,6 @@ const val MIN_THRESHOLD_PERCENT = 10
 const val MAX_THRESHOLD_PERCENT = 95
 const val DEFAULT_EFFORT = "high"
 val THINKING_EFFORTS = listOf("low", "high", "max")
-
-const val TOOL_POLICY_READ_ONLY = "read_only"
-const val TOOL_POLICY_READ_WRITE = "read_write"
-val TOOL_POLICIES = listOf(TOOL_POLICY_READ_ONLY, TOOL_POLICY_READ_WRITE)
 
 const val STATUS_QUEUED = "queued"
 const val STATUS_RUNNING = "running"

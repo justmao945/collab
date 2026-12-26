@@ -37,7 +37,8 @@ data class SyncStatus(
 /**
  * Keeps the encrypted server snapshots and event cursor up to date.
  *
- * Transport: WSS /v1/ws?after=&epoch= when available, with GET /v1/events fallback polling.
+ * Transport: plaintext WS /v1/ws?after=&epoch= on the trusted LAN when available, with
+ * GET /v1/events fallback polling.
  * Snapshots replace caches; events are deduped by seq; epoch changes and gaps clear caches and
  * trigger a fresh snapshot. Terminal worker updates wake the serialized Director once.
  */
@@ -494,7 +495,6 @@ class ServerSyncController(
 
     private fun PairedServer.toConnection() = ServerConnection(
         origin = origin,
-        spki = spki,
         serverName = serverName,
         deviceId = deviceId,
         token = token,

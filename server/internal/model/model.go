@@ -4,19 +4,17 @@ import "encoding/json"
 
 // Projects returned to devices omit host paths.
 type Project struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	AllowWrite bool   `json:"allowWrite"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 type ProjectDetail struct {
-	ID               string `json:"id"`
-	Name             string `json:"name"`
-	Root             string `json:"root"`
-	AllowWrite       bool   `json:"allowWrite"`
-	MaxWorkers       int    `json:"maxWorkers"`
-	DefaultProfileID string `json:"defaultProfileId"`
-	ActiveWorkers    int    `json:"activeWorkers"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Root          string `json:"root"`
+	MaxWorkers    int    `json:"maxWorkers"`
+	ActiveWorkers int    `json:"activeWorkers"`
+	Revision      int    `json:"revision"`
 }
 
 type CatalogModel struct {
@@ -30,21 +28,19 @@ type CatalogModel struct {
 
 type AdminModel struct {
 	CatalogModel
-	MaxToolPolicy string `json:"maxToolPolicy"`
+	Revision int `json:"revision"`
 }
 
 type Profile struct {
-	ID               string `json:"id"`
-	Slug             string `json:"slug"`
-	Name             string `json:"name"`
-	IntendedUse      string `json:"intendedUse"`
-	Prompt           string `json:"prompt"`
-	ModelAlias       string `json:"modelAlias"`
-	Effort           string `json:"effort"`
-	ToolPolicy       string `json:"toolPolicy"`
-	DefaultProjectID string `json:"defaultProjectId"`
-	Revision         int    `json:"revision"`
-	Archived         bool   `json:"archived"`
+	ID          string `json:"id"`
+	Slug        string `json:"slug"`
+	Name        string `json:"name"`
+	IntendedUse string `json:"intendedUse"`
+	Prompt      string `json:"prompt"`
+	ModelAlias  string `json:"modelAlias"`
+	Effort      string `json:"effort"`
+	Revision    int    `json:"revision"`
+	Archived    bool   `json:"archived"`
 }
 
 // Worker is the public worker/task snapshot returned by device and admin APIs.
@@ -57,7 +53,6 @@ type Worker struct {
 	ModelAlias      string   `json:"modelAlias"`
 	ModelName       string   `json:"modelName"`
 	Effort          string   `json:"effort"`
-	ToolPolicy      string   `json:"toolPolicy"`
 	Brief           string   `json:"brief"`
 	Status          string   `json:"status"`
 	CurrentActivity string   `json:"currentActivity"`

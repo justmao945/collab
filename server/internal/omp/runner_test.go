@@ -15,7 +15,7 @@ func TestOMPArgsAndProfilePromptFile(t *testing.T) {
 	cfg := RunnerConfig{ProjectRoot: dir, SessionDir: filepath.Join(dir, "sess"), ProfilePrompt: "Profile prompt\nsecond line"}
 	rec := model.WorkerRecord{
 		Worker: model.Worker{
-			ID: "w1", ToolPolicy: "read_write", Effort: "high",
+			ID: "w1", Effort: "high",
 		},
 		Provider: "fake", ModelID: "model-1", SessionID: "11111111-1111-4111-8111-111111111111",
 	}
@@ -26,26 +26,25 @@ func TestOMPArgsAndProfilePromptFile(t *testing.T) {
 		"--session-dir=" + filepath.Join(dir, "sess"),
 		"--session-id=11111111-1111-4111-8111-111111111111",
 		"--model=fake/model-1", "--thinking=high",
-		"--no-tools", "--tools=read,grep,glob,edit,write,bash",
-		"--no-extensions", "--no-skills", "--no-lsp", "--no-pty", "--no-title",
 		"--auto-approve", "--append-system-prompt=/tmp/prompt.md",
 	} {
 		if !strings.Contains(args, want) {
 			t.Fatalf("args missing %q:\n%s", want, args)
 		}
 	}
-	for _, forbidden := range []string{"task", "eval", "acp", "rpc-ui", "--no-session", "--continue", "--resume"} {
+	for _, forbidden := range []string{
+		"--no-tools", "--tools=", "--no-extensions", "--no-skills", "--no-lsp", "--no-pty",
+		"task", "eval", "acp", "rpc-ui", "--no-session", "--continue", "--resume",
+	} {
 		if strings.Contains(args, forbidden) {
 			t.Fatalf("args unexpectedly contain %q:\n%s", forbidden, args)
 		}
 	}
-	if got := toolList("read_only"); got != "read,grep,glob" {
-		t.Fatalf("read_only tools = %q", got)
-	}
-	ro := NewRunner(model.WorkerRecord{Worker: model.Worker{ID: "w2", ToolPolicy: "read_only"}, SessionID: "id"}, RunnerConfig{ProjectRoot: dir, SessionDir: filepath.Join(dir, "s2"), ProfilePrompt: "Be concise"})
-	argsRO := strings.Join(ro.ompArgs(""), "\n")
-	if !strings.Contains(argsRO, "--tools=read,grep,glob") || strings.Contains(argsRO, "--auto-approve") || strings.Contains(argsRO, "--thinking=") {
-		t.Fatalf("read_only args wrong:\n%s", argsRO)
+	minimal := NewRunner(model.WorkerRecord{Worker: model.Worker{ID: "w2"}, SessionID: "id"}, RunnerConfig{ProjectRoot: dir, SessionDir: filepath.Join(dir, "s2"), ProfilePrompt: "Be concise"})
+	argsMinimal := strings.Join(minimal.ompArgs(""), "\n")
+	if !strings.Contains(argsMinimal, "--auto-approve") || strings.Contains(argsMinimal, "--thinking=") ||
+		strings.Contains(argsMinimal, "--no-tools") || strings.Contains(argsMinimal, "--tools=") {
+		t.Fatalf("minimal worker args wrong:\n%s", argsMinimal)
 	}
 
 	// spawn() writes the profile prompt to a server-controlled file and passes
@@ -64,7 +63,7 @@ func TestOMPArgsAndProfilePromptFile(t *testing.T) {
 }
 
 func TestRunnerRejectsSteerWhenNotRunning(t *testing.T) {
-	r := NewRunner(model.WorkerRecord{Worker: model.Worker{ID: "w1", Status: "failed", ToolPolicy: "read_only"}}, RunnerConfig{
+	r := NewRunner(model.WorkerRecord{Worker: model.Worker{ID: "w1", Status: "failed"}}, RunnerConfig{
 		ProjectRoot: t.TempDir(), SessionDir: t.TempDir(), OMPPath: "true",
 		StartTimeout: time.Second, CommandTimeout: time.Second, AbortGrace: time.Second, ParkGrace: time.Second,
 	})

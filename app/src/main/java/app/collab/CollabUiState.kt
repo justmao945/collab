@@ -211,6 +211,7 @@ data class CollabUiState(
     val streamingReasoning: String = "",
     val todo: List<TodoEntity> = emptyList(),
     val documents: List<DocumentEntity> = emptyList(),
+    val documentsLoaded: Boolean = false,
     val workers: List<WorkerSnapshot> = emptyList(),
     val profiles: List<ChildProfile> = emptyList(),
     val models: List<ModelInfo> = emptyList(),
@@ -225,7 +226,9 @@ data class CollabUiState(
     val kimiTestRunning: Boolean = false,
     val kimiTestStatus: UiText? = null,
     val pairing: Boolean = false,
+    val pairingOrigin: String? = null,
     val pairingError: UiText? = null,
+    val pairingResetRequired: Boolean = false,
     val pendingTaskCancel: PendingTaskCancelRequest? = null,
     val message: UiText? = null,
 ) {

@@ -1,13 +1,13 @@
 // Command collab-emulator-fixture starts the real collab-server binary with
 // the deterministic fake omp for Android emulator integration tests.
 //
-// It listens on host loopback, publishes a publicOrigin reachable from the
-// Android emulator (default https://10.0.2.2:<port>), generates a fresh
-// self-signed TLS certificate whose SANs include that host, starts with a
-// read-write fixture project and a seeded read-only "general" profile, creates
-// one short-lived pairing code, and writes a JSON descriptor containing the
-// exact QR payload. It never calls a real model provider and removes any
-// temporary directories on exit.
+// It listens on host loopback, publishes a plaintext HTTP publicOrigin
+// reachable from the Android emulator (default http://10.0.2.2:<port>), keeps
+// the loopback-only Admin UI/API on a separate HTTP port with no login,
+// seeds a fixture project through the SQLite-backed Admin API, uses the seeded
+// built-in task profile/model, creates one short-lived pairing code,
+// and writes a JSON descriptor containing the exact QR payload. It never calls
+// a real model provider and removes any temporary directories on exit.
 //
 // The fixture runs in the foreground until SIGINT/SIGTERM (or until the server
 // exits unexpectedly). It does not leave a background server behind.
@@ -15,9 +15,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/rand"
-	"crypto/tls"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -35,7 +32,7 @@ import (
 	"time"
 )
 
-const defaultModelAlias = "fixture-model"
+const defaultModelAlias = "deepseek-v4.1-flash"
 
 type readyDescriptor struct {
 	Origin           string   `json:"origin"`
@@ -45,7 +42,6 @@ type readyDescriptor struct {
 	QRPNGDataURL     string   `json:"qrPngDataUrl,omitempty"`
 	PairingCode      string   `json:"pairingCode"`
 	PairingExpiresAt string   `json:"pairingExpiresAt"`
-	AdminToken       string   `json:"adminToken"`
 	ServerName       string   `json:"serverName"`
 	ProjectID        string   `json:"projectId"`
 	ProjectRoot      string   `json:"projectRoot"`
@@ -67,7 +63,6 @@ type pairingView struct {
 		V      int    `json:"v"`
 		Origin string `json:"origin"`
 		Code   string `json:"code"`
-		SPKI   string `json:"spki"`
 		Name   string `json:"name"`
 	} `json:"payload"`
 }
@@ -141,63 +136,41 @@ func run(readyFile, originHost, listenHost, projectRoot, dataDir, serverBin, fak
 		dataDir = abs
 	}
 
-	ln, err := net.Listen("tcp", net.JoinHostPort(listenHost, "0"))
-	if err != nil {
-		return fmt.Errorf("pick free port on %s: %w", listenHost, err)
+	pickPort := func(host string) (int, error) {
+		ln, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
+		if err != nil {
+			return 0, fmt.Errorf("pick free port on %s: %w", host, err)
+		}
+		port := ln.Addr().(*net.TCPAddr).Port
+		_ = ln.Close()
+		return port, nil
 	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	_ = ln.Close()
-	listenAddr := net.JoinHostPort(listenHost, fmt.Sprintf("%d", port))
-	origin := "https://" + net.JoinHostPort(originHost, fmt.Sprintf("%d", port))
-	adminHost := "127.0.0.1"
-	if ip := net.ParseIP(listenHost); ip != nil && !ip.IsLoopback() && !ip.IsUnspecified() {
-		adminHost = listenHost
-	} else if ip == nil && listenHost != "localhost" {
-		adminHost = listenHost
-	}
-	adminOrigin := "https://" + net.JoinHostPort(adminHost, fmt.Sprintf("%d", port))
-	adminToken := randomToken()
-	if v := os.Getenv("COLLAB_ADMIN_TOKEN"); v != "" {
-		adminToken = v
-	}
-
-	cfg := map[string]any{
-		"name":         serverName,
-		"listen":       listenAddr,
-		"publicOrigin": origin,
-		"dataDir":      dataDir,
-		"ompPath":      fakeOMP,
-		"admin":        map[string]any{"mode": "token", "token": adminToken},
-		"projects": []any{
-			map[string]any{"id": "fixture", "name": "Fixture Project", "root": projectRoot, "allowWrite": true, "maxWorkers": 2},
-		},
-		"models": []any{
-			map[string]any{
-				"alias": defaultModelAlias, "name": "Fake OMP Model", "provider": "fake", "modelId": "model-1",
-				"efforts": []string{"low", "high"}, "defaultEffort": "low", "maxToolPolicy": "read_write",
-			},
-		},
-		"limits": map[string]any{
-			"pairingCodeTTLSeconds": pairingTTL,
-			"startTimeoutSeconds":   20,
-			"commandTimeoutSeconds": 10,
-			"abortGraceSeconds":     5,
-			"parkGraceSeconds":      2,
-			"eventRetention":        200,
-			"eventReplayLimit":      100,
-		},
-	}
-	rawCfg, err := json.MarshalIndent(cfg, "", "  ")
+	devicePort, err := pickPort(listenHost)
 	if err != nil {
 		return err
 	}
-	cfgPath := filepath.Join(tempRoot, "server.json")
-	if err := os.WriteFile(cfgPath, rawCfg, 0o600); err != nil {
-		return fmt.Errorf("write config: %w", err)
+	adminPort, err := pickPort("127.0.0.1")
+	if err != nil {
+		return err
 	}
+	for adminPort == devicePort && strings.TrimSpace(listenHost) == "127.0.0.1" {
+		adminPort, err = pickPort("127.0.0.1")
+		if err != nil {
+			return err
+		}
+	}
+	listenAddr := net.JoinHostPort(listenHost, fmt.Sprintf("%d", devicePort))
+	origin := "http://" + net.JoinHostPort(originHost, fmt.Sprintf("%d", devicePort))
+	adminListen := net.JoinHostPort("127.0.0.1", fmt.Sprintf("%d", adminPort))
+	adminOrigin := "http://" + adminListen
 
 	var serverLog bytes.Buffer
-	serverCmd := exec.Command(serverBin, "-config", cfgPath)
+	serverCmd := exec.Command(serverBin,
+		"-dataDir", dataDir,
+		"-listen", listenAddr,
+		"-adminListen", adminListen,
+		"-publicOrigin", origin,
+	)
 	serverCmd.Stdout = &serverLog
 	serverCmd.Stderr = &serverLog
 	serverCmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGTERM}
@@ -225,10 +198,7 @@ func run(readyFile, originHost, listenHost, projectRoot, dataDir, serverBin, fak
 	}
 	defer stopServer()
 
-	client := &http.Client{
-		Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}},
-		Timeout:   5 * time.Second,
-	}
+	client := &http.Client{Timeout: 5 * time.Second}
 	healthURL := adminOrigin + "/healthz"
 	deadline := time.Now().Add(20 * time.Second)
 	healthy := false
@@ -258,15 +228,49 @@ func run(readyFile, originHost, listenHost, projectRoot, dataDir, serverBin, fak
 		return fmt.Errorf("collab-server did not become healthy at %s\n%s", healthURL, serverLog.String())
 	}
 
-	profileID, err := firstActiveProfileID(client, adminOrigin, adminToken)
+	rawSettings, err := adminJSON(client, "GET", adminOrigin+"/admin/api/settings", nil)
 	if err != nil {
 		return err
 	}
-	view, err := createPairing(client, adminOrigin, adminToken)
+	var currentSettings struct {
+		Revision int            `json:"revision"`
+		Limits   map[string]any `json:"limits"`
+	}
+	if err := json.Unmarshal(rawSettings, &currentSettings); err != nil {
+		return fmt.Errorf("decode settings: %w", err)
+	}
+	currentSettings.Limits["pairingCodeTTLSeconds"] = pairingTTL
+	currentSettings.Limits["startTimeoutSeconds"] = 20
+	currentSettings.Limits["commandTimeoutSeconds"] = 10
+	currentSettings.Limits["abortGraceSeconds"] = 5
+	currentSettings.Limits["parkGraceSeconds"] = 2
+	currentSettings.Limits["eventRetention"] = 200
+	currentSettings.Limits["eventReplayLimit"] = 100
+	if _, err := adminJSON(client, "PUT", adminOrigin+"/admin/api/settings", map[string]any{
+		"serverName": serverName, "publicOrigin": origin, "ompPath": fakeOMP,
+		"limits": currentSettings.Limits, "revision": currentSettings.Revision,
+	}); err != nil {
+		return err
+	}
+	if _, err := adminJSON(client, "POST", adminOrigin+"/admin/api/projects", map[string]any{
+		"id": "fixture", "name": "Fixture Project", "root": projectRoot, "maxWorkers": 2,
+	}); err != nil {
+		return err
+	}
+	rawProfiles, err := adminJSON(client, "GET", adminOrigin+"/admin/api/profiles", nil)
 	if err != nil {
 		return err
 	}
-	if view.QRPayload == "" || view.Payload.V != 1 || view.Payload.Origin != origin {
+	if !strings.Contains(string(rawProfiles), `"id":"task"`) {
+		return errors.New("seeded task profile missing")
+	}
+	profileID := "task"
+	view, err := createPairing(client, adminOrigin)
+	if err != nil {
+		return err
+	}
+	if view.QRPayload == "" || view.Payload.V != 1 || view.Payload.Origin != origin ||
+		strings.Contains(view.QRPayload, "spki") || strings.Contains(view.QRPayload, "https://") {
 		return fmt.Errorf("server returned an unexpected pairing payload (origin=%q, want %q)", view.Payload.Origin, origin)
 	}
 
@@ -278,7 +282,6 @@ func run(readyFile, originHost, listenHost, projectRoot, dataDir, serverBin, fak
 		QRPNGDataURL:     view.QRPNGDataURL,
 		PairingCode:      view.Code,
 		PairingExpiresAt: view.ExpiresAt,
-		AdminToken:       adminToken,
 		ServerName:       serverName,
 		ProjectID:        "fixture",
 		ProjectRoot:      projectRoot,
@@ -295,7 +298,7 @@ func run(readyFile, originHost, listenHost, projectRoot, dataDir, serverBin, fak
 			"brief containing WRITE:<path> emits a write tool event and tracks changedPaths",
 			"brief containing DEFER_SETTLE emits session_settled shortly after prompt_result",
 		},
-		Note: "Test-only fixture. Pairing code is one-time and expires. Admin token/QR are local test material; never use in production. Stop this process with SIGTERM/SIGINT to stop collab-server.",
+		Note: "Test-only fixture for the trusted LAN. Admin is loopback-only HTTP without login; device API and QR are plaintext HTTP on the trusted LAN. Stop this process with SIGTERM/SIGINT to stop collab-server.",
 	}
 	rawDesc, err := json.MarshalIndent(desc, "", "  ")
 	if err != nil {
@@ -373,15 +376,7 @@ func createSampleProject(root string) error {
 	return nil
 }
 
-func randomToken() string {
-	buf := make([]byte, 24)
-	if _, err := rand.Read(buf); err != nil {
-		panic(err)
-	}
-	return base64.RawURLEncoding.EncodeToString(buf)
-}
-
-func adminJSON(client *http.Client, method, url, token string, body any) ([]byte, error) {
+func adminJSON(client *http.Client, method, url string, body any) ([]byte, error) {
 	var reader io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -395,7 +390,6 @@ func adminJSON(client *http.Client, method, url, token string, body any) ([]byte
 		return nil, err
 	}
 	req.Header.Set("X-Collab-Admin", "1")
-	req.Header.Set("Authorization", "Bearer "+token)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -411,30 +405,8 @@ func adminJSON(client *http.Client, method, url, token string, body any) ([]byte
 	return raw, nil
 }
 
-func firstActiveProfileID(client *http.Client, adminOrigin, token string) (string, error) {
-	raw, err := adminJSON(client, "GET", adminOrigin+"/admin/api/profiles", token, nil)
-	if err != nil {
-		return "", err
-	}
-	var resp struct {
-		Profiles []struct {
-			ID       string `json:"id"`
-			Archived bool   `json:"archived"`
-		} `json:"profiles"`
-	}
-	if err := json.Unmarshal(raw, &resp); err != nil {
-		return "", fmt.Errorf("decode profiles: %w", err)
-	}
-	for _, p := range resp.Profiles {
-		if !p.Archived && p.ID != "" {
-			return p.ID, nil
-		}
-	}
-	return "", errors.New("server has no active profile (expected seeded \"general\")")
-}
-
-func createPairing(client *http.Client, adminOrigin, token string) (pairingView, error) {
-	raw, err := adminJSON(client, "POST", adminOrigin+"/admin/api/pairing", token, nil)
+func createPairing(client *http.Client, adminOrigin string) (pairingView, error) {
+	raw, err := adminJSON(client, "POST", adminOrigin+"/admin/api/pairing", nil)
 	if err != nil {
 		return pairingView{}, err
 	}

@@ -6,36 +6,49 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.collab.AppRoute
 import app.collab.CollabViewModel
@@ -46,6 +59,14 @@ fun CollabApp(viewModel: CollabViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val messageText = state.message?.asString()
+    var bottomBarRoute by remember { mutableStateOf<AppRoute?>(null) }
+    var bottomBarHeightPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val bottomBarHeight = with(density) { bottomBarHeightPx.toDp() }
+    val reportBottomBar: (AppRoute, Int) -> Unit = { route, heightPx ->
+        bottomBarRoute = route
+        bottomBarHeightPx = heightPx
+    }
 
     LaunchedEffect(messageText) {
         if (messageText != null) {
@@ -78,12 +99,17 @@ fun CollabApp(viewModel: CollabViewModel) {
                     viewModel.back()
                 }
                 when (val route = state.route) {
-                    AppRoute.Chat -> ChatScreen(state = state, viewModel = viewModel)
+                    AppRoute.Chat -> ChatScreen(
+                        state = state,
+                        viewModel = viewModel,
+                        onComposerHeightChanged = { reportBottomBar(AppRoute.Chat, it) },
+                    )
                     AppRoute.Tasks -> TasksScreen(state = state, viewModel = viewModel)
                     is AppRoute.WorkerDetail -> WorkerDetailScreen(
                         workerId = route.workerId,
                         state = state,
                         viewModel = viewModel,
+                        onBottomBarHeightChanged = { reportBottomBar(route, it) },
                     )
                     AppRoute.Documents -> DocumentsScreen(state = state, viewModel = viewModel)
                     is AppRoute.DocumentPreview -> DocumentPreviewScreen(
@@ -95,6 +121,7 @@ fun CollabApp(viewModel: CollabViewModel) {
                         documentId = route.documentId,
                         state = state,
                         viewModel = viewModel,
+                        onBottomBarHeightChanged = { reportBottomBar(route, it) },
                     )
                     AppRoute.Settings -> SettingsRootScreen(viewModel = viewModel)
                     AppRoute.LargeModels -> LargeModelsScreen(state = state, viewModel = viewModel)
@@ -115,11 +142,15 @@ fun CollabApp(viewModel: CollabViewModel) {
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                 .padding(
                     start = 12.dp,
                     end = 12.dp,
-                    bottom = if (state.route == AppRoute.Chat) 86.dp else 20.dp,
+                    bottom = if (bottomBarRoute == state.route) {
+                        bottomBarHeight + 6.dp
+                    } else {
+                        16.dp
+                    },
                 ),
         )
         state.pendingTaskCancel?.let { request ->
@@ -141,7 +172,11 @@ private fun LoadingScreen() {
             .testTag("loading_screen"),
         contentAlignment = Alignment.Center,
     ) {
-        CircularProgressIndicator()
+        CircularProgressIndicator(
+            modifier = Modifier.size(24.dp),
+            strokeWidth = 2.4.dp,
+            color = MaterialTheme.colorScheme.primary,
+        )
     }
 }
 
@@ -151,47 +186,64 @@ private fun DatabaseResetScreen(
     onReset: () -> Unit,
 ) {
     var showConfirm by rememberSaveable { mutableStateOf(false) }
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(28.dp)
             .testTag("database_reset_screen"),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(
-            text = stringResource(R.string.database_error_title),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onBackground,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = stringResource(R.string.database_error_message),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = stringResource(R.string.database_error_detail, detail.take(300)),
-            style = MaterialTheme.typography.bodySmall,
-            fontFamily = FontFamily.Monospace,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(24.dp))
-        Button(
-            onClick = { showConfirm = true },
+        Column(
             modifier = Modifier
+                .align(Alignment.Center)
+                .widthIn(max = 480.dp)
                 .fillMaxWidth()
-                .testTag("database_reset_button"),
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 28.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(stringResource(R.string.database_reset_action))
+            Text(
+                text = stringResource(R.string.database_error_title),
+                style = MaterialTheme.typography.headlineSmall,
+                fontSize = 20.sp,
+                lineHeight = 27.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onBackground,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = stringResource(R.string.database_error_message),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(14.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                tonalElevation = 0.dp,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = stringResource(R.string.database_error_detail, detail.take(300)),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                )
+            }
+            Spacer(Modifier.height(24.dp))
+            CollabPrimaryButton(
+                text = stringResource(R.string.database_reset_action),
+                onClick = { showConfirm = true },
+                destructive = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("database_reset_button"),
+            )
         }
     }
 

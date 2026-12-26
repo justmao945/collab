@@ -30,6 +30,16 @@ func newPairingManager(ttl time.Duration) *pairingManager {
 	return &pairingManager{ttl: ttl, codes: map[string]pairingCode{}, now: time.Now}
 }
 
+// SetTTL updates the lifetime applied to newly created pairing codes.
+func (p *pairingManager) SetTTL(ttl time.Duration) {
+	if ttl <= 0 {
+		return
+	}
+	p.mu.Lock()
+	p.ttl = ttl
+	p.mu.Unlock()
+}
+
 func (p *pairingManager) purgeLocked() {
 	now := p.now()
 	for code, c := range p.codes {
@@ -87,12 +97,13 @@ func (p *pairingManager) Revoke(code string) bool {
 }
 
 // qrPayload is the exact JSON scanned by the Android app. Field order is
-// intentionally v, origin, code, spki, name.
+// intentionally v, origin, code, name. The LAN origin is plaintext HTTP on the
+// trusted LAN; the QR carries only that origin, a one-time code, and the server
+// name — never device credentials.
 type qrPayload struct {
 	V      int    `json:"v"`
 	Origin string `json:"origin"`
 	Code   string `json:"code"`
-	SPKI   string `json:"spki"`
 	Name   string `json:"name"`
 }
 
@@ -104,8 +115,8 @@ type pairingView struct {
 	QRPNGDataURL string    `json:"qrPngDataUrl"`
 }
 
-func buildPairingView(code string, expiresAt time.Time, origin, spki, name string) (pairingView, error) {
-	payload := qrPayload{V: 1, Origin: origin, Code: code, SPKI: spki, Name: name}
+func buildPairingView(code string, expiresAt time.Time, origin, name string) (pairingView, error) {
+	payload := qrPayload{V: 1, Origin: origin, Code: code, Name: name}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return pairingView{}, err

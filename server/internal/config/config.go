@@ -1,33 +1,29 @@
-// Package config loads and validates the collab server JSON configuration.
+// Package config defines the persisted server settings, validation rules, and
+// listener helpers shared by the collab server and its admin API.
 package config
 
 import (
-	"crypto/tls"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 )
 
-// Tool policies.
+// Runtime and persisted-setting defaults.
 const (
-	ToolPolicyReadOnly  = "read_only"
-	ToolPolicyReadWrite = "read_write"
+	DefaultDeviceListen = "0.0.0.0:7443"
+	DefaultAdminListen  = "127.0.0.1:8080"
+	DefaultOMPPath      = "omp"
+	DefaultMaxWorkers   = 2
 )
 
-// Admin authentication modes.
-const (
-	AdminModeLoopback = "loopback"
-	AdminModeToken    = "token"
-)
+const fallbackServerName = "collab-server"
 
 // AllowedOMPEfforts are the thinking levels accepted by verified omp 19.8.14.
 var AllowedOMPEfforts = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto"}
@@ -37,45 +33,20 @@ var (
 	providerPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 )
 
-// Config is the root server configuration document.
-type Config struct {
-	Name         string          `json:"name"`
-	Listen       string          `json:"listen"`
-	PublicOrigin string          `json:"publicOrigin"`
-	DataDir      string          `json:"dataDir"`
-	OMPPath      string          `json:"ompPath"`
-	Admin        AdminConfig     `json:"admin"`
-	TLS          TLSConfig       `json:"tls"`
-	Projects     []ProjectConfig `json:"projects"`
-	Models       []ModelConfig   `json:"models"`
-	Limits       LimitsConfig    `json:"limits"`
-}
-
-// AdminConfig controls browser-admin authentication. Device tokens are always separate.
-type AdminConfig struct {
-	Mode  string `json:"mode"`
-	Token string `json:"token,omitempty"`
-}
-
-// TLSConfig optionally supplies operator-provided certificate material.
-// When empty, a persistent self-signed certificate is generated in dataDir/tls.
-type TLSConfig struct {
-	CertFile string `json:"certFile"`
-	KeyFile  string `json:"keyFile"`
-}
-
-// ProjectConfig describes one workspace exposed to paired devices.
+// ProjectConfig is the SQLite-backed project definition managed through the
+// local admin API/UI. Projects are managed roots and Worker limits; tool access
+// is the host omp process's normal capabilities inside the trusted LAN/local
+// deployment boundary.
 type ProjectConfig struct {
-	ID               string `json:"id"`
-	Name             string `json:"name"`
-	Root             string `json:"root"`
-	AllowWrite       bool   `json:"allowWrite"`
-	MaxWorkers       int    `json:"maxWorkers"`
-	DefaultProfileID string `json:"defaultProfileId"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Root       string `json:"root"`
+	MaxWorkers int    `json:"maxWorkers"`
+	Revision   int    `json:"revision"`
 }
 
-// ModelConfig is a non-secret model catalog entry. Credentials live only in the
-// host omp configuration/environment.
+// ModelConfig is a non-secret model catalog entry stored in SQLite.
+// Credentials live only in the host omp configuration/environment.
 type ModelConfig struct {
 	Alias         string   `json:"alias"`
 	Name          string   `json:"name"`
@@ -83,7 +54,16 @@ type ModelConfig struct {
 	ModelID       string   `json:"modelId"`
 	Efforts       []string `json:"efforts"`
 	DefaultEffort string   `json:"defaultEffort"`
-	MaxToolPolicy string   `json:"maxToolPolicy"`
+	Revision      int      `json:"revision"`
+}
+
+// Settings is the single SQLite-backed settings document.
+type Settings struct {
+	Name         string
+	PublicOrigin string
+	OMPPath      string
+	Limits       LimitsConfig
+	Revision     int
 }
 
 // LimitsConfig bounds requests, stored history, and omp process supervision.
@@ -151,332 +131,29 @@ func (l LimitsConfig) ParkGrace() time.Duration {
 	return time.Duration(l.ParkGraceSeconds) * time.Second
 }
 
-// Load reads, defaults, and validates the configuration at path.
-func Load(path string) (*Config, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, fmt.Errorf("open config: %w", err)
+// DefaultDataDir returns the per-user data directory used when -dataDir is
+// omitted: $XDG_DATA_HOME/collab or ~/.local/share/collab.
+func DefaultDataDir() string {
+	if dir := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); dir != "" {
+		return filepath.Join(dir, "collab")
 	}
-	defer f.Close()
-
-	var cfg Config
-	dec := json.NewDecoder(f)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&cfg); err != nil {
-		return nil, fmt.Errorf("parse config: %w", err)
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		return ""
 	}
-	if err := ensureEOF(dec); err != nil {
-		return nil, fmt.Errorf("parse config: %w", err)
-	}
-
-	baseDir := filepath.Dir(path)
-	if err := cfg.resolvePaths(baseDir); err != nil {
-		return nil, err
-	}
-	cfg.applyDefaults()
-	if err := cfg.Validate(); err != nil {
-		return nil, err
-	}
-	return &cfg, nil
+	return filepath.Join(home, ".local", "share", "collab")
 }
 
-func ensureEOF(dec *json.Decoder) error {
-	var extra any
-	err := dec.Decode(&extra)
-	if errors.Is(err, io.EOF) {
-		return nil
+// DefaultServerName returns the host name used for the initial SQLite settings.
+func DefaultServerName() string {
+	if h, err := os.Hostname(); err == nil && strings.TrimSpace(h) != "" {
+		return strings.TrimSpace(h)
 	}
-	if err == nil {
-		return errors.New("unexpected trailing JSON data")
-	}
-	return err
+	return fallbackServerName
 }
 
-func (c *Config) resolvePaths(baseDir string) error {
-	c.DataDir = strings.TrimSpace(c.DataDir)
-	if c.DataDir == "" {
-		return errors.New("dataDir is required")
-	}
-	if !filepath.IsAbs(c.DataDir) {
-		c.DataDir = filepath.Join(baseDir, c.DataDir)
-	}
-	abs, err := filepath.Abs(c.DataDir)
-	if err != nil {
-		return fmt.Errorf("dataDir: %w", err)
-	}
-	c.DataDir = filepath.Clean(abs)
-
-	if c.TLS.CertFile != "" && !filepath.IsAbs(c.TLS.CertFile) {
-		c.TLS.CertFile = filepath.Join(baseDir, c.TLS.CertFile)
-	}
-	if c.TLS.KeyFile != "" && !filepath.IsAbs(c.TLS.KeyFile) {
-		c.TLS.KeyFile = filepath.Join(baseDir, c.TLS.KeyFile)
-	}
-	if strings.ContainsRune(c.OMPPath, os.PathSeparator) && !filepath.IsAbs(c.OMPPath) {
-		c.OMPPath = filepath.Join(baseDir, c.OMPPath)
-	}
-	return nil
-}
-
-func (c *Config) applyDefaults() {
-	c.Name = strings.TrimSpace(c.Name)
-	if c.Name == "" {
-		if h, err := os.Hostname(); err == nil && strings.TrimSpace(h) != "" {
-			c.Name = strings.TrimSpace(h)
-		} else {
-			c.Name = "collab-server"
-		}
-	}
-	c.Listen = strings.TrimSpace(c.Listen)
-	if c.Listen == "" {
-		c.Listen = "127.0.0.1:7443"
-	}
-	c.OMPPath = strings.TrimSpace(c.OMPPath)
-	if c.OMPPath == "" {
-		c.OMPPath = "omp"
-	}
-	c.PublicOrigin = strings.TrimSpace(c.PublicOrigin)
-	if c.PublicOrigin == "" {
-		if origin, err := deriveOrigin(c.Listen); err == nil {
-			c.PublicOrigin = origin
-		}
-	} else {
-		c.PublicOrigin = strings.TrimRight(c.PublicOrigin, "/")
-	}
-	c.Admin.Mode = strings.ToLower(strings.TrimSpace(c.Admin.Mode))
-	if c.Admin.Mode == "" {
-		c.Admin.Mode = AdminModeLoopback
-	}
-	if c.Admin.Token == "" {
-		c.Admin.Token = strings.TrimSpace(os.Getenv("COLLAB_ADMIN_TOKEN"))
-	}
-
-	d := DefaultLimits()
-	l := &c.Limits
-	if l.MaxActiveWorkers == 0 {
-		l.MaxActiveWorkers = d.MaxActiveWorkers
-	}
-	if l.MaxRequestBytes == 0 {
-		l.MaxRequestBytes = d.MaxRequestBytes
-	}
-	if l.MaxBriefBytes == 0 {
-		l.MaxBriefBytes = d.MaxBriefBytes
-	}
-	if l.MaxMessageBytes == 0 {
-		l.MaxMessageBytes = d.MaxMessageBytes
-	}
-	if l.MaxPromptBytes == 0 {
-		l.MaxPromptBytes = d.MaxPromptBytes
-	}
-	if l.MaxReadBytes == 0 {
-		l.MaxReadBytes = d.MaxReadBytes
-	}
-	if l.MaxReadLines == 0 {
-		l.MaxReadLines = d.MaxReadLines
-	}
-	if l.MaxReadFileBytes == 0 {
-		l.MaxReadFileBytes = d.MaxReadFileBytes
-	}
-	if l.MaxDirectoryEntries == 0 {
-		l.MaxDirectoryEntries = d.MaxDirectoryEntries
-	}
-	if l.EventRetention == 0 {
-		l.EventRetention = d.EventRetention
-	}
-	if l.EventReplayLimit == 0 {
-		l.EventReplayLimit = d.EventReplayLimit
-	}
-	if l.PairingCodeTTLSeconds == 0 {
-		l.PairingCodeTTLSeconds = d.PairingCodeTTLSeconds
-	}
-	if l.StartTimeoutSeconds == 0 {
-		l.StartTimeoutSeconds = d.StartTimeoutSeconds
-	}
-	if l.CommandTimeoutSeconds == 0 {
-		l.CommandTimeoutSeconds = d.CommandTimeoutSeconds
-	}
-	if l.AbortGraceSeconds == 0 {
-		l.AbortGraceSeconds = d.AbortGraceSeconds
-	}
-	if l.ParkGraceSeconds == 0 {
-		l.ParkGraceSeconds = d.ParkGraceSeconds
-	}
-	if l.LogRetention == 0 {
-		l.LogRetention = d.LogRetention
-	}
-	if l.MaxDevices == 0 {
-		l.MaxDevices = d.MaxDevices
-	}
-	if l.MaxProfiles == 0 {
-		l.MaxProfiles = d.MaxProfiles
-	}
-	for i := range c.Projects {
-		if c.Projects[i].MaxWorkers == 0 {
-			c.Projects[i].MaxWorkers = 2
-		}
-	}
-	for i := range c.Models {
-		if c.Models[i].MaxToolPolicy == "" {
-			c.Models[i].MaxToolPolicy = ToolPolicyReadOnly
-		}
-	}
-}
-
-func deriveOrigin(listen string) (string, error) {
-	host, port, err := net.SplitHostPort(listen)
-	if err != nil {
-		return "", err
-	}
-	if host == "" || host == "0.0.0.0" || host == "::" {
-		return "", errors.New("publicOrigin required")
-	}
-	if port == "443" {
-		return "https://" + formatHost(host), nil
-	}
-	return "https://" + net.JoinHostPort(host, port), nil
-}
-
-func formatHost(host string) string {
-	if ip := net.ParseIP(host); ip != nil && ip.To4() == nil {
-		return "[" + host + "]"
-	}
-	return host
-}
-
-// Validate checks every configured value without touching external services.
-func (c *Config) Validate() error {
-	if c.Name == "" || len(c.Name) > 100 {
-		return errors.New("name must be 1-100 characters")
-	}
-	if err := validateListen(c.Listen); err != nil {
-		return err
-	}
-	origin, err := parseOrigin(c.PublicOrigin)
-	if err != nil {
-		return fmt.Errorf("publicOrigin: %w", err)
-	}
-	c.PublicOrigin = origin
-
-	if c.Admin.Mode != AdminModeLoopback && c.Admin.Mode != AdminModeToken {
-		return fmt.Errorf("admin.mode must be %q or %q", AdminModeLoopback, AdminModeToken)
-	}
-	listenLoopback := isLoopbackListen(c.Listen)
-	if c.Admin.Mode == AdminModeLoopback && !listenLoopback {
-		return errors.New("admin.mode \"loopback\" is only allowed with a loopback listen address; configure admin.mode \"token\" for non-loopback access")
-	}
-	if c.Admin.Mode == AdminModeToken && len(c.Admin.Token) < 16 {
-		return errors.New("admin.mode \"token\" requires admin.token (or COLLAB_ADMIN_TOKEN) of at least 16 characters")
-	}
-
-	if (c.TLS.CertFile == "") != (c.TLS.KeyFile == "") {
-		return errors.New("tls.certFile and tls.keyFile must be provided together")
-	}
-	if c.TLS.CertFile != "" {
-		if _, err := os.Stat(c.TLS.CertFile); err != nil {
-			return fmt.Errorf("tls.certFile: %w", err)
-		}
-		if _, err := os.Stat(c.TLS.KeyFile); err != nil {
-			return fmt.Errorf("tls.keyFile: %w", err)
-		}
-	}
-	if c.DataDir == "" || !filepath.IsAbs(c.DataDir) {
-		return errors.New("dataDir must be an absolute path")
-	}
-
-	if c.OMPPath == "" {
-		return errors.New("ompPath must not be empty")
-	}
-	if strings.ContainsRune(c.OMPPath, os.PathSeparator) {
-		if _, err := os.Stat(c.OMPPath); err != nil {
-			return fmt.Errorf("ompPath: %w", err)
-		}
-	} else if _, err := exec.LookPath(c.OMPPath); err != nil {
-		return fmt.Errorf("ompPath %q not found in PATH: %w", c.OMPPath, err)
-	}
-
-	if err := validateLimits(c.Limits); err != nil {
-		return err
-	}
-	if err := validateProjects(c); err != nil {
-		return err
-	}
-	if err := validateModels(c.Models); err != nil {
-		return err
-	}
-	return nil
-}
-
-func validateListen(listen string) error {
-	host, portStr, err := net.SplitHostPort(listen)
-	if err != nil {
-		return fmt.Errorf("listen must be host:port: %w", err)
-	}
-	if host != "" && net.ParseIP(host) == nil && !regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$`).MatchString(host) && host != "localhost" {
-		return fmt.Errorf("listen host %q is invalid", host)
-	}
-	port, err := net.LookupPort("tcp", portStr)
-	if err != nil || port < 1 || port > 65535 {
-		return fmt.Errorf("listen port %q is invalid", portStr)
-	}
-	return nil
-}
-
-func isLoopbackListen(listen string) bool {
-	host, _, err := net.SplitHostPort(listen)
-	if err != nil {
-		return false
-	}
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
-}
-
-func parseOrigin(raw string) (string, error) {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return "", err
-	}
-	if u.Scheme != "https" {
-		return "", errors.New("must use https")
-	}
-	if u.User != nil {
-		return "", errors.New("must not contain userinfo")
-	}
-	if u.Host == "" {
-		return "", errors.New("host is required")
-	}
-	if u.Path != "" && u.Path != "/" {
-		return "", errors.New("must not contain a path")
-	}
-	if u.RawQuery != "" || u.Fragment != "" {
-		return "", errors.New("must not contain query or fragment")
-	}
-	if _, _, err := net.SplitHostPort(u.Host); err != nil {
-		if strings.Contains(u.Host, ":") && !strings.HasPrefix(u.Host, "[") {
-			return "", errors.New("invalid host/port")
-		}
-	}
-	host := strings.ToLower(u.Hostname())
-	if host == "" {
-		return "", errors.New("host is required")
-	}
-	port := u.Port()
-	if port != "" {
-		p, err := net.LookupPort("tcp", port)
-		if err != nil || p < 1 || p > 65535 {
-			return "", errors.New("invalid port")
-		}
-	}
-	origin := "https://" + formatHost(host)
-	if port != "" {
-		origin = "https://" + net.JoinHostPort(host, port)
-	}
-	return origin, nil
-}
-
-func validateLimits(l LimitsConfig) error {
+// ValidateLimits checks every configured limit without touching external services.
+func ValidateLimits(l LimitsConfig) error {
 	if l.MaxActiveWorkers < 1 || l.MaxActiveWorkers > 256 {
 		return errors.New("limits.maxActiveWorkers must be 1-256")
 	}
@@ -537,98 +214,86 @@ func validateLimits(l LimitsConfig) error {
 	return nil
 }
 
-func validateProjects(c *Config) error {
-	seenID := map[string]bool{}
-	seenName := map[string]bool{}
-	for i := range c.Projects {
-		p := &c.Projects[i]
-		p.ID = strings.TrimSpace(p.ID)
-		p.Name = strings.TrimSpace(p.Name)
-		if !idPattern.MatchString(p.ID) {
-			return fmt.Errorf("projects[%d].id %q is invalid", i, p.ID)
-		}
-		if seenID[p.ID] {
-			return fmt.Errorf("duplicate project id %q", p.ID)
-		}
-		seenID[p.ID] = true
-		if p.Name == "" || len(p.Name) > 100 {
-			return fmt.Errorf("project %q name must be 1-100 characters", p.ID)
-		}
-		if seenName[strings.ToLower(p.Name)] {
-			return fmt.Errorf("duplicate project name %q", p.Name)
-		}
-		seenName[strings.ToLower(p.Name)] = true
-		if p.Root == "" || !filepath.IsAbs(p.Root) {
-			return fmt.Errorf("project %q root must be an absolute path", p.ID)
-		}
-		root := filepath.Clean(p.Root)
-		info, err := os.Stat(root)
-		if err != nil {
-			return fmt.Errorf("project %q root: %w", p.ID, err)
-		}
-		if !info.IsDir() {
-			return fmt.Errorf("project %q root %q is not a directory", p.ID, root)
-		}
-		resolved, err := filepath.EvalSymlinks(root)
-		if err != nil {
-			return fmt.Errorf("project %q root: %w", p.ID, err)
-		}
-		p.Root = filepath.Clean(resolved)
-		if p.MaxWorkers < 1 || p.MaxWorkers > c.Limits.MaxActiveWorkers {
-			return fmt.Errorf("project %q maxWorkers must be 1..%d", p.ID, c.Limits.MaxActiveWorkers)
-		}
-		p.DefaultProfileID = strings.TrimSpace(p.DefaultProfileID)
+// ValidateProject normalizes and validates a project definition. Root must be
+// an existing absolute directory and is canonicalized via EvalSymlinks.
+func ValidateProject(p *ProjectConfig, limits LimitsConfig) error {
+	p.ID = strings.TrimSpace(p.ID)
+	p.Name = strings.TrimSpace(p.Name)
+	p.Root = strings.TrimSpace(p.Root)
+	if !idPattern.MatchString(p.ID) {
+		return fmt.Errorf("project id %q is invalid", p.ID)
+	}
+	if p.Name == "" || len(p.Name) > 100 {
+		return fmt.Errorf("project %q name must be 1-100 characters", p.ID)
+	}
+	if p.Root == "" || !filepath.IsAbs(p.Root) {
+		return fmt.Errorf("project %q root must be an absolute path", p.ID)
+	}
+	root := filepath.Clean(p.Root)
+	info, err := os.Stat(root)
+	if err != nil {
+		return fmt.Errorf("project %q root: %w", p.ID, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("project %q root %q is not a directory", p.ID, root)
+	}
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return fmt.Errorf("project %q root: %w", p.ID, err)
+	}
+	p.Root = filepath.Clean(resolved)
+	if p.MaxWorkers == 0 {
+		p.MaxWorkers = DefaultMaxWorkers
+	}
+	if p.MaxWorkers < 1 || p.MaxWorkers > limits.MaxActiveWorkers {
+		return fmt.Errorf("project %q maxWorkers must be 1..%d", p.ID, limits.MaxActiveWorkers)
 	}
 	return nil
 }
 
-func validateModels(models []ModelConfig) error {
-	seen := map[string]bool{}
-	for i := range models {
-		m := &models[i]
-		m.Alias = strings.TrimSpace(m.Alias)
-		m.Name = strings.TrimSpace(m.Name)
-		m.Provider = strings.TrimSpace(m.Provider)
-		m.ModelID = strings.TrimSpace(m.ModelID)
-		m.DefaultEffort = strings.TrimSpace(m.DefaultEffort)
-		m.MaxToolPolicy = strings.TrimSpace(m.MaxToolPolicy)
-		if !idPattern.MatchString(m.Alias) {
-			return fmt.Errorf("models[%d].alias %q is invalid", i, m.Alias)
+// ValidateModel normalizes and validates one model catalog entry.
+func ValidateModel(m *ModelConfig) error {
+	m.Alias = strings.TrimSpace(m.Alias)
+	m.Name = strings.TrimSpace(m.Name)
+	m.Provider = strings.TrimSpace(m.Provider)
+	m.ModelID = strings.TrimSpace(m.ModelID)
+	m.DefaultEffort = strings.TrimSpace(m.DefaultEffort)
+	if m.Efforts == nil {
+		m.Efforts = []string{}
+	}
+	if !idPattern.MatchString(m.Alias) {
+		return fmt.Errorf("model alias %q is invalid", m.Alias)
+	}
+	if m.Name == "" || len(m.Name) > 100 {
+		return fmt.Errorf("model %q name must be 1-100 characters", m.Alias)
+	}
+	if !providerPattern.MatchString(m.Provider) {
+		return fmt.Errorf("model %q provider %q is invalid", m.Alias, m.Provider)
+	}
+	if !validModelID(m.ModelID) {
+		return fmt.Errorf("model %q modelId %q is invalid", m.Alias, m.ModelID)
+	}
+	allowed := map[string]bool{}
+	for _, e := range AllowedOMPEfforts {
+		allowed[e] = true
+	}
+	seenEffort := map[string]bool{}
+	unique := make([]string, 0, len(m.Efforts))
+	for _, effort := range m.Efforts {
+		effort = strings.TrimSpace(effort)
+		if !allowed[effort] {
+			return fmt.Errorf("model %q effort %q is not supported by omp (allowed: %s)", m.Alias, effort, strings.Join(AllowedOMPEfforts, ", "))
 		}
-		if seen[m.Alias] {
-			return fmt.Errorf("duplicate model alias %q", m.Alias)
+		if seenEffort[effort] {
+			return fmt.Errorf("model %q has duplicate effort %q", m.Alias, effort)
 		}
-		seen[m.Alias] = true
-		if m.Name == "" || len(m.Name) > 100 {
-			return fmt.Errorf("model %q name must be 1-100 characters", m.Alias)
-		}
-		if !providerPattern.MatchString(m.Provider) {
-			return fmt.Errorf("model %q provider %q is invalid", m.Alias, m.Provider)
-		}
-		if !validModelID(m.ModelID) {
-			return fmt.Errorf("model %q modelId %q is invalid", m.Alias, m.ModelID)
-		}
-		if m.MaxToolPolicy != ToolPolicyReadOnly && m.MaxToolPolicy != ToolPolicyReadWrite {
-			return fmt.Errorf("model %q maxToolPolicy must be %q or %q", m.Alias, ToolPolicyReadOnly, ToolPolicyReadWrite)
-		}
-		allowed := map[string]bool{}
-		for _, e := range AllowedOMPEfforts {
-			allowed[e] = true
-		}
-		seenEffort := map[string]bool{}
-		for _, effort := range m.Efforts {
-			if !allowed[effort] {
-				return fmt.Errorf("model %q effort %q is not supported by omp (allowed: %s)", m.Alias, effort, strings.Join(AllowedOMPEfforts, ", "))
-			}
-			if seenEffort[effort] {
-				return fmt.Errorf("model %q has duplicate effort %q", m.Alias, effort)
-			}
-			seenEffort[effort] = true
-		}
-		if m.DefaultEffort != "" {
-			if len(m.Efforts) == 0 || !seenEffort[m.DefaultEffort] {
-				return fmt.Errorf("model %q defaultEffort %q must be one of its efforts", m.Alias, m.DefaultEffort)
-			}
+		seenEffort[effort] = true
+		unique = append(unique, effort)
+	}
+	m.Efforts = unique
+	if m.DefaultEffort != "" {
+		if len(m.Efforts) == 0 || !seenEffort[m.DefaultEffort] {
+			return fmt.Errorf("model %q defaultEffort %q must be one of its efforts", m.Alias, m.DefaultEffort)
 		}
 	}
 	return nil
@@ -646,58 +311,232 @@ func validModelID(id string) bool {
 	return true
 }
 
-// LookupModel returns the catalog entry for alias.
-func (c *Config) LookupModel(alias string) (ModelConfig, bool) {
-	for _, m := range c.Models {
-		if m.Alias == alias {
-			return m, true
+// ValidateSettings normalizes and validates the SQLite settings row.
+func ValidateSettings(s *Settings) error {
+	s.Name = strings.TrimSpace(s.Name)
+	if s.Name == "" || len(s.Name) > 100 {
+		return errors.New("serverName must be 1-100 characters")
+	}
+	origin, err := NormalizePublicOrigin(s.PublicOrigin)
+	if err != nil {
+		return fmt.Errorf("publicOrigin: %w", err)
+	}
+	s.PublicOrigin = origin
+	s.OMPPath = strings.TrimSpace(s.OMPPath)
+	if s.OMPPath == "" {
+		return errors.New("ompPath must not be empty")
+	}
+	if strings.ContainsRune(s.OMPPath, os.PathSeparator) && !filepath.IsAbs(s.OMPPath) {
+		return errors.New("ompPath must be absolute when it contains a path separator")
+	}
+	if filepath.IsAbs(s.OMPPath) {
+		if _, err := os.Stat(s.OMPPath); err != nil {
+			return fmt.Errorf("ompPath: %w", err)
 		}
 	}
-	return ModelConfig{}, false
+	if err := ValidateLimits(s.Limits); err != nil {
+		return err
+	}
+	return nil
 }
 
-// LookupProject returns the project config for id.
-func (c *Config) LookupProject(id string) (ProjectConfig, bool) {
-	for _, p := range c.Projects {
-		if p.ID == id {
-			return p, true
+// NormalizePublicOrigin validates and canonicalizes an HTTP origin reachable
+// from the LAN. Loopback, wildcard, and localhost hosts are rejected because
+// devices pair and connect over the trusted LAN.
+func NormalizePublicOrigin(raw string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return "", err
+	}
+	if u.Scheme != "http" {
+		return "", errors.New("must use http")
+	}
+	if u.User != nil {
+		return "", errors.New("must not contain userinfo")
+	}
+	if u.Host == "" {
+		return "", errors.New("host is required")
+	}
+	if u.Path != "" && u.Path != "/" {
+		return "", errors.New("must not contain a path")
+	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return "", errors.New("must not contain query or fragment")
+	}
+	if _, _, err := net.SplitHostPort(u.Host); err != nil {
+		if strings.Contains(u.Host, ":") && !strings.HasPrefix(u.Host, "[") {
+			return "", errors.New("invalid host/port")
 		}
 	}
-	return ProjectConfig{}, false
+	host := strings.ToLower(u.Hostname())
+	if host == "" {
+		return "", errors.New("host is required")
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return "", errors.New("must be reachable from the LAN, not localhost")
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.IsLoopback() {
+			return "", errors.New("must be reachable from the LAN, not a loopback address")
+		}
+		if ip.IsUnspecified() {
+			return "", errors.New("must be reachable from the LAN, not a wildcard address")
+		}
+	}
+	port := u.Port()
+	if port != "" {
+		p, err := net.LookupPort("tcp", port)
+		if err != nil || p < 1 || p > 65535 {
+			return "", errors.New("invalid port")
+		}
+	}
+	origin := "http://" + FormatHost(host)
+	if port != "" {
+		origin = "http://" + net.JoinHostPort(host, port)
+	}
+	return origin, nil
 }
 
-// PolicyAllows reports whether a model whose maximum policy is max allows policy.
-func PolicyAllows(max, policy string) bool {
-	switch max {
-	case ToolPolicyReadWrite:
-		return policy == ToolPolicyReadOnly || policy == ToolPolicyReadWrite
-	case ToolPolicyReadOnly:
-		return policy == ToolPolicyReadOnly
-	default:
+// ValidateDeviceListen validates the plaintext device/worker listener address.
+func ValidateDeviceListen(listen string) error {
+	host, portStr, err := net.SplitHostPort(listen)
+	if err != nil {
+		return fmt.Errorf("listen must be host:port: %w", err)
+	}
+	if host != "" && net.ParseIP(host) == nil && !regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$`).MatchString(host) && !strings.EqualFold(host, "localhost") {
+		return fmt.Errorf("listen host %q is invalid", host)
+	}
+	port, err := net.LookupPort("tcp", portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return fmt.Errorf("listen port %q is invalid", portStr)
+	}
+	return nil
+}
+
+// ValidateAdminListen requires an explicit numeric loopback address for the
+// plaintext admin listener. Wildcards, LAN IPs, and hostnames are rejected.
+func ValidateAdminListen(listen string) error {
+	host, portStr, err := net.SplitHostPort(listen)
+	if err != nil {
+		return fmt.Errorf("adminListen must be host:port: %w", err)
+	}
+	port, err := net.LookupPort("tcp", portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return fmt.Errorf("adminListen port %q is invalid", portStr)
+	}
+	if host == "" {
+		return errors.New("adminListen must bind an explicit numeric loopback address such as 127.0.0.1:8080; wildcard addresses are not allowed")
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return fmt.Errorf("adminListen must use a numeric loopback address (e.g. 127.0.0.1:8080 or [::1]:8080), got host %q", host)
+	}
+	if !ip.IsLoopback() {
+		return fmt.Errorf("adminListen must be loopback-only, got %q", host)
+	}
+	return nil
+}
+
+// ListenAddressConflict reports whether the two host:port values would bind
+// the same address, including wildcard/loopback overlaps on the same port.
+func ListenAddressConflict(listen, other string) bool {
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
 		return false
 	}
-}
-
-// AdminTokenConfigured reports whether token mode has a usable token without exposing it.
-func (c *Config) AdminTokenConfigured() bool {
-	return c.Admin.Mode == AdminModeToken && len(c.Admin.Token) >= 16
-}
-
-// CertificateDNSNames returns DNS SANs for the generated TLS certificate.
-func (c *Config) CertificateDNSNames() []string {
-	return certificateDNSNames(c.PublicOrigin, c.Listen, c.Name)
-}
-
-// CertificateIPs returns IP SANs for the generated TLS certificate.
-func (c *Config) CertificateIPs() []net.IP {
-	return certificateIPs(c.PublicOrigin, c.Listen)
-}
-
-// ServerTLSConfig returns a server tls.Config for the loaded certificate.
-func ServerTLSConfig(cert tls.Certificate) *tls.Config {
-	return &tls.Config{
-		MinVersion:   tls.VersionTLS12,
-		Certificates: []tls.Certificate{cert},
-		NextProtos:   []string{"http/1.1"},
+	otherHost, otherPort, err := net.SplitHostPort(other)
+	if err != nil || port != otherPort {
+		return false
 	}
+	if host == "" || otherHost == "" {
+		return true
+	}
+	aip := net.ParseIP(host)
+	bip := net.ParseIP(otherHost)
+	if aip != nil && bip != nil {
+		return aip.IsUnspecified() || bip.IsUnspecified() || aip.Equal(bip)
+	}
+	return strings.EqualFold(host, otherHost)
+}
+
+// DerivePublicOrigin builds the initial HTTP origin for the device listener.
+// Wildcard or loopback listeners use the first usable LAN IPv4 address so the
+// QR origin is reachable from devices on the trusted LAN.
+func DerivePublicOrigin(listen string) (string, error) {
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return "", err
+	}
+	originHost := strings.TrimSpace(host)
+	switch {
+	case originHost == "" || originHost == "0.0.0.0" || originHost == "::":
+		originHost = lanIPv4()
+	case strings.EqualFold(originHost, "localhost"):
+		originHost = lanIPv4()
+	default:
+		if ip := net.ParseIP(originHost); ip != nil {
+			if ip.IsUnspecified() || ip.IsLoopback() {
+				originHost = lanIPv4()
+			} else {
+				originHost = ip.String()
+			}
+		}
+	}
+	if originHost == "" {
+		originHost = "127.0.0.1"
+	}
+	if port == "80" {
+		return "http://" + FormatHost(originHost), nil
+	}
+	return "http://" + net.JoinHostPort(originHost, port), nil
+}
+
+func lanIPv4() string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return "127.0.0.1"
+	}
+	sort.Slice(ifaces, func(i, j int) bool { return ifaces[i].Index < ifaces[j].Index })
+	var fallback string
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, addr := range addrs {
+			var ip net.IP
+			switch v := addr.(type) {
+			case *net.IPNet:
+				ip = v.IP
+			case *net.IPAddr:
+				ip = v.IP
+			}
+			if ip == nil || ip.To4() == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+				continue
+			}
+			if ipv4 := ip.To4(); ipv4 != nil {
+				if ipv4.IsPrivate() {
+					return ipv4.String()
+				}
+				if fallback == "" {
+					fallback = ipv4.String()
+				}
+			}
+		}
+	}
+	if fallback != "" {
+		return fallback
+	}
+	return "127.0.0.1"
+}
+
+// FormatHost wraps IPv6 literals in brackets for URL rendering.
+func FormatHost(host string) string {
+	if ip := net.ParseIP(host); ip != nil && ip.To4() == nil {
+		return "[" + host + "]"
+	}
+	return host
 }

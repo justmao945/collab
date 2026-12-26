@@ -115,14 +115,10 @@ func (r *Runner) saveLocked() {
 	}
 }
 
-func toolList(policy string) string {
-	if policy == "read_write" {
-		return "read,grep,glob,edit,write,bash"
-	}
-	return "read,grep,glob"
-}
-
 func (r *Runner) ompArgs(promptFile string) []string {
+	// Workers use omp's normal full tool capabilities on the trusted host; no
+	// tool allowlist or capability-disable flags are applied. --auto-approve is
+	// required so headless RPC tool calls can execute without a TUI prompt.
 	args := []string{
 		"--mode=rpc",
 		"--no-ui",
@@ -130,19 +126,11 @@ func (r *Runner) ompArgs(promptFile string) []string {
 		"--session-dir=" + r.cfg.SessionDir,
 		"--session-id=" + r.rec.SessionID,
 		"--model=" + r.rec.Provider + "/" + r.rec.ModelID,
-		"--no-tools",
-		"--tools=" + toolList(r.rec.ToolPolicy),
-		"--no-extensions",
-		"--no-skills",
-		"--no-lsp",
-		"--no-pty",
+		"--auto-approve",
 		"--no-title",
 	}
 	if r.rec.Effort != "" {
 		args = append(args, "--thinking="+r.rec.Effort)
-	}
-	if r.rec.ToolPolicy == "read_write" {
-		args = append(args, "--auto-approve")
 	}
 	if promptFile != "" {
 		args = append(args, "--append-system-prompt="+promptFile)

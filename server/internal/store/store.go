@@ -23,6 +23,9 @@ var (
 	ErrSlugConflict     = errors.New("slug conflict")
 	ErrLimit            = errors.New("limit reached")
 	ErrArchived         = errors.New("archived")
+	ErrExists           = errors.New("already exists")
+	ErrNameConflict     = errors.New("name conflict")
+	ErrInUse            = errors.New("in use")
 )
 
 // Store is the SQLite persistence layer. Writes are serialized through a
@@ -110,8 +113,6 @@ func (s *Store) migrate() error {
 			prompt TEXT NOT NULL DEFAULT '',
 			model_alias TEXT NOT NULL,
 			effort TEXT NOT NULL DEFAULT '',
-			tool_policy TEXT NOT NULL,
-			default_project_id TEXT NOT NULL DEFAULT '',
 			revision INTEGER NOT NULL,
 			archived INTEGER NOT NULL DEFAULT 0,
 			created_at TEXT NOT NULL,
@@ -127,7 +128,6 @@ func (s *Store) migrate() error {
 			model_alias TEXT NOT NULL,
 			model_name TEXT NOT NULL,
 			effort TEXT NOT NULL DEFAULT '',
-			tool_policy TEXT NOT NULL,
 			brief TEXT NOT NULL,
 			status TEXT NOT NULL,
 			current_activity TEXT NOT NULL DEFAULT '',
@@ -177,13 +177,89 @@ func (s *Store) migrate() error {
 			message TEXT NOT NULL
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_workers_project_status ON workers(project_id, status)`,
+		`CREATE TABLE IF NOT EXISTS settings (
+			id INTEGER PRIMARY KEY CHECK (id = 1),
+			name TEXT NOT NULL,
+			public_origin TEXT NOT NULL,
+			omp_path TEXT NOT NULL,
+			limits TEXT NOT NULL,
+			revision INTEGER NOT NULL,
+			updated_at TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS projects (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+			root TEXT NOT NULL,
+			max_workers INTEGER NOT NULL,
+			revision INTEGER NOT NULL,
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS models (
+			alias TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			provider TEXT NOT NULL,
+			model_id TEXT NOT NULL,
+			efforts TEXT NOT NULL DEFAULT '[]',
+			default_effort TEXT NOT NULL DEFAULT '',
+			revision INTEGER NOT NULL,
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL
+		)`,
 	}
 	for _, stmt := range stmts {
 		if _, err := s.db.Exec(stmt); err != nil {
 			return fmt.Errorf("migrate: %w", err)
 		}
 	}
+	// Clean cutover from earlier tool-policy/routing schema revisions: drop
+	// obsolete columns in place while preserving profiles, workers, history,
+	// projects, and models.
+	for _, col := range []struct{ table, column string }{
+		{"profiles", "tool_policy"},
+		{"profiles", "default_project_id"},
+		{"workers", "tool_policy"},
+		{"projects", "allow_write"},
+		{"projects", "default_profile_id"},
+		{"models", "max_tool_policy"},
+	} {
+		if err := s.dropColumnIfExists(col.table, col.column); err != nil {
+			return fmt.Errorf("migrate drop %s.%s: %w", col.table, col.column, err)
+		}
+	}
 	return nil
+}
+
+func (s *Store) dropColumnIfExists(table, column string) error {
+	rows, err := s.db.Query(`PRAGMA table_info(` + table + `)`)
+	if err != nil {
+		return err
+	}
+	found := false
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		if name == column {
+			found = true
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if !found {
+		return nil
+	}
+	_, err = s.db.Exec(`ALTER TABLE ` + table + ` DROP COLUMN ` + column)
+	return err
 }
 
 // StartEpoch starts a fresh event epoch and clears retained events. Snapshot

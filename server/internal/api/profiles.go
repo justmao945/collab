@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 
-	"collab/server/internal/config"
 	"collab/server/internal/idgen"
 	"collab/server/internal/model"
 	"collab/server/internal/store"
@@ -23,15 +22,13 @@ type requestError struct {
 func (e *requestError) Error() string { return e.Code + ": " + e.Message }
 
 type profileInput struct {
-	Slug             string `json:"slug"`
-	Name             string `json:"name"`
-	IntendedUse      string `json:"intendedUse"`
-	Prompt           string `json:"prompt"`
-	ModelAlias       string `json:"modelAlias"`
-	Effort           string `json:"effort"`
-	ToolPolicy       string `json:"toolPolicy"`
-	DefaultProjectID string `json:"defaultProjectId"`
-	Revision         int    `json:"revision"`
+	Slug        string  `json:"slug"`
+	Name        string  `json:"name"`
+	IntendedUse string  `json:"intendedUse"`
+	Prompt      *string `json:"prompt"`
+	ModelAlias  string  `json:"modelAlias"`
+	Effort      string  `json:"effort"`
+	Revision    int     `json:"revision"`
 }
 
 func slugify(s string) string {
@@ -81,17 +78,27 @@ func (s *Server) validateProfileInput(in profileInput, existing *model.Profile) 
 	if len(p.IntendedUse) > 500 {
 		return p, &requestError{400, "invalid_request", "intendedUse must be at most 500 characters"}
 	}
-	p.Prompt = in.Prompt
-	if int64(len(p.Prompt)) > s.cfg.Limits.MaxPromptBytes {
+	switch {
+	case in.Prompt != nil:
+		p.Prompt = *in.Prompt
+	case existing != nil:
+		p.Prompt = existing.Prompt
+	default:
+		p.Prompt = ""
+	}
+	if int64(len(p.Prompt)) > s.limits().MaxPromptBytes {
 		return p, &requestError{413, "prompt_too_large", "prompt exceeds size limit"}
 	}
 	p.ModelAlias = strings.TrimSpace(in.ModelAlias)
 	if p.ModelAlias == "" {
 		return p, &requestError{400, "invalid_model", "modelAlias is required"}
 	}
-	mc, ok := s.cfg.LookupModel(p.ModelAlias)
-	if !ok {
+	mc, err := s.st.GetModel(p.ModelAlias)
+	if errors.Is(err, store.ErrNotFound) {
 		return p, &requestError{400, "invalid_model", "modelAlias is not in the catalog"}
+	}
+	if err != nil {
+		return p, &requestError{500, "internal_error", "failed to load model"}
 	}
 	p.Effort = strings.TrimSpace(in.Effort)
 	if p.Effort != "" {
@@ -107,22 +114,6 @@ func (s *Server) validateProfileInput(in profileInput, existing *model.Profile) 
 		}
 		if !found {
 			return p, &requestError{400, "invalid_effort", "effort is not supported by the selected model"}
-		}
-	}
-	p.ToolPolicy = strings.TrimSpace(in.ToolPolicy)
-	if p.ToolPolicy == "" {
-		p.ToolPolicy = config.ToolPolicyReadOnly
-	}
-	if p.ToolPolicy != config.ToolPolicyReadOnly && p.ToolPolicy != config.ToolPolicyReadWrite {
-		return p, &requestError{400, "invalid_tool_policy", "toolPolicy must be read_only or read_write"}
-	}
-	if !config.PolicyAllows(mc.MaxToolPolicy, p.ToolPolicy) {
-		return p, &requestError{400, "tool_policy_not_allowed", "model maxToolPolicy does not allow this toolPolicy"}
-	}
-	p.DefaultProjectID = strings.TrimSpace(in.DefaultProjectID)
-	if p.DefaultProjectID != "" {
-		if _, ok := s.cfg.LookupProject(p.DefaultProjectID); !ok {
-			return p, &requestError{400, "invalid_project", "defaultProjectId is not a configured project"}
 		}
 	}
 	p.Slug = strings.ToLower(strings.TrimSpace(in.Slug))
@@ -151,7 +142,7 @@ func (s *Server) handleListProfiles(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCreateProfile(w http.ResponseWriter, r *http.Request) {
 	var in profileInput
-	if err := decodeBody(r, &in, s.cfg.Limits.MaxRequestBytes); err != nil {
+	if err := decodeBody(r, &in, s.maxRequestBytes()); err != nil {
 		status, code, msg := decodeErrorStatus(err)
 		writeError(w, status, code, msg)
 		return
@@ -187,7 +178,7 @@ func (s *Server) handleUpdateProfile(w http.ResponseWriter, r *http.Request, id 
 		return
 	}
 	var in profileInput
-	if err := decodeBody(r, &in, s.cfg.Limits.MaxRequestBytes); err != nil {
+	if err := decodeBody(r, &in, s.maxRequestBytes()); err != nil {
 		status, code, msg := decodeErrorStatus(err)
 		writeError(w, status, code, msg)
 		return

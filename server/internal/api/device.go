@@ -26,7 +26,12 @@ func (s *Server) routeDevice(w http.ResponseWriter, r *http.Request, dev model.D
 			writeError(w, 405, "method_not_allowed", "method not allowed")
 			return
 		}
-		writeJSON(w, 200, map[string]any{"projects": s.deviceProjects()})
+		projects, err := s.deviceProjects()
+		if err != nil {
+			writeError(w, 500, "internal_error", "failed to load projects")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"projects": projects})
 	case "/v1/projects/read":
 		if r.Method != "POST" {
 			writeError(w, 405, "method_not_allowed", "method not allowed")
@@ -38,7 +43,12 @@ func (s *Server) routeDevice(w http.ResponseWriter, r *http.Request, dev model.D
 			writeError(w, 405, "method_not_allowed", "method not allowed")
 			return
 		}
-		writeJSON(w, 200, map[string]any{"models": s.deviceCatalog()})
+		catalog, err := s.deviceCatalog()
+		if err != nil {
+			writeError(w, 500, "internal_error", "failed to load model catalog")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"models": catalog})
 	case "/v1/profiles":
 		switch r.Method {
 		case "GET":
@@ -123,17 +133,25 @@ func (s *Server) routeDevice(w http.ResponseWriter, r *http.Request, dev model.D
 	}
 }
 
-func (s *Server) deviceProjects() []model.Project {
-	out := make([]model.Project, 0, len(s.cfg.Projects))
-	for _, p := range s.cfg.Projects {
-		out = append(out, model.Project{ID: p.ID, Name: p.Name, AllowWrite: p.AllowWrite})
+func (s *Server) deviceProjects() ([]model.Project, error) {
+	projects, err := s.st.ListProjects()
+	if err != nil {
+		return nil, err
 	}
-	return out
+	out := make([]model.Project, 0, len(projects))
+	for _, p := range projects {
+		out = append(out, model.Project{ID: p.ID, Name: p.Name})
+	}
+	return out, nil
 }
 
-func (s *Server) deviceCatalog() []model.CatalogModel {
-	out := make([]model.CatalogModel, 0, len(s.cfg.Models))
-	for _, m := range s.cfg.Models {
+func (s *Server) deviceCatalog() ([]model.CatalogModel, error) {
+	models, err := s.st.ListModels()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]model.CatalogModel, 0, len(models))
+	for _, m := range models {
 		efforts := m.Efforts
 		if efforts == nil {
 			efforts = []string{}
@@ -143,12 +161,13 @@ func (s *Server) deviceCatalog() []model.CatalogModel {
 			Efforts: append([]string(nil), efforts...), DefaultEffort: m.DefaultEffort,
 		})
 	}
-	return out
+	return out, nil
 }
 
 func (s *Server) handleProjectRead(w http.ResponseWriter, r *http.Request) {
 	var req readRequest
-	if err := decodeBody(r, &req, s.cfg.Limits.MaxRequestBytes); err != nil {
+	limits := s.limits()
+	if err := decodeBody(r, &req, s.maxRequestBytes()); err != nil {
 		status, code, msg := decodeErrorStatus(err)
 		writeError(w, status, code, msg)
 		return
@@ -157,13 +176,17 @@ func (s *Server) handleProjectRead(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "invalid_request", "projectId is required")
 		return
 	}
-	project, ok := s.cfg.LookupProject(req.ProjectID)
-	if !ok {
+	project, err := s.st.GetProject(strings.TrimSpace(req.ProjectID))
+	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, 404, "project_not_found", "project not found")
 		return
 	}
+	if err != nil {
+		writeError(w, 500, "internal_error", "failed to load project")
+		return
+	}
 	result, rerr := readProjectFile(project.Root, req.Path, req.Offset, req.Limit,
-		s.cfg.Limits.MaxReadBytes, s.cfg.Limits.MaxReadLines, s.cfg.Limits.MaxReadFileBytes, s.cfg.Limits.MaxDirectoryEntries)
+		limits.MaxReadBytes, limits.MaxReadLines, limits.MaxReadFileBytes, limits.MaxDirectoryEntries)
 	if rerr != nil {
 		writeError(w, rerr.Status, rerr.Code, rerr.Message)
 		return
@@ -178,7 +201,7 @@ type pairRequest struct {
 
 func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 	var req pairRequest
-	if err := decodeBody(r, &req, s.cfg.Limits.MaxRequestBytes); err != nil {
+	if err := decodeBody(r, &req, s.maxRequestBytes()); err != nil {
 		status, code, msg := decodeErrorStatus(err)
 		writeError(w, status, code, msg)
 		return
@@ -212,7 +235,7 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"deviceId":    dev.ID,
 		"deviceToken": token,
-		"serverName":  s.cfg.Name,
+		"serverName":  s.currentSettings().Name,
 	})
 }
 
@@ -245,21 +268,29 @@ func parseEventsQuery(r *http.Request, s *Server) (after int64, epoch string, ha
 		}
 		limit = n
 	}
-	if limit > s.cfg.Limits.EventReplayLimit {
-		limit = s.cfg.Limits.EventReplayLimit
+	if limit > s.limits().EventReplayLimit {
+		limit = s.limits().EventReplayLimit
 	}
 	return after, epoch, hasAfter, hasEpoch, limit, nil
 }
 
-func (s *Server) buildSnapshot(batch store.EventBatch) model.Snapshot {
+func (s *Server) buildSnapshot(batch store.EventBatch) (model.Snapshot, error) {
+	projects, err := s.deviceProjects()
+	if err != nil {
+		return model.Snapshot{}, err
+	}
+	models, err := s.deviceCatalog()
+	if err != nil {
+		return model.Snapshot{}, err
+	}
 	return model.Snapshot{
-		Projects: s.deviceProjects(),
-		Models:   s.deviceCatalog(),
+		Projects: projects,
+		Models:   models,
 		Profiles: batch.Profiles,
 		Workers:  batch.Workers,
 		Epoch:    batch.Epoch,
 		HeadSeq:  batch.HeadSeq,
-	}
+	}, nil
 }
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request, dev model.Device) {
@@ -283,7 +314,11 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request, dev model.
 		resp.Events = []model.Event{}
 	}
 	if batch.Reset {
-		snap := s.buildSnapshot(batch)
+		snap, err := s.buildSnapshot(batch)
+		if err != nil {
+			writeError(w, 500, "internal_error", "failed to build snapshot")
+			return
+		}
 		resp.Snapshot = &snap
 	}
 	writeJSON(w, 200, resp)
@@ -351,7 +386,11 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request, dev model.Devi
 	}
 	lastSeq := int64(0)
 	if batch.Reset {
-		snap := s.buildSnapshot(batch)
+		snap, err := s.buildSnapshot(batch)
+		if err != nil {
+			_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseInternalServerErr, "snapshot failed"), time.Now().Add(5*time.Second))
+			return
+		}
 		if err := writeJSONMsg(wsSnapshotMessage{Type: "snapshot", Epoch: snap.Epoch, HeadSeq: snap.HeadSeq, Reset: true, Snapshot: snap}); err != nil {
 			return
 		}

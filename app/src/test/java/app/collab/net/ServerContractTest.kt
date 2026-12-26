@@ -2,27 +2,26 @@ package app.collab.net
 
 import app.collab.model.ProfileWriteRequest
 import app.collab.model.WorkerCreateRequest
-import java.security.MessageDigest
 import java.time.Instant
-import java.security.cert.CertificateException
-import java.security.cert.X509Certificate
-import java.util.Base64
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import okhttp3.OkHttpClient
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
-import okhttp3.tls.HandshakeCertificates
-import okhttp3.tls.HeldCertificate
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -30,22 +29,11 @@ import org.junit.Test
 
 class ServerContractTest {
     private lateinit var server: MockWebServer
-    private lateinit var heldCertificate: HeldCertificate
-    private lateinit var spki: String
 
     @Before
     fun setUp() {
-        heldCertificate = HeldCertificate.Builder()
-            .commonName("localhost")
-            .addSubjectAlternativeName("localhost")
-            .build()
-        val serverHandshake = HandshakeCertificates.Builder()
-            .heldCertificate(heldCertificate)
-            .build()
         server = MockWebServer()
-        server.useHttps(serverHandshake.sslSocketFactory(), false)
         server.start()
-        spki = sha256Spki(heldCertificate.certificate)
     }
 
     @After
@@ -53,7 +41,7 @@ class ServerContractTest {
         runCatching { server.shutdown() }
     }
 
-    private fun originFor(host: String = "localhost"): String = "https://$host:${server.port}"
+    private fun originFor(host: String = "localhost"): String = "http://$host:${server.port}"
 
     private fun client(attempts: Int = 3): HttpServerClient {
         return HttpServerClient(
@@ -62,10 +50,12 @@ class ServerContractTest {
         )
     }
 
-    private fun connection(token: String = "device-token"): ServerConnection =
+    private fun connection(
+        token: String = "device-token",
+        origin: String = originFor(),
+    ): ServerConnection =
         ServerConnection(
-            origin = originFor(),
-            spki = spki,
+            origin = origin,
             serverName = "Test Server",
             deviceId = "device-1",
             token = token,
@@ -74,35 +64,42 @@ class ServerContractTest {
     private fun qrJson(
         origin: String = originFor(),
         code: String = "one-time",
-        pin: String = spki,
         name: String = "Test Server",
-    ): String = """{"v":1,"origin":"$origin","code":"$code","spki":"$pin","name":"$name"}"""
+    ): String = """{"v":1,"origin":"$origin","code":"$code","name":"$name"}"""
 
     @Test
-    fun qrPayloadValidationRequiresV1HttpsOriginAndThirtyTwoByteSpki() {
+    fun qrPayloadValidationRequiresV1HttpOriginHostAndPairCode() {
         val parsed = QrPayloadParser.parse(qrJson())
         assertEquals(originFor(), parsed.origin)
+        assertTrue(parsed.origin.startsWith("http://"))
         assertEquals("one-time", parsed.code)
-        assertEquals(spki, parsed.spki)
         assertEquals("Test Server", parsed.name)
 
-        val unpadded = spki.trimEnd('=')
-        assertEquals(spki, QrPayloadParser.parse(qrJson(pin = unpadded)).spki)
-
-        assertEquals("https://example.com", QrPayloadParser.normalizeOrigin("https://example.com/"))
-        assertEquals("https://example.com:8443", QrPayloadParser.normalizeOrigin("https://example.com:8443"))
+        assertEquals("http://example.com", QrPayloadParser.normalizeOrigin("http://example.com/"))
+        assertEquals("http://example.com:7443", QrPayloadParser.normalizeOrigin("http://example.com:7443"))
+        assertEquals(
+            "http://192.168.1.20:7443",
+            QrPayloadParser.normalizeOrigin("http://192.168.1.20:7443"),
+        )
 
         val invalid = listOf(
-            qrJson(origin = "http://localhost:${server.port}"),
-            qrJson(origin = "https://localhost:${server.port}/api"),
-            qrJson(origin = "https://localhost:${server.port}?x=1"),
-            qrJson(origin = "https://user:pass@localhost:${server.port}"),
-            """{"v":2,"origin":"https://example.com","code":"c","spki":"$spki"}""",
-            """{"v":1,"origin":"https://example.com","code":"","spki":"$spki"}""",
-            """{"v":1,"origin":"https://example.com","code":"c","spki":"AAAA"}""",
-            """{"v":1,"origin":"https://example.com","code":"c","spki":"%%%not-base64%%%"}""",
+            qrJson(origin = "https://localhost:${server.port}"),
+            qrJson(origin = "https://example.com"),
+            qrJson(origin = "http://localhost:${server.port}/api"),
+            qrJson(origin = "http://localhost:${server.port}?x=1"),
+            qrJson(origin = "http://localhost:${server.port}#frag"),
+            qrJson(origin = "http://user:pass@localhost:${server.port}"),
+            qrJson(origin = "ftp://localhost:${server.port}"),
+            qrJson(origin = "http://"),
+            qrJson(origin = "http://:7443"),
+            qrJson(code = ""),
+            qrJson(code = "bad code"),
+            qrJson(code = "bad\\ncode"),
+            """{"v":2,"origin":"http://example.com","code":"c"}""",
+            """{"v":1,"origin":"https://example.com","code":"c","spki":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}""",
             "not json",
-            """{"v":1,"origin":"https://example.com","spki":"$spki"}""",
+            """{"v":1,"origin":"http://example.com"}""",
+            """{"code":"c"}""",
         )
         for (raw in invalid) {
             assertThrows("Expected invalid QR: $raw", QrFormatException::class.java) {
@@ -112,7 +109,7 @@ class ServerContractTest {
     }
 
     @Test
-    fun pairUsesQrOriginAndPinWithoutBearerTokenThenAuthenticatedRequestsSendBearer() = runTest {
+    fun pairUsesQrHttpOriginWithoutBearerTokenThenAuthenticatedRequestsSendBearer() = runTest {
         server.enqueue(
             MockResponse().setBody(
                 """{"deviceId":"dev-42","deviceToken":"secret-token","serverName":"Workstation"}""",
@@ -121,7 +118,7 @@ class ServerContractTest {
         val qr = QrPayloadParser.parse(qrJson())
         val paired = client().pair(qr, "Pixel 9")
         assertEquals(originFor(), paired.origin)
-        assertEquals(spki, paired.spki)
+        assertTrue(paired.origin.startsWith("http://"))
         assertEquals("dev-42", paired.deviceId)
         assertEquals("secret-token", paired.token)
         assertEquals("Workstation", paired.serverName)
@@ -136,12 +133,12 @@ class ServerContractTest {
 
         server.enqueue(
             MockResponse().setBody(
-                """{"projects":[{"id":"p1","name":"App","allowWrite":true}]}""",
+                """{"projects":[{"id":"p1","name":"App","maxWorkers":2,"defaultProfileId":"prof-1"}]}""",
             ),
         )
         val projects = client().getProjects(connection())
         assertEquals("p1", projects.single().id)
-        assertTrue(projects.single().allowWrite)
+        assertFalse("obsolete project allowWrite may be absent", projects.single().allowWrite)
         val projectsRequest = server.takeRequest()
         assertEquals("GET", projectsRequest.method)
         assertEquals("/v1/projects", projectsRequest.path)
@@ -172,8 +169,6 @@ class ServerContractTest {
                 prompt = "Do it",
                 modelAlias = "kimi",
                 effort = "high",
-                toolPolicy = "read_write",
-                defaultProjectId = "p1",
                 revision = null,
             ),
         )
@@ -187,8 +182,8 @@ class ServerContractTest {
         assertEquals("Do it", createBody["prompt"]!!.jsonPrimitive.content)
         assertEquals("kimi", createBody["modelAlias"]!!.jsonPrimitive.content)
         assertEquals("high", createBody["effort"]!!.jsonPrimitive.content)
-        assertEquals("read_write", createBody["toolPolicy"]!!.jsonPrimitive.content)
-        assertEquals("p1", createBody["defaultProjectId"]!!.jsonPrimitive.content)
+        assertFalse(createBody.containsKey("toolPolicy"))
+        assertFalse(createBody.containsKey("defaultProjectId"))
         assertFalse(createBody.containsKey("revision"))
 
         server.enqueue(MockResponse().setBody(profileJson(id = "prof-1", revision = 2)))
@@ -203,7 +198,6 @@ class ServerContractTest {
                 prompt = "Do it",
                 modelAlias = "kimi",
                 effort = "",
-                toolPolicy = "read_only",
                 revision = 1,
             ),
         )
@@ -216,6 +210,8 @@ class ServerContractTest {
         assertEquals("prof-1", updateBody["id"]!!.jsonPrimitive.content)
         assertEquals("builder", updateBody["slug"]!!.jsonPrimitive.content)
         assertEquals("", updateBody["effort"]!!.jsonPrimitive.content)
+        assertFalse(updateBody.containsKey("toolPolicy"))
+        assertFalse(updateBody.containsKey("defaultProjectId"))
 
         server.enqueue(
             MockResponse().setResponseCode(409).setBody(
@@ -232,7 +228,6 @@ class ServerContractTest {
                     prompt = "p",
                     modelAlias = "kimi",
                     effort = "",
-                    toolPolicy = "read_only",
                     revision = 1,
                 ),
             )
@@ -368,59 +363,94 @@ class ServerContractTest {
     }
 
     @Test
-    fun spkiPinningRequiresExactLeafPinAndValidCertificate() {
-        val leaf = heldCertificate.certificate
-        val matching = SpkiPinningTrustManager(spki)
-        matching.checkServerTrusted(arrayOf(leaf), "RSA")
+    fun httpsCollabOriginsAreRejectedWithoutSilentUpgrade() = runTest {
+        val httpsOrigin = "https://localhost:${server.port}"
+        val qr = QrPayload(origin = httpsOrigin, code = "one-time", name = "TLS Server")
+        val pairError = runCatching { client().pair(qr, "Pixel 9") }.exceptionOrNull()
+        assertTrue(pairError is QrFormatException)
+        assertEquals(0, server.requestCount)
 
-        val wrongPin = Base64.getEncoder().encodeToString(ByteArray(32) { 9 })
-        val mismatch = SpkiPinningTrustManager(wrongPin)
-        assertThrows(CertificateException::class.java) {
-            mismatch.checkServerTrusted(arrayOf(leaf), "RSA")
+        val tlsConnection = connection(origin = httpsOrigin)
+        val projectsError = runCatching { client().getProjects(tlsConnection) }.exceptionOrNull()
+        assertTrue(projectsError is QrFormatException)
+        assertThrows(QrFormatException::class.java) {
+            client().openEventsSocket(
+                tlsConnection,
+                afterSeq = 0,
+                epoch = null,
+                listener = object : EventSocketListener {
+                    override fun onMessage(text: String) = Unit
+                    override fun onFailure(error: Throwable) = Unit
+                },
+            )
         }
-        assertThrows(CertificateException::class.java) {
-            mismatch.checkServerTrusted(emptyArray(), "RSA")
+        assertThrows(QrFormatException::class.java) {
+            HttpServerClient.buildClient(httpsOrigin)
         }
-        assertThrows(CertificateException::class.java) {
-            mismatch.checkClientTrusted(arrayOf(leaf), "RSA")
+        assertThrows(QrFormatException::class.java) {
+            HttpServerClient.buildClient(httpsOrigin, webSocket = true)
         }
     }
 
     @Test
-    fun pinnedLeafIsTrustAnchorAndNormalHostnameValidationRemainsActive() = runTest {
-        // 1. The server default self-signed certificate is trusted via its exact leaf SPKI pin.
-        server.enqueue(MockResponse().setBody("""{"projects":[]}"""))
-        assertTrue(client(attempts = 1).getProjects(connection()).isEmpty())
-        assertEquals("/v1/projects", server.takeRequest().path)
+    fun websocketUsesPlainWsOriginPathQueryBearerAndReplaysEvents() = runTest {
+        val received = mutableListOf<String>()
+        val failure = AtomicReference<Throwable?>(null)
+        val messagesDelivered = CountDownLatch(1)
+        server.enqueue(
+            MockResponse().withWebSocketUpgrade(
+                object : WebSocketListener() {
+                    override fun onOpen(webSocket: WebSocket, response: Response) {
+                        webSocket.send("""{"type":"ready","epoch":"e1","headSeq":0,"reset":false}""")
+                        webSocket.send(
+                            """{"type":"event","event":{"epoch":"e1","seq":1,"type":"worker.created","workerId":"w1","occurredAt":"2026-12-26T00:00:00Z","data":{"status":"queued"}}}""",
+                        )
+                    }
 
-        // 2. Wrong pin fails the TLS handshake even for the expected hostname.
-        val wrongPin = Base64.getEncoder().encodeToString(ByteArray(32) { 7 })
-        val wrongPinClient = HttpServerClient.buildPinnedClient(originFor(), wrongPin)
-        val pinFailure = runCatching {
-            wrongPinClient.newCall(
-                okhttp3.Request.Builder().url("${originFor()}/v1/projects").build(),
-            ).execute().use { it.code }
-        }.exceptionOrNull()
-        assertNotNull("Wrong SPKI pin must be rejected", pinFailure)
-
-        // 3. Matching pin still enforces hostname/SAN validation (cert SAN is localhost, not 127.0.0.1).
-        val wrongHostConnection = ServerConnection(
-            origin = originFor("127.0.0.1"),
-            spki = spki,
-            serverName = "Test",
-            deviceId = "d",
-            token = "t",
+                    override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                        webSocket.close(code, reason)
+                    }
+                },
+            ),
         )
-        val hostnameFailure = runCatching {
-            client(attempts = 1).getProjects(wrongHostConnection)
-        }.exceptionOrNull()
-        assertNotNull("Hostname mismatch must be rejected", hostnameFailure)
+        val handle = client().openEventsSocket(
+            connection = connection(),
+            afterSeq = 7,
+            epoch = "e1",
+            listener = object : EventSocketListener {
+                override fun onMessage(text: String) {
+                    synchronized(received) {
+                        received += text
+                        if (received.size == 2) messagesDelivered.countDown()
+                    }
+                }
+
+                override fun onFailure(error: Throwable) {
+                    failure.set(error)
+                    messagesDelivered.countDown()
+                }
+            },
+        )
+        assertTrue("WS event frames were not delivered", messagesDelivered.await(5, TimeUnit.SECONDS))
+        assertNull("WebSocket failure: ${failure.get()}", failure.get())
+        assertEquals(2, received.size)
+        assertTrue(received[0].contains("\"type\":\"ready\""))
+        assertTrue(received[1].contains("\"type\":\"event\""))
+        assertTrue(received[1].contains("\"seq\":1"))
+
+        val request = server.takeRequest(5, TimeUnit.SECONDS)
+        assertTrue("WS upgrade request was not received", request != null)
+        assertEquals("GET", request!!.method)
+        assertEquals("/v1/ws?after=7&epoch=e1", request.path)
+        assertEquals("Bearer device-token", request.getHeader("Authorization"))
+        assertEquals("websocket", request.getHeader("Upgrade")?.lowercase())
+        handle.close()
     }
 
     @Test
     fun websocketClientUsesLongLivedTimeoutsAndPingWhileHttpKeepsReadTimeout() {
-        val http = HttpServerClient.buildPinnedClient(originFor(), spki)
-        val ws = HttpServerClient.buildPinnedClient(originFor(), spki, webSocket = true)
+        val http = HttpServerClient.buildClient(originFor())
+        val ws = HttpServerClient.buildClient(originFor(), webSocket = true)
         assertEquals(30_000, http.readTimeoutMillis)
         assertEquals(0, http.pingIntervalMillis)
         assertEquals(60_000, http.callTimeoutMillis)
@@ -433,13 +463,9 @@ class ServerContractTest {
         id: String,
         revision: Int,
         archived: Boolean = false,
-    ): String = """{"id":"$id","slug":"builder","name":"Builder","intendedUse":"Write code","prompt":"Do it","modelAlias":"kimi","effort":"high","toolPolicy":"read_write","defaultProjectId":null,"revision":$revision,"archived":$archived}"""
+    ): String = """{"id":"$id","slug":"builder","name":"Builder","intendedUse":"Write code","prompt":"Do it","modelAlias":"kimi","effort":"high","revision":$revision,"archived":$archived}"""
 
     private fun workerJson(id: String, status: String): String =
-        """{"id":"$id","projectId":"p1","profileId":"prof-1","profileRevision":1,"name":"Builder","modelAlias":"kimi","modelName":"Kimi K2","effort":"high","toolPolicy":"read_write","brief":"Fix the bug","status":"$status","currentActivity":"Editing","turn":1,"createdAt":"2026-06-25T00:00:00Z","updatedAt":"2026-06-25T00:01:00Z","result":"","error":"","changedPaths":["app/src/Main.kt"],"testEvidence":["unit"]}"""
+        """{"id":"$id","projectId":"p1","profileId":"prof-1","profileRevision":1,"name":"Builder","modelAlias":"kimi","modelName":"Kimi K2","effort":"high","brief":"Fix the bug","status":"$status","currentActivity":"Editing","turn":1,"createdAt":"2026-06-25T00:00:00Z","updatedAt":"2026-06-25T00:01:00Z","result":"","error":"","changedPaths":["app/src/Main.kt"],"testEvidence":["unit"]}"""
 
-    private fun sha256Spki(certificate: X509Certificate): String =
-        Base64.getEncoder().encodeToString(
-            MessageDigest.getInstance("SHA-256").digest(certificate.publicKey.encoded),
-        )
 }

@@ -81,7 +81,6 @@ class EncryptedDatabaseTest {
                         prompt = "Prompt",
                         modelAlias = "kimi",
                         effort = "high",
-                        toolPolicy = "read_write",
                         revision = 3,
                     ),
                 ),
@@ -122,7 +121,6 @@ class EncryptedDatabaseTest {
                     prompt = "Prompt",
                     modelAlias = "kimi",
                     effort = "high",
-                    toolPolicy = "read_write",
                     revision = 3,
                 ),
             )
@@ -178,10 +176,10 @@ class EncryptedDatabaseTest {
         val passphraseBytes = passphraseFile.readBytes()
         assertFalse(String(passphraseBytes, Charsets.ISO_8859_1).contains("SQLite"))
 
-        // Schema version is explicit and exported migrations remain versioned (Room version 2).
+        // Schema version is explicit and exported migrations remain versioned (Room version 4).
         app.container.database!!.openHelper.readableDatabase.query("PRAGMA user_version").use { cursor ->
             assertTrue(cursor.moveToFirst())
-            assertEquals(2, cursor.getInt(0))
+            assertEquals(4, cursor.getInt(0))
         }
 
         // Close and reopen with the Keystore-wrapped passphrase; all encrypted data persists.

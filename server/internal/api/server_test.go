@@ -5,45 +5,64 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
-
-	"collab/server/internal/config"
 )
 
-func TestAdminLoopbackAndTokenAuthorization(t *testing.T) {
-	loop := &Server{cfg: &config.Config{Admin: config.AdminConfig{Mode: config.AdminModeLoopback}}}
-	req := httptest.NewRequest("GET", "/admin/api/overview", nil)
-	req.RemoteAddr = "127.0.0.1:5555"
-	if !loop.adminAuthorized(req) {
-		t.Fatal("loopback remote should be authorized in loopback mode")
-	}
-	req.RemoteAddr = "[::1]:5555"
-	if !loop.adminAuthorized(req) {
-		t.Fatal("IPv6 loopback remote should be authorized in loopback mode")
-	}
+func TestAdminHandlerLoopbackOnlyAndRouteScopes(t *testing.T) {
+	s := &Server{}
+
+	// AdminHandler refuses non-loopback remotes even if invoked directly.
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/healthz", nil)
 	req.RemoteAddr = "203.0.113.9:5555"
-	if loop.adminAuthorized(req) {
-		t.Fatal("non-loopback remote authorized in loopback mode")
+	s.AdminHandler().ServeHTTP(rec, req)
+	if rec.Code != 403 {
+		t.Fatalf("non-loopback admin request status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	token := "admin-token-0123456789abcdef"
-	tok := &Server{cfg: &config.Config{Admin: config.AdminConfig{Mode: config.AdminModeToken, Token: token}}}
+	// Loopback admin health works without credentials.
+	for _, addr := range []string{"127.0.0.1:5555", "[::1]:5555"} {
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest("GET", "/healthz", nil)
+		req.RemoteAddr = addr
+		s.AdminHandler().ServeHTTP(rec, req)
+		if rec.Code != 200 {
+			t.Fatalf("loopback admin health from %s status=%d body=%s", addr, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Admin API still requires the CSRF custom header, but no token/cookie.
+	rec = httptest.NewRecorder()
 	req = httptest.NewRequest("GET", "/admin/api/overview", nil)
-	req.RemoteAddr = "203.0.113.9:5555"
-	if tok.adminAuthorized(req) {
-		t.Fatal("unauthenticated token-mode request authorized")
+	req.RemoteAddr = "127.0.0.1:5555"
+	s.AdminHandler().ServeHTTP(rec, req)
+	if rec.Code != 403 {
+		t.Fatalf("admin API without X-Collab-Admin status=%d", rec.Code)
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	if !tok.adminAuthorized(req) {
-		t.Fatal("valid admin bearer token rejected")
+
+	// The LAN listener never exposes admin routes or the admin SPA.
+	for _, path := range []string{"/", "/index.html", "/assets/app.js", "/admin/api/overview", "/admin/api/settings"} {
+		rec = httptest.NewRecorder()
+		s.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		if rec.Code != 404 {
+			t.Fatalf("LAN GET %s status=%d body=%s", path, rec.Code, rec.Body.String())
+		}
 	}
-	req.Header.Del("Authorization")
-	req.AddCookie(&http.Cookie{Name: "collab_admin", Value: tok.adminSessionCookieValue()})
-	if !tok.adminAuthorized(req) {
-		t.Fatal("valid admin session cookie rejected")
-	}
-	req.Header.Set("Cookie", "collab_admin=wrong")
-	if tok.adminAuthorized(req) {
-		t.Fatal("invalid admin cookie accepted")
+
+	// The plaintext admin listener never exposes device/pairing APIs.
+	for _, tc := range []struct{ method, path string }{
+		{"GET", "/v1/projects"},
+		{"GET", "/v1/catalog"},
+		{"POST", "/v1/pair"},
+		{"GET", "/v1/events"},
+		{"GET", "/v1/ws"},
+	} {
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(tc.method, tc.path, nil)
+		req.RemoteAddr = "127.0.0.1:5555"
+		s.AdminHandler().ServeHTTP(rec, req)
+		if rec.Code != 404 {
+			t.Fatalf("admin HTTP %s %s status=%d body=%s", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
 	}
 }
 
@@ -66,4 +85,10 @@ func TestPairingCodeExpiryAndRevoke(t *testing.T) {
 	if !pm.Revoke(code2.Code) || pm.Consume(code2.Code) {
 		t.Fatal("revoked pairing code still usable")
 	}
+	pm.SetTTL(30 * time.Second)
+	code3, ok := pm.Create()
+	if !ok || !code3.ExpiresAt.Equal(now.Add(30*time.Second)) {
+		t.Fatalf("ttl update not applied: %+v ok=%v", code3, ok)
+	}
+	_ = http.StatusOK
 }

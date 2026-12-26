@@ -16,7 +16,7 @@ func (s *Store) ListProfiles() ([]model.Profile, error) {
 }
 
 func (s *Store) listProfilesLocked() ([]model.Profile, error) {
-	rows, err := s.db.Query(`SELECT id, slug, name, intended_use, prompt, model_alias, effort, tool_policy, default_project_id, revision, archived FROM profiles ORDER BY created_at ASC, rowid ASC`)
+	rows, err := s.db.Query(`SELECT id, slug, name, intended_use, prompt, model_alias, effort, revision, archived FROM profiles ORDER BY created_at ASC, rowid ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -25,7 +25,7 @@ func (s *Store) listProfilesLocked() ([]model.Profile, error) {
 	for rows.Next() {
 		var p model.Profile
 		var archived int
-		if err := rows.Scan(&p.ID, &p.Slug, &p.Name, &p.IntendedUse, &p.Prompt, &p.ModelAlias, &p.Effort, &p.ToolPolicy, &p.DefaultProjectID, &p.Revision, &archived); err != nil {
+		if err := rows.Scan(&p.ID, &p.Slug, &p.Name, &p.IntendedUse, &p.Prompt, &p.ModelAlias, &p.Effort, &p.Revision, &archived); err != nil {
 			return nil, err
 		}
 		p.Archived = archived != 0
@@ -48,8 +48,8 @@ type rowQuerier interface {
 func (s *Store) getProfileLocked(q rowQuerier, id string) (model.Profile, error) {
 	var p model.Profile
 	var archived int
-	err := q.QueryRow(`SELECT id, slug, name, intended_use, prompt, model_alias, effort, tool_policy, default_project_id, revision, archived FROM profiles WHERE id = ?`, id).
-		Scan(&p.ID, &p.Slug, &p.Name, &p.IntendedUse, &p.Prompt, &p.ModelAlias, &p.Effort, &p.ToolPolicy, &p.DefaultProjectID, &p.Revision, &archived)
+	err := q.QueryRow(`SELECT id, slug, name, intended_use, prompt, model_alias, effort, revision, archived FROM profiles WHERE id = ?`, id).
+		Scan(&p.ID, &p.Slug, &p.Name, &p.IntendedUse, &p.Prompt, &p.ModelAlias, &p.Effort, &p.Revision, &archived)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, ErrNotFound
 	}
@@ -79,8 +79,8 @@ func (s *Store) CreateProfile(p *model.Profile) error {
 	now := nowUTC()
 	p.Revision = 1
 	p.Archived = false
-	if _, err := tx.Exec(`INSERT INTO profiles(id, slug, name, intended_use, prompt, model_alias, effort, tool_policy, default_project_id, revision, archived, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,1,0,?,?)`,
-		p.ID, p.Slug, p.Name, p.IntendedUse, p.Prompt, p.ModelAlias, p.Effort, p.ToolPolicy, p.DefaultProjectID, now, now); err != nil {
+	if _, err := tx.Exec(`INSERT INTO profiles(id, slug, name, intended_use, prompt, model_alias, effort, revision, archived, created_at, updated_at) VALUES(?,?,?,?,?,?,?,1,0,?,?)`,
+		p.ID, p.Slug, p.Name, p.IntendedUse, p.Prompt, p.ModelAlias, p.Effort, now, now); err != nil {
 		if isUniqueConstraint(err, "profiles.slug") {
 			return ErrSlugConflict
 		}
@@ -111,8 +111,8 @@ func (s *Store) UpdateProfile(p *model.Profile) error {
 	}
 	now := nowUTC()
 	nextRevision := current.Revision + 1
-	if _, err := tx.Exec(`UPDATE profiles SET slug=?, name=?, intended_use=?, prompt=?, model_alias=?, effort=?, tool_policy=?, default_project_id=?, revision=?, updated_at=? WHERE id=?`,
-		p.Slug, p.Name, p.IntendedUse, p.Prompt, p.ModelAlias, p.Effort, p.ToolPolicy, p.DefaultProjectID, nextRevision, now, p.ID); err != nil {
+	if _, err := tx.Exec(`UPDATE profiles SET slug=?, name=?, intended_use=?, prompt=?, model_alias=?, effort=?, revision=?, updated_at=? WHERE id=?`,
+		p.Slug, p.Name, p.IntendedUse, p.Prompt, p.ModelAlias, p.Effort, nextRevision, now, p.ID); err != nil {
 		if isUniqueConstraint(err, "profiles.slug") {
 			return ErrSlugConflict
 		}

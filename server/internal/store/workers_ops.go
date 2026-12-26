@@ -7,7 +7,7 @@ import (
 	"collab/server/internal/model"
 )
 
-const updateWorkerSQL = "UPDATE workers SET project_id=?, profile_id=?, profile_revision=?, profile_prompt=?, name=?, model_alias=?, model_name=?, effort=?, tool_policy=?, brief=?, status=?, current_activity=?, turn=?, updated_at=?, result=?, error=?, changed_paths=?, test_evidence=?, session_id=?, session_dir=?, model_provider=?, model_id=? WHERE id=?"
+const updateWorkerSQL = "UPDATE workers SET project_id=?, profile_id=?, profile_revision=?, profile_prompt=?, name=?, model_alias=?, model_name=?, effort=?, brief=?, status=?, current_activity=?, turn=?, updated_at=?, result=?, error=?, changed_paths=?, test_evidence=?, session_id=?, session_dir=?, model_provider=?, model_id=? WHERE id=?"
 
 // UpdateWorker persists public worker fields and appends worker.updated.
 func (s *Store) UpdateWorker(rec *model.WorkerRecord) (model.Event, error) {
@@ -24,7 +24,7 @@ func (s *Store) UpdateWorker(rec *model.WorkerRecord) (model.Event, error) {
 	defer tx.Rollback()
 	res, err := tx.Exec(updateWorkerSQL,
 		rec.ProjectID, rec.ProfileID, rec.ProfileRevision, rec.ProfilePrompt,
-		rec.Name, rec.ModelAlias, rec.ModelName, rec.Effort, rec.ToolPolicy, rec.Brief,
+		rec.Name, rec.ModelAlias, rec.ModelName, rec.Effort, rec.Brief,
 		rec.Status, rec.CurrentActivity, rec.Turn, rec.UpdatedAt, rec.Result, rec.Error,
 		string(changed), string(evidence), rec.SessionID, rec.SessionDir, rec.Provider, rec.ModelID, rec.ID)
 	if err != nil {
