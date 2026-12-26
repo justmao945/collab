@@ -1,6 +1,7 @@
 package app.collab
 
 import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -74,15 +75,15 @@ class LocalizationUiTest {
         CollabTestSupport.waitFor("loaded in zh-CN") { !viewModel.uiState.value.loading }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("一个超级智能体，一条时间线。").assertIsDisplayed()
-        composeRule.onNodeWithTag("composer_action_button")
+        composeRule.onNodeWithText("一个 Collab，一条时间线。").assertIsDisplayed()
+        composeRule.onNodeWithTag("composer_functions_button")
             .assertContentDescriptionEquals("打开功能")
-        composeRule.onNodeWithTag("composer_action_button").performClick()
+        composeRule.onNodeWithTag("composer_functions_button").performClick()
         composeRule.waitUntil(10_000) {
             composeRule.onAllNodesWithTag("function_sheet").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithText("任务").assertIsDisplayed()
-        composeRule.onNodeWithText("文档").assertIsDisplayed()
+        composeRule.onAllNodesWithText("文档").assertCountEquals(0)
         composeRule.onNodeWithText("设置").assertIsDisplayed()
         composeRule.onNodeWithTag("function_item_settings").performClick()
         composeRule.waitUntil(10_000) {
@@ -122,7 +123,7 @@ class LocalizationUiTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("composer_action_button").performClick()
+        composeRule.onNodeWithTag("composer_functions_button").performClick()
         waitForTag("function_sheet")
         composeRule.onNodeWithTag("function_item_settings").performClick()
         waitForTag("settings_screen")

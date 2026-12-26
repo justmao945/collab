@@ -1,15 +1,11 @@
 package app.collab.director
 
 import app.collab.data.ChatStore
-import app.collab.data.DocumentConflictException
-import app.collab.data.DocumentNotFoundException
-import app.collab.data.DocumentStore
 import app.collab.data.NodeDataStore
 import app.collab.data.SettingsStore
 import app.collab.data.TodoStore
 import app.collab.data.mergeMutationWorker
 import app.collab.model.ChildProfile
-import app.collab.model.DocumentSaveResult
 import app.collab.model.KimiApiException
 import app.collab.model.KimiHttpException
 import app.collab.model.KimiSchemaException
@@ -50,7 +46,6 @@ private class MissingPairingException : Exception("No Agent Node is paired.")
  */
 class DirectorTools(
     private val todos: TodoStore,
-    private val documents: DocumentStore,
     private val settings: SettingsStore,
     private val cache: NodeDataStore,
     private val gateway: NodeGateway,
@@ -71,10 +66,6 @@ class DirectorTools(
         "todo",
         "web_search",
         "fetch",
-        "document_list",
-        "document_read",
-        "document_write",
-        "document_edit",
         "project_list",
         "project_read",
         "worker_profile_list",
@@ -119,50 +110,6 @@ class DirectorTools(
                     put("url", stringProp("http(s) URL to fetch (max 2048 chars)."))
                 },
                 required = listOf("url"),
-            ),
-        ),
-        ToolSpec(
-            name = "document_list",
-            description = "List the app-owned collaborative documents.",
-            parameters = objectSchema(buildJsonObject {}, emptyList()),
-        ),
-        ToolSpec(
-            name = "document_read",
-            description = "Read a bounded character range of a document.",
-            parameters = objectSchema(
-                properties = buildJsonObject {
-                    put("id", stringProp("Document id."))
-                    put("offset", integerProp("Character offset, default 0."))
-                    put("limit", integerProp("Characters to read, 1..16000, default 8000."))
-                },
-                required = listOf("id"),
-            ),
-        ),
-        ToolSpec(
-            name = "document_write",
-            description = "Create a document, or replace an existing document using expectedVersion.",
-            parameters = objectSchema(
-                properties = buildJsonObject {
-                    put("id", stringProp("Existing document id for updates."))
-                    put("title", stringProp("Title (required for create)."))
-                    put("content", stringProp("Full document Markdown content."))
-                    put("expectedVersion", integerProp("Current version (required for update)."))
-                },
-                required = listOf("content"),
-            ),
-        ),
-        ToolSpec(
-            name = "document_edit",
-            description = "Literal find/replace edit of a document with version conflict protection.",
-            parameters = objectSchema(
-                properties = buildJsonObject {
-                    put("id", stringProp("Document id."))
-                    put("expectedVersion", integerProp("Current version."))
-                    put("find", stringProp("Literal text to find."))
-                    put("replace", stringProp("Replacement text."))
-                    put("replaceAll", booleanProp("Replace every occurrence; default false."))
-                },
-                required = listOf("id", "expectedVersion", "find", "replace"),
             ),
         ),
         ToolSpec(
@@ -259,10 +206,6 @@ class DirectorTools(
                 "todo" -> todoTool(args)
                 "web_search" -> webSearchTool(args)
                 "fetch" -> fetchTool(args)
-                "document_list" -> documentListTool()
-                "document_read" -> documentReadTool(args)
-                "document_write" -> documentWriteTool(args)
-                "document_edit" -> documentEditTool(args)
                 "project_list" -> projectListTool()
                 "project_read" -> projectReadTool(args)
                 "worker_profile_list" -> workerProfileListTool()
@@ -275,14 +218,6 @@ class DirectorTools(
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: DocumentConflictException) {
-            error(
-                "version_conflict",
-                "Document changed; expected another version.",
-                currentVersion = e.currentVersion,
-            )
-        } catch (e: DocumentNotFoundException) {
-            error("not_found", "Document not found.")
         } catch (e: MissingApiKeyException) {
             error("missing_api_key", e.message.orEmpty())
         } catch (e: MissingPairingException) {
@@ -362,106 +297,6 @@ class DirectorTools(
             "Only http(s) URLs can be fetched."
         }
         return kimi.fetch(apiKey(), url)
-    }
-
-    private suspend fun documentListTool(): String = buildJsonObject {
-        put(
-            "documents",
-            buildJsonArray {
-                for (doc in documents.list()) {
-                    add(
-                        buildJsonObject {
-                            put("id", doc.id)
-                            put("title", doc.title)
-                            put("version", doc.version)
-                            put("createdAt", doc.createdAt)
-                            put("updatedAt", doc.updatedAt)
-                        },
-                    )
-                }
-            },
-        )
-    }.toString()
-
-    private suspend fun documentReadTool(args: JsonObject): String {
-        val id = args.requireString("id")
-        val offset = (args.optionalInt("offset") ?: 0).coerceAtLeast(0)
-        val limit = (args.optionalInt("limit") ?: DocumentStore.READ_DEFAULT_LIMIT)
-            .coerceIn(1, DocumentStore.READ_MAX_LIMIT)
-        val doc = documents.get(id) ?: return error("not_found", "Document not found.")
-        val start = offset.coerceAtMost(doc.content.length)
-        val end = (start + limit).coerceAtMost(doc.content.length)
-        return buildJsonObject {
-            put("id", doc.id)
-            put("title", doc.title)
-            put("version", doc.version)
-            put("offset", start)
-            put("limit", limit)
-            put("totalLength", doc.content.length)
-            put("content", doc.content.substring(start, end))
-            put("truncated", end < doc.content.length)
-        }.toString()
-    }
-
-    private suspend fun documentWriteTool(args: JsonObject): String {
-        val id = args.optionalString("id")?.trim()?.takeIf { it.isNotEmpty() }
-        val content = args.requireString("content", allowEmpty = true)
-        if (id == null) {
-            val title = args.optionalString("title")?.trim().orEmpty()
-            require(title.isNotEmpty()) { "Title is required when creating a document." }
-            val created = documents.create(title, content)
-            return buildJsonObject { put("document", documentMeta(created)) }.toString()
-        }
-        val expectedVersion = args.optionalInt("expectedVersion")
-            ?: throw IllegalArgumentException("expectedVersion is required when updating a document.")
-        val existing = documents.get(id) ?: return error("not_found", "Document not found.")
-        val title = args.optionalString("title")?.trim()?.takeIf { it.isNotEmpty() } ?: existing.title
-        val updated = documents.update(id, title, content, expectedVersion)
-        return buildJsonObject {
-            put("document", documentMeta(updated))
-            put("previousVersion", expectedVersion)
-        }.toString()
-    }
-
-    private suspend fun documentEditTool(args: JsonObject): String {
-        val id = args.requireString("id")
-        val expectedVersion = args.optionalInt("expectedVersion")
-            ?: throw IllegalArgumentException("expectedVersion is required.")
-        val find = args.requireString("find", allowEmpty = false)
-        require(find.isNotEmpty()) { "find must not be empty." }
-        val replace = args.requireString("replace", allowEmpty = true)
-        val replaceAll = args.optionalBoolean("replaceAll") ?: false
-        val existing = documents.get(id) ?: return error("not_found", "Document not found.")
-        if (existing.version != expectedVersion) {
-            return error(
-                "version_conflict",
-                "Document changed; expected another version.",
-                currentVersion = existing.version,
-            )
-        }
-        val occurrences = countOccurrences(existing.content, find)
-        if (occurrences == 0) {
-            return error("no_match", "find text was not present in the document.")
-        }
-        if (!replaceAll && occurrences > 1) {
-            return error(
-                code = "multiple_matches",
-                message = "find text matched $occurrences times; set replaceAll=true to replace every occurrence.",
-                matches = occurrences,
-            )
-        }
-        val updatedContent = if (replaceAll) {
-            existing.content.replace(find, replace)
-        } else {
-            val index = existing.content.indexOf(find)
-            existing.content.substring(0, index) + replace +
-                existing.content.substring(index + find.length)
-        }
-        val updated = documents.update(id, existing.title, updatedContent, expectedVersion)
-        return buildJsonObject {
-            put("document", documentMeta(updated))
-            put("replacements", if (replaceAll) occurrences else 1)
-        }.toString()
     }
 
     private suspend fun projectListTool(): String {
@@ -643,14 +478,6 @@ class DirectorTools(
         put("updatedAt", todo.updatedAt)
     }
 
-    private fun documentMeta(doc: app.collab.db.DocumentEntity): JsonObject = buildJsonObject {
-        put("id", doc.id)
-        put("title", doc.title)
-        put("version", doc.version)
-        put("createdAt", doc.createdAt)
-        put("updatedAt", doc.updatedAt)
-    }
-
     private fun profileJson(profile: ChildProfile): JsonObject {
         @Suppress("UNCHECKED_CAST")
         val serializer = ChildProfile.serializer() as KSerializer<ChildProfile>
@@ -660,20 +487,13 @@ class DirectorTools(
     private fun workerJson(worker: WorkerSnapshot): String =
         json.encodeToString(WorkerSnapshot.serializer(), worker)
 
-    private fun error(
-        code: String,
-        message: String,
-        currentVersion: Int? = null,
-        matches: Int? = null,
-    ): String =
+    private fun error(code: String, message: String): String =
         buildJsonObject {
             put(
                 "error",
                 buildJsonObject {
                     put("code", code)
                     put("message", message.take(600))
-                    if (currentVersion != null) put("currentVersion", currentVersion)
-                    if (matches != null) put("matches", matches)
                 },
             )
         }.toString()
@@ -685,19 +505,6 @@ class DirectorTools(
             put("originalLength", raw.length)
             put("content", raw.take(MAX_TOOL_RESULT_CHARS))
         }.toString()
-    }
-
-    private fun countOccurrences(text: String, needle: String): Int {
-        if (needle.isEmpty()) return 0
-        var count = 0
-        var index = 0
-        while (true) {
-            val found = text.indexOf(needle, index)
-            if (found < 0) break
-            count++
-            index = found + needle.length
-        }
-        return count
     }
 
     private fun objectSchema(properties: JsonObject, required: List<String>): JsonObject =

@@ -1,7 +1,6 @@
 package app.collab.director
 
 import app.collab.FakeContextStoreDao
-import app.collab.FakeDocumentDao
 import app.collab.FakeNodeDataStore
 import app.collab.FakeNodeGateway
 import app.collab.FakePendingPromptDao
@@ -12,7 +11,6 @@ import app.collab.FakeTriggerDao
 import app.collab.InlineTestRunner
 import app.collab.data.ChatStore
 import app.collab.data.ContextStore
-import app.collab.data.DocumentStore
 import app.collab.data.SettingsStore
 import app.collab.data.TodoStore
 import app.collab.model.KimiCompletion
@@ -154,6 +152,139 @@ class DirectorActivityAndStreamingTest {
             fixture.close()
         }
     }
+
+    @Test
+    fun thinkingRespondingAndToolPhasesStayOnTheCurrentAssistantRound() = runBlocking {
+        val fixture = ActivityFixture()
+        try {
+            val kimi = PhaseKimiGateway()
+            val engine = fixture.engine(kimi)
+            val promptId = ChatStore.newPromptId()
+            fixture.chat.appendUserPrompt(promptId, "Check the task list")
+            engine.enqueuePrompt(promptId)
+
+            withTimeout(5_000) { kimi.streamStarted.await() }
+            assertEquals(DirectorPhase.THINKING, engine.state.value.phase)
+            assertEquals("assistant:$promptId:0", engine.state.value.activeAssistantId)
+
+            kimi.emitContent.complete(Unit)
+            withTimeout(5_000) {
+                while (engine.state.value.streamingText != "Partial") delay(5)
+            }
+            assertEquals(DirectorPhase.RESPONDING, engine.state.value.phase)
+            assertEquals("assistant:$promptId:0", engine.state.value.activeAssistantId)
+
+            kimi.finishFirstRound.complete(Unit)
+            withTimeout(5_000) { kimi.toolStarted.await() }
+            assertEquals(DirectorPhase.TOOL_CALLING, engine.state.value.phase)
+            assertEquals("assistant:$promptId:0", engine.state.value.activeAssistantId)
+
+            kimi.releaseTool.complete(Unit)
+            awaitQuiet(engine, fixture, promptId)
+            assertFalse(engine.state.value.active)
+            assertEquals(null, engine.state.value.activeAssistantId)
+            assertEquals(2, kimi.streamCalls.get())
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun replacementPromptJoinsCancellationBeforeLatestResponseStarts() = runBlocking {
+        val fixture = ActivityFixture()
+        try {
+            val kimi = GatedScriptedKimiGateway(
+                listOf(finalCompletion("Old answer"), finalCompletion("Latest answer")),
+            )
+            val engine = fixture.engine(kimi)
+            val oldPrompt = ChatStore.newPromptId()
+            val queuedPrompt = ChatStore.newPromptId()
+            val latestPrompt = ChatStore.newPromptId()
+            fixture.chat.appendUserPrompt(oldPrompt, "Old request")
+            engine.enqueuePrompt(oldPrompt)
+            withTimeout(5_000) { kimi.started[0].await() }
+            fixture.chat.appendUserPrompt(queuedPrompt, "Queued request")
+            engine.enqueuePrompt(queuedPrompt)
+
+            // This is the AppContainer interrupt sequence: invalidate queued rows, join the active
+            // cleanup, insert the new user message, then enqueue only the latest live prompt.
+            fixture.chat.listActivePrompts().forEach { fixture.chat.markPromptCancelled(it.id) }
+            engine.interruptCurrent()
+            fixture.chat.appendUserPrompt(latestPrompt, "Latest request")
+            engine.enqueuePrompt(latestPrompt)
+
+            withTimeout(5_000) { kimi.started[1].await() }
+            kimi.release[1].complete(Unit)
+            awaitQuiet(engine, fixture, latestPrompt)
+            kimi.release[0].complete(Unit)
+
+            assertEquals(ChatStore.PROMPT_CANCELLED, fixture.chat.getPrompt(oldPrompt)?.status)
+            assertEquals(ChatStore.PROMPT_CANCELLED, fixture.chat.getPrompt(queuedPrompt)?.status)
+            assertEquals(ChatStore.PROMPT_DONE, fixture.chat.getPrompt(latestPrompt)?.status)
+            val timeline = fixture.chat.timeline()
+            assertTrue(timeline.any { it.role == "user" && it.content == "Old request" })
+            assertTrue(timeline.any { it.role == "user" && it.content == "Latest request" })
+            assertEquals("superseded queued prompt must not call Kimi", 2, kimi.callCount())
+            assertTrue(timeline.none { it.content == "Old answer" })
+            assertEquals(1, timeline.count { it.content == "Latest answer" })
+            assertTrue(timeline.none { it.status == ChatStore.STATUS_ERROR })
+        } finally {
+            fixture.close()
+        }
+    }
+}
+
+private class PhaseKimiGateway : KimiGateway {
+    val streamStarted = CompletableDeferred<Unit>()
+    val emitContent = CompletableDeferred<Unit>()
+    val finishFirstRound = CompletableDeferred<Unit>()
+    val toolStarted = CompletableDeferred<Unit>()
+    val releaseTool = CompletableDeferred<Unit>()
+    val streamCalls = AtomicInteger(0)
+
+    override suspend fun streamChat(
+        apiKey: String,
+        messages: JsonArray,
+        tools: List<ToolSpec>,
+        reasoningEffort: String,
+        onDelta: (KimiDelta) -> Unit,
+    ): KimiCompletion {
+        return when (streamCalls.getAndIncrement()) {
+            0 -> {
+                streamStarted.complete(Unit)
+                emitContent.await()
+                onDelta(KimiDelta(content = "Partial"))
+                finishFirstRound.await()
+                KimiCompletion(
+                    content = "Partial",
+                    reasoning = "Use web search",
+                    toolCalls = listOf(
+                        KimiToolCall("phase_tool", "web_search", """{"query":"phase"}"""),
+                    ),
+                    usage = null,
+                    finishReason = "tool_calls",
+                )
+            }
+            else -> {
+                onDelta(KimiDelta(content = "Latest answer"))
+                finalCompletion("Latest answer")
+            }
+        }
+    }
+
+    override suspend fun webSearch(
+        apiKey: String,
+        query: String,
+        count: Int,
+        needContent: Boolean,
+    ): String {
+        toolStarted.complete(Unit)
+        releaseTool.await()
+        return """{"search_results":[]}"""
+    }
+
+    override suspend fun fetch(apiKey: String, url: String): String = """{"content":""}"""
+    override suspend fun testApiKey(apiKey: String) = Unit
 }
 
 private suspend fun awaitQuiet(
@@ -176,7 +307,9 @@ private suspend fun awaitQuiet(
 private fun toolRoundCompletion(round: Int): KimiCompletion = KimiCompletion(
     content = null,
     reasoning = "Round $round: listing the document index.",
-    toolCalls = listOf(KimiToolCall(id = "call_$round", name = "document_list", arguments = "{}")),
+    toolCalls = listOf(
+        KimiToolCall(id = "call_$round", name = "todo", arguments = """{"action":"list"}"""),
+    ),
     usage = TokenUsage(promptTokens = 100 + round, completionTokens = 10, totalTokens = 110 + round),
     finishReason = "tool_calls",
 )
@@ -210,7 +343,6 @@ private class ActivityFixture {
     fun engine(kimi: KimiGateway): DirectorEngine {
         val tools = DirectorTools(
             todos = TodoStore(FakeTodoDao()) { 100L },
-            documents = DocumentStore(FakeDocumentDao(), InlineTestRunner) { 100L },
             settings = settings,
             cache = FakeNodeDataStore(paired = null),
             gateway = FakeNodeGateway(),
@@ -241,6 +373,8 @@ private class GatedScriptedKimiGateway(
     val started: List<CompletableDeferred<Unit>> = script.indices.map { CompletableDeferred() }
     val release: List<CompletableDeferred<Unit>> = script.indices.map { CompletableDeferred() }
     private val call = AtomicInteger(0)
+
+    fun callCount(): Int = call.get()
 
     override suspend fun streamChat(
         apiKey: String,

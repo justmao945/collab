@@ -39,6 +39,11 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
 interface KimiGateway {
+    /**
+     * Streams visible answer deltas. Reasoning and tool fragments remain attempt-local and are
+     * returned only in the completed result, so a discarded retry attempt cannot leak them into
+     * Director context or trigger tool execution.
+     */
     suspend fun streamChat(
         apiKey: String,
         messages: JsonArray,
@@ -68,8 +73,10 @@ interface KimiGateway {
 
 /**
  * Direct HTTPS Kimi Code client. The production endpoints are fixed constants; no provider URL is
- * user configurable. Transport failures are retried with bounded backoff only before any streamed
- * output arrives; HTTP and schema errors are never retried.
+ * user configurable. Transport failures are retried with bounded backoff only before any visible
+ * answer content arrives. Reasoning/tool fragments alone are safe to discard because they are not
+ * persisted and tools never execute until a complete round returns. Once content is visible, a
+ * retry could duplicate the answer, so the original transport error is surfaced instead.
  */
 class KimiClient internal constructor(
     baseClient: OkHttpClient,
@@ -110,22 +117,26 @@ class KimiClient internal constructor(
             .header("Content-Type", "application/json")
             .post(payload.toString().toRequestBody(JSON_MEDIA))
             .build()
-        var receivedAnyOutput = false
+        var receivedContent = false
         var attempt = 0
         while (true) {
             attempt++
             try {
                 return executeStreamOnce(request) { delta ->
-                    if (delta.content.isNotEmpty() || delta.reasoning.isNotEmpty() || delta.toolCallsChanged) {
-                        receivedAnyOutput = true
+                    if (delta.content.isNotEmpty()) {
+                        receivedContent = true
+                        // Production consumers receive visible content only. Reasoning/tool deltas
+                        // stay inside this attempt's KimiSseAccumulator and are discarded on retry.
+                        onDelta(KimiDelta(content = delta.content))
                     }
-                    onDelta(delta)
                 }
             } catch (e: CancellationException) {
+                // New prompts intentionally cancel the in-flight call. OkHttp may report that as
+                // an IOException, but it must never become a retry or a visible network failure.
                 throw e
             } catch (e: IOException) {
                 coroutineContext.ensureActive()
-                if (receivedAnyOutput || attempt >= maxTransportAttempts) {
+                if (receivedContent || attempt >= maxTransportAttempts) {
                     throw KimiTransportException("Kimi connection failed: ${e.message ?: e.javaClass.simpleName}", e)
                 }
                 delay(boundedBackoffMs(attempt))
@@ -241,6 +252,13 @@ class KimiClient internal constructor(
                     if (delta.content.isNotEmpty() || delta.reasoning.isNotEmpty() || delta.toolCallsChanged) {
                         onDelta(delta)
                     }
+                }
+                if (!accumulator.done && !accumulator.hasFinishReason) {
+                    // A peer/proxy can turn an aborted SSE body into an ordinary EOF. Never accept
+                    // that partial round as final (or execute its partial tool calls); route it
+                    // through the same bounded transport policy as a SocketException. Check before
+                    // complete() so an empty/truncated body cannot be misclassified as a schema error.
+                    throw IOException("Kimi stream ended before a finish reason.")
                 }
                 accumulator.complete()
             }

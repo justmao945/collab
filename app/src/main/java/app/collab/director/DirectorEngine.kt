@@ -15,12 +15,15 @@ import app.collab.net.KimiGateway
 import app.collab.net.SyncPayloadParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,10 +34,15 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonArray
 
+enum class DirectorPhase { THINKING, RESPONDING, TOOL_CALLING }
+
 data class DirectorState(
     val running: Boolean = false,
     val streamingText: String = "",
     val pendingTriggers: Int = 0,
+    val phase: DirectorPhase = DirectorPhase.THINKING,
+    /** Canonical id of the assistant round that owns the pending/streaming timeline row. */
+    val activeAssistantId: String? = null,
 ) {
     /** True for the whole Director activity: pending, running or handing off between triggers. */
     val active: Boolean get() = running || pendingTriggers > 0
@@ -42,8 +50,7 @@ data class DirectorState(
 
 /**
  * Thread-safe coalescing buffer between OkHttp SSE callbacks and UI state updates. Only visible
- * answer text is buffered: model reasoning deltas stay in the encrypted Director context and are
- * never published to the UI.
+ * answer text is buffered; reasoning/tool deltas are ignored here and never published to the UI.
  */
 class StreamBuffer {
     private val lock = Any()
@@ -82,8 +89,13 @@ class DirectorEngine(
     private val maxTotalRounds: Int = DEFAULT_MAX_TOTAL_ROUNDS,
 ) {
     private sealed interface Trigger {
-        data class Prompt(val promptId: String) : Trigger
-        data class WorkerDone(val key: String, val workerId: String) : Trigger
+        val generation: Long
+        data class Prompt(val promptId: String, override val generation: Long) : Trigger
+        data class WorkerDone(
+            val key: String,
+            val workerId: String,
+            override val generation: Long,
+        ) : Trigger
     }
 
     private data class WorkingContext(
@@ -98,6 +110,9 @@ class DirectorEngine(
     private val channel = Channel<Trigger>(Channel.UNLIMITED)
     private val counterLock = Any()
     private var pendingCount = 0
+    @Volatile
+    private var triggerGeneration = 0L
+    @Volatile
     private var currentJob: Job? = null
     private var consumerJob: Job? = null
 
@@ -109,9 +124,14 @@ class DirectorEngine(
     init {
         consumerJob = scope.launch {
             for (trigger in channel) {
-                val job = launch { runTrigger(trigger) }
+                // Register before starting so interruptCurrent cannot miss a job in the launch gap.
+                val job = launch(start = CoroutineStart.LAZY) { runTrigger(trigger) }
                 currentJob = job
+                job.start()
                 job.join()
+                if (job.isCancelled && trigger.generation != triggerGeneration) {
+                    discardSuperseded(trigger)
+                }
                 currentJob = null
                 // The trigger is released only after its rounds, tools and streaming flush
                 // finished, so a queued successor keeps the Director active without an idle gap
@@ -120,7 +140,14 @@ class DirectorEngine(
                     pendingCount = (pendingCount - 1).coerceAtLeast(0)
                     publishPendingCount()
                 }
-                _state.update { it.copy(running = false, streamingText = "") }
+                _state.update {
+                    it.copy(
+                        running = false,
+                        streamingText = "",
+                        phase = DirectorPhase.THINKING,
+                        activeAssistantId = null,
+                    )
+                }
             }
         }
     }
@@ -132,17 +159,19 @@ class DirectorEngine(
                 chat.resetRunningPromptsToPending()
                 val prompts = chat.listActivePrompts()
                 for (prompt in prompts) {
-                    if (prompt.status != ChatStore.PROMPT_CANCELLED) enqueue(Trigger.Prompt(prompt.id))
+                    if (prompt.status != ChatStore.PROMPT_CANCELLED) {
+                        enqueue(Trigger.Prompt(prompt.id, triggerGeneration))
+                    }
                 }
                 for (trigger in chat.listUnconsumedTriggers()) {
-                    enqueue(Trigger.WorkerDone(trigger.key, trigger.workerId))
+                    enqueue(Trigger.WorkerDone(trigger.key, trigger.workerId, triggerGeneration))
                 }
             }
         }
     }
 
     fun enqueuePrompt(promptId: String) {
-        enqueue(Trigger.Prompt(promptId))
+        enqueue(Trigger.Prompt(promptId, triggerGeneration))
     }
 
     suspend fun onWorkerCompletion(worker: WorkerSnapshot) {
@@ -156,12 +185,18 @@ class DirectorEngine(
         // Accepting the completion persists the visible notice together with the one-shot
         // trigger; the Director's summary stays a separate later assistant message.
         if (chat.recordWorkerCompletion(key, worker.id, displayName, payload)) {
-            enqueue(Trigger.WorkerDone(key, worker.id))
+            enqueue(Trigger.WorkerDone(key, worker.id, triggerGeneration))
         }
     }
 
     fun stopCurrent() {
         currentJob?.cancel()
+    }
+
+    /** Invalidates queued triggers, then waits for active cancellation/context repair to finish. */
+    suspend fun interruptCurrent() {
+        synchronized(counterLock) { triggerGeneration++ }
+        currentJob?.cancelAndJoin()
     }
 
     suspend fun resetContext() {
@@ -196,7 +231,18 @@ class DirectorEngine(
     }
 
     private suspend fun runTrigger(trigger: Trigger) {
-        _state.update { it.copy(running = true, streamingText = "") }
+        if (trigger.generation != triggerGeneration) {
+            discardSuperseded(trigger)
+            return
+        }
+        _state.update {
+            it.copy(
+                running = true,
+                streamingText = "",
+                phase = DirectorPhase.THINKING,
+                activeAssistantId = null,
+            )
+        }
         try {
             when (trigger) {
                 is Trigger.Prompt -> processPrompt(trigger.promptId)
@@ -210,7 +256,14 @@ class DirectorEngine(
         } finally {
             activePrefix = ""
             activeRound = 0
-            _state.update { it.copy(running = false, streamingText = "") }
+            _state.update {
+                it.copy(
+                    running = false,
+                    streamingText = "",
+                    phase = DirectorPhase.THINKING,
+                    activeAssistantId = null,
+                )
+            }
         }
     }
 
@@ -365,7 +418,13 @@ class DirectorEngine(
         while (round < startRound + roundBudget) {
             activePrefix = prefix
             activeRound = round
-            _state.update { it.copy(streamingText = "") }
+            _state.update {
+                it.copy(
+                    streamingText = "",
+                    phase = DirectorPhase.THINKING,
+                    activeAssistantId = "$prefix:$round",
+                )
+            }
             val wireMessages = ModelMessageCodec.toWireMessages(
                 systemPrompt = agentSettings.prompt,
                 digest = work.digest,
@@ -377,6 +436,9 @@ class DirectorEngine(
                 tools = tools.specs(),
                 effort = agentSettings.effort,
             )
+            // A cancelled request must not append a late completion or visible response after the
+            // user's replacement prompt has interrupted this round.
+            currentCoroutineContext().ensureActive()
             val toolCalls = normalizeToolCalls(completion.toolCalls, round)
             val assistantLocalId = "$prefix:$round"
             val assistantMessage = ModelMessage(
@@ -416,8 +478,10 @@ class DirectorEngine(
                 return RoundSegmentOutcome(finished = true, roundsRun = round - startRound + 1)
             }
 
+            _state.update { it.copy(phase = DirectorPhase.TOOL_CALLING) }
             for (call in toolCalls) {
                 val resultJson = tools.execute(call, assistantLocalId)
+                currentCoroutineContext().ensureActive()
                 val toolMessage = ModelMessageCodec.toolResultMessage(
                     localId = "tool:$assistantLocalId:${call.id}",
                     call = call,
@@ -450,7 +514,9 @@ class DirectorEngine(
                 val contentDelta = buffer.drain()
                 if (contentDelta.isNotEmpty()) {
                     text += contentDelta
-                    _state.update { it.copy(streamingText = text) }
+                    _state.update {
+                        it.copy(streamingText = text, phase = DirectorPhase.RESPONDING)
+                    }
                 }
             }
         }
@@ -467,7 +533,9 @@ class DirectorEngine(
             val contentDelta = buffer.drain()
             if (contentDelta.isNotEmpty()) {
                 text += contentDelta
-                _state.update { it.copy(streamingText = text) }
+                _state.update {
+                    it.copy(streamingText = text, phase = DirectorPhase.RESPONDING)
+                }
             }
         }
     }
@@ -578,6 +646,13 @@ class DirectorEngine(
             }
             seen += id
             ModelToolCall(id = id, name = call.name.trim(), arguments = call.arguments)
+        }
+    }
+
+    private suspend fun discardSuperseded(trigger: Trigger) {
+        when (trigger) {
+            is Trigger.Prompt -> runCatching { chat.markPromptCancelled(trigger.promptId) }
+            is Trigger.WorkerDone -> runCatching { chat.markTriggerConsumed(trigger.key) }
         }
     }
 

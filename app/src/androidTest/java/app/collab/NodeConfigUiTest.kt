@@ -507,7 +507,7 @@ class NodeConfigUiTest {
     }
 
     private fun openNodeSettings() {
-        composeRule.onNodeWithTag("composer_action_button").performClick()
+        composeRule.onNodeWithTag("composer_functions_button").performClick()
         waitForTag("function_sheet")
         composeRule.onNodeWithTag("function_item_settings").performClick()
         waitForTag("settings_screen")

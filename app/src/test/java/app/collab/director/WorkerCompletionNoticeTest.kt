@@ -1,7 +1,6 @@
 package app.collab.director
 
 import app.collab.FakeContextStoreDao
-import app.collab.FakeDocumentDao
 import app.collab.FakeNodeDataStore
 import app.collab.FakeNodeGateway
 import app.collab.FakePendingPromptDao
@@ -12,7 +11,6 @@ import app.collab.FakeTriggerDao
 import app.collab.InlineTestRunner
 import app.collab.data.ChatStore
 import app.collab.data.ContextStore
-import app.collab.data.DocumentStore
 import app.collab.data.SettingsStore
 import app.collab.data.TodoStore
 import app.collab.model.KimiCompletion
@@ -207,7 +205,6 @@ private class NoticeHarness {
     fun engine(kimi: KimiGateway): DirectorEngine {
         val tools = DirectorTools(
             todos = TodoStore(FakeTodoDao(), now),
-            documents = DocumentStore(FakeDocumentDao(), InlineTestRunner, now),
             settings = settings,
             cache = FakeNodeDataStore(paired = null),
             gateway = FakeNodeGateway(),

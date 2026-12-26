@@ -59,6 +59,7 @@ class KimiSseAccumulator(
     private var sawUsage = false
     var done: Boolean = false
         private set
+    val hasFinishReason: Boolean get() = finishReason != null
 
     private class MutableToolCall {
         val id = StringBuilder()

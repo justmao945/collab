@@ -54,14 +54,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -74,13 +77,13 @@ import androidx.compose.ui.unit.sp
 import app.collab.AppRoute
 import app.collab.CollabUiState
 import app.collab.CollabViewModel
-import app.collab.ComposerAction
 import app.collab.FunctionItem
 import app.collab.R
 import app.collab.TimelineFollow
 import app.collab.TimelineItem
 import app.collab.UiLogic
 import app.collab.data.ChatStore
+import app.collab.director.DirectorPhase
 import app.collab.model.WorkerSnapshot
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -206,16 +209,11 @@ fun ChatScreen(
                     }
                 }
             }
-            // One fixed slot outside the list: the working indicator never enters the timeline and
-            // never depends on streaming text, so tool calls, round boundaries and queued trigger
-            // handoffs cannot flicker it.
-            WorkingIndicator(active = state.directorActive)
             ComposerBar(
                 state = state,
                 onDraftChange = viewModel::onDraftChange,
                 onOpenFunctions = { showFunctions = true },
                 onSend = viewModel::sendDraft,
-                onStop = viewModel::stopDirector,
                 onHeightChanged = onComposerHeightChanged,
             )
         }
@@ -229,7 +227,6 @@ fun ChatScreen(
                 showFunctions = false
                 val route = when (item) {
                     FunctionItem.TASKS -> AppRoute.Tasks
-                    FunctionItem.DOCUMENTS -> AppRoute.Documents
                     FunctionItem.SETTINGS -> AppRoute.Settings
                 }
                 scope.launch {
@@ -250,41 +247,6 @@ private data class FollowFrame(
     val canScrollForward: Boolean,
     val scrolling: Boolean,
 )
-
-/**
- * Fixed working slot between the timeline and the composer. It is always present so the list
- * height never jumps, and it is driven only by [active], never by streaming text.
- */
-@Composable
-private fun WorkingIndicator(active: Boolean, modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(28.dp)
-            .testTag("working_indicator_slot"),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (active) {
-            Row(
-                modifier = Modifier.testTag("working_indicator"),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(13.dp),
-                    strokeWidth = 1.7.dp,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = stringResource(R.string.director_working),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontSize = 12.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
-}
 
 @Composable
 private fun EmptyChatState(modifier: Modifier = Modifier) {
@@ -403,6 +365,33 @@ private fun AssistantRow(item: TimelineItem) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = FontWeight.SemiBold,
             )
+            item.activePhase?.let { phase ->
+                Spacer(Modifier.width(10.dp))
+                Row(
+                    modifier = Modifier
+                        .testTag("assistant_activity")
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier
+                            .size(13.dp)
+                            .testTag("assistant_activity_animation"),
+                        strokeWidth = 1.7.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(directorPhaseLabel(phase)),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("assistant_activity_status"),
+                    )
+                }
+            }
         }
         Spacer(Modifier.height(6.dp))
         when {
@@ -436,14 +425,22 @@ private fun AssistantRow(item: TimelineItem) {
             }
 
             else -> {
-                MarkdownText(
-                    markdown = item.content,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = 15.sp,
-                )
+                if (item.content.isNotBlank()) {
+                    MarkdownText(
+                        markdown = item.content,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 15.sp,
+                    )
+                }
             }
         }
     }
+}
+
+private fun directorPhaseLabel(phase: DirectorPhase): Int = when (phase) {
+    DirectorPhase.THINKING -> R.string.director_thinking
+    DirectorPhase.RESPONDING -> R.string.director_responding
+    DirectorPhase.TOOL_CALLING -> R.string.director_calling_tools
 }
 
 @Composable
@@ -590,15 +587,11 @@ private fun ComposerBar(
     onDraftChange: (String) -> Unit,
     onOpenFunctions: () -> Unit,
     onSend: () -> Unit,
-    onStop: () -> Unit,
     onHeightChanged: (Int) -> Unit,
 ) {
-    val action = UiLogic.composerAction(state.draft, state.directorActive)
-    val actionDescription = when (action) {
-        ComposerAction.FUNCTIONS -> stringResource(R.string.composer_functions_description)
-        ComposerAction.SEND -> stringResource(R.string.composer_send_description)
-        ComposerAction.STOP -> stringResource(R.string.composer_stop_description)
-    }
+    val canSend = UiLogic.canSend(state.draft)
+    val functionsDescription = stringResource(R.string.composer_functions_description)
+    val sendDescription = stringResource(R.string.composer_send_description)
     val placeholderText = stringResource(R.string.composer_placeholder)
     var focused by remember { mutableStateOf(false) }
     Box(
@@ -628,14 +621,40 @@ private fun ComposerBar(
             ),
         ) {
             Row(
-                modifier = Modifier.padding(start = 18.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("composer_functions_button")
+                        .semantics {
+                            contentDescription = functionsDescription
+                            role = Role.Button
+                        }
+                        .clip(CircleShape)
+                        .clickable(role = Role.Button, onClick = onOpenFunctions),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        FunctionGridGlyph(
+                            size = 18.dp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
                 BasicTextField(
                     value = state.draft,
                     onValueChange = onDraftChange,
                     modifier = Modifier
                         .weight(1f)
+                        .onFocusChanged { focused = it.isFocused }
                         .semantics { contentDescription = placeholderText }
                         .testTag("composer_input"),
                     textStyle = TextStyle(
@@ -646,16 +665,16 @@ private fun ComposerBar(
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     maxLines = 5,
                     keyboardOptions = KeyboardOptions(
-                        imeAction = if (action == ComposerAction.SEND) ImeAction.Send else ImeAction.Default,
+                        imeAction = if (canSend) ImeAction.Send else ImeAction.Default,
                     ),
                     keyboardActions = KeyboardActions(
-                        onSend = { if (action == ComposerAction.SEND) onSend() },
+                        onSend = { if (canSend) onSend() },
                     ),
                     decorationBox = { innerTextField ->
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 13.dp),
+                                .padding(horizontal = 4.dp, vertical = 13.dp),
                             contentAlignment = Alignment.CenterStart,
                         ) {
                             if (state.draft.isEmpty()) {
@@ -677,57 +696,40 @@ private fun ComposerBar(
                         .size(48.dp)
                         .testTag("composer_action_button")
                         .semantics {
-                            contentDescription = actionDescription
+                            contentDescription = sendDescription
                             role = Role.Button
                         }
                         .clip(CircleShape)
                         .clickable(
+                            enabled = canSend,
                             role = Role.Button,
-                            onClick = {
-                                when (action) {
-                                    ComposerAction.FUNCTIONS -> onOpenFunctions()
-                                    ComposerAction.SEND -> onSend()
-                                    ComposerAction.STOP -> onStop()
-                                }
-                            },
+                            onClick = onSend,
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    val actionBackground = when (action) {
-                        ComposerAction.FUNCTIONS -> MaterialTheme.colorScheme.surfaceVariant
-                        ComposerAction.SEND -> MaterialTheme.colorScheme.primary
-                        ComposerAction.STOP -> MaterialTheme.colorScheme.error
-                    }
-                    val actionContent = when (action) {
-                        ComposerAction.FUNCTIONS -> MaterialTheme.colorScheme.onSurface
-                        ComposerAction.SEND -> MaterialTheme.colorScheme.onPrimary
-                        ComposerAction.STOP -> MaterialTheme.colorScheme.onError
-                    }
                     Box(
                         modifier = Modifier
                             .size(44.dp)
                             .clip(CircleShape)
-                            .background(actionBackground),
+                            .background(
+                                if (canSend) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
-                        when (action) {
-                            ComposerAction.FUNCTIONS -> FunctionGridGlyph(
-                                size = 18.dp,
-                                color = actionContent,
-                            )
-
-                            ComposerAction.SEND -> Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = null,
-                                tint = actionContent,
-                                modifier = Modifier.size(19.dp),
-                            )
-
-                            ComposerAction.STOP -> StopGlyph(
-                                size = 16.dp,
-                                color = actionContent,
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Send,
+                            contentDescription = null,
+                            tint = if (canSend) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                            },
+                            modifier = Modifier.size(19.dp),
+                        )
                     }
                 }
             }
@@ -760,7 +762,7 @@ private fun FunctionSheet(
                 .navigationBarsPadding()
                 .testTag("function_sheet"),
         ) {
-            // Four-column grid: Tasks, Documents, Settings, then an empty fourth cell. No title.
+            // Keep the quiet four-column geometry with only Tasks and Settings exposed.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -775,12 +777,14 @@ private fun FunctionSheet(
                         modifier = Modifier.weight(1f),
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 92.dp)
-                        .testTag("function_sheet_spacer"),
-                )
+                repeat(4 - UiLogic.functionItems.size) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 92.dp)
+                            .testTag("function_sheet_spacer"),
+                    )
+                }
             }
         }
     }
@@ -796,13 +800,11 @@ private fun FunctionGridItem(
     val label = stringResource(
         when (item) {
             FunctionItem.TASKS -> R.string.function_tasks
-            FunctionItem.DOCUMENTS -> R.string.function_documents
             FunctionItem.SETTINGS -> R.string.function_settings
         },
     )
     val tag = when (item) {
         FunctionItem.TASKS -> "function_item_tasks"
-        FunctionItem.DOCUMENTS -> "function_item_documents"
         FunctionItem.SETTINGS -> "function_item_settings"
     }
     val palette = LocalCollabColors.current

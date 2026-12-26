@@ -116,7 +116,7 @@ class TasksWorkerUiTest {
         val launched = ActivityScenario.launch(MainActivity::class.java)
         scenario = launched
         waitForLoaded(launched)
-        composeRule.onNodeWithTag("composer_action_button").performClick()
+        composeRule.onNodeWithTag("composer_functions_button").performClick()
         waitForTag("function_sheet")
         composeRule.onNodeWithTag("function_item_tasks").performClick()
         waitForTag("tasks_screen")

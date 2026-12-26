@@ -1,11 +1,15 @@
 package app.collab
 
 import android.os.SystemClock
+import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.TextView
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
@@ -37,8 +41,10 @@ import app.collab.model.ProjectInfo
 import app.collab.model.ToolSpec
 import app.collab.model.WorkerSnapshot
 import app.collab.net.KimiGateway
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
 import org.junit.After
@@ -111,20 +117,25 @@ class PolishRegressionUiTest {
     }
 
     @Test
-    fun composerThreeStatesTouchTargetsAndSnackbarPlacement() {
-        val kimi = GatedKimiGateway()
+    fun composerSupportsInterruptSendTouchTargetsAndSnackbarPlacement() {
+        val kimi = InterruptingKimiGateway()
         assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), kimi) })
-        runBlocking {
-            app.container.stores!!.settings.saveApiKey("test-key")
-        }
+        runBlocking { app.container.stores!!.settings.saveApiKey("test-key") }
         launchAndWait { state -> state.kimiKeyPresent }
 
         composeRule.onNodeWithTag("empty_state").assertIsDisplayed()
+        assertTouchTargetAtLeast48Dp("composer_functions_button")
         assertTouchTargetAtLeast48Dp("composer_action_button")
         assertTouchTargetAtLeast48Dp("composer_input")
-        composeRule.onNodeWithTag("composer_input")
-            .assertContentDescriptionEquals("Message Super Agent")
+        composeRule.onNodeWithTag("composer_action_button").assertIsNotEnabled()
+        composeRule.onNodeWithTag("composer_input").assertContentDescriptionEquals("Message Collab")
         composeRule.onNodeWithContentDescription("Open functions").assertIsDisplayed()
+        val functionsBounds = composeRule.onNodeWithTag("composer_functions_button")
+            .fetchSemanticsNode().boundsInRoot
+        val inputBounds = composeRule.onNodeWithTag("composer_input").fetchSemanticsNode().boundsInRoot
+        val sendBounds = composeRule.onNodeWithTag("composer_action_button").fetchSemanticsNode().boundsInRoot
+        assertTrue("apps button must be left of input", functionsBounds.right <= inputBounds.left + 1f)
+        assertTrue("send button must stay right of input", inputBounds.right <= sendBounds.left + 1f)
 
         // Multi-line draft grows the composer; the snackbar still sits above it.
         composeRule.onNodeWithTag("composer_input").performClick()
@@ -138,31 +149,56 @@ class PolishRegressionUiTest {
         val composerBounds = composeRule.onNodeWithTag("composer_action_button")
             .fetchSemanticsNode().boundsInRoot
         assertTrue(
-            "snackbar must sit above the composer: snackbar.bottom=${snackbarBounds.bottom}, " +
-                "composer.top=${composerBounds.top}",
+            "snackbar must sit above the composer",
             snackbarBounds.bottom <= composerBounds.top + 1f,
         )
 
-        // Text entered => SEND; send => STOP while the model call is running.
-        composeRule.onNodeWithTag("composer_input").performTextReplacement("Hello agent")
+        composeRule.onNodeWithTag("composer_input").performTextReplacement("First prompt")
         composeRule.waitForIdle()
-        waitForContentDescription("Send message")
         composeRule.onNodeWithTag("composer_action_button").performClick()
+        CollabTestSupport.waitFor("first stream started") { kimi.firstStarted.isCompleted }
         CollabTestSupport.waitFor("director running") { viewModel.uiState.value.directorActive }
-        CollabTestSupport.waitFor("kimi stream started") { kimi.started.isCompleted }
-        waitForContentDescription("Stop Super Agent")
         assertTrue("draft cleared on send", inputText("composer_input").isEmpty())
 
-        // Typing while running keeps STOP, and stopping retains the typed draft.
+        // The running Director never turns the right action into STOP or disables input/send.
         composeRule.onNodeWithTag("composer_input").performClick()
-        composeRule.onNodeWithTag("composer_input").performTextInput("keep this draft")
+        composeRule.onNodeWithTag("composer_input").performTextInput("Latest prompt")
         composeRule.waitForIdle()
-        waitForContentDescription("Stop Super Agent")
+        assertEquals("Latest prompt", inputText("composer_input"))
+        composeRule.onNodeWithTag("composer_action_button").assertIsEnabled()
+        assertTrue(
+            "no Director stop action may remain",
+            composeRule.onAllNodesWithContentDescription("Stop Collab", useUnmergedTree = true)
+                .fetchSemanticsNodes().isEmpty(),
+        )
         composeRule.onNodeWithTag("composer_action_button").performClick()
-        CollabTestSupport.waitFor("director stopped") { !viewModel.uiState.value.directorActive }
-        waitForContentDescription("Send message")
-        assertEquals("keep this draft", inputText("composer_input"))
-        kimi.release.complete(Unit)
+        CollabTestSupport.waitFor("old stream cancelled") { kimi.firstCancelled.isCompleted }
+        CollabTestSupport.waitFor("latest stream started") { kimi.secondStarted.isCompleted }
+        assertTrue("latest draft cleared on send", inputText("composer_input").isEmpty())
+
+        kimi.secondRelease.complete(Unit)
+        CollabTestSupport.waitFor("latest answer persisted") {
+            viewModel.uiState.value.timeline.any { it.content == "Latest answer" }
+        }
+        waitForMarkdown("Latest answer")
+        CollabTestSupport.waitFor("latest prompt done") { !viewModel.uiState.value.directorActive }
+        val timeline = viewModel.uiState.value.timeline
+        val oldUser = timeline.single { it.role == "user" && it.content == "First prompt" }
+        val latestUser = timeline.single { it.role == "user" && it.content == "Latest prompt" }
+        assertTrue(timeline.none { it.content == "Old answer" })
+        assertEquals(1, timeline.count { it.content == "Latest answer" })
+        assertTrue(timeline.any { it.status == "stopped" && it.content == "Old partial" })
+        assertTrue(
+            "old cancellation cleanup must precede the replacement user row",
+            timeline.indexOfFirst { it.status == "stopped" } in
+                (timeline.indexOf(oldUser) + 1) until timeline.indexOf(latestUser),
+        )
+        val statuses = runBlocking {
+            app.container.stores!!.chat.getPrompt(oldUser.id)?.status to
+                app.container.stores!!.chat.getPrompt(latestUser.id)?.status
+        }
+        assertEquals("cancelled" to "done", statuses)
+        assertTrue(composeRule.onAllNodesWithTag("assistant_activity").fetchSemanticsNodes().isEmpty())
     }
 
     @Test
@@ -190,19 +226,23 @@ class PolishRegressionUiTest {
 
         openFunctions()
         val tasksBounds = composeRule.onNodeWithTag("function_item_tasks").fetchSemanticsNode().boundsInRoot
-        val documentsBounds = composeRule.onNodeWithTag("function_item_documents").fetchSemanticsNode().boundsInRoot
         val settingsBounds = composeRule.onNodeWithTag("function_item_settings").fetchSemanticsNode().boundsInRoot
-        val spacerBounds = composeRule.onNodeWithTag("function_sheet_spacer").fetchSemanticsNode().boundsInRoot
+        val spacerBounds = composeRule.onAllNodesWithTag("function_sheet_spacer").fetchSemanticsNodes()
+            .map { it.boundsInRoot }
         val gridBounds = composeRule.onNodeWithTag("function_sheet_grid").fetchSemanticsNode().boundsInRoot
-        assertEquals("three equal-width grid cells", tasksBounds.width, documentsBounds.width, 1f)
-        assertEquals("three equal-width grid cells", documentsBounds.width, settingsBounds.width, 1f)
-        assertEquals("empty fourth cell matches width", settingsBounds.width, spacerBounds.width, 1f)
-        assertTrue("cells ordered left to right", tasksBounds.right <= documentsBounds.left + 1f)
-        assertTrue("cells ordered left to right", documentsBounds.right <= settingsBounds.left + 1f)
-        assertTrue("cells ordered left to right", settingsBounds.right <= spacerBounds.left + 1f)
-        assertTrue("empty fourth cell sits inside the grid", spacerBounds.right <= gridBounds.right + 1f)
+        assertEquals(2, spacerBounds.size)
+        assertEquals("equal-width grid cells", tasksBounds.width, settingsBounds.width, 1f)
+        spacerBounds.forEach {
+            assertEquals("empty cell matches width", settingsBounds.width, it.width, 1f)
+        }
+        assertTrue("cells ordered left to right", tasksBounds.right <= settingsBounds.left + 1f)
+        assertTrue("cells ordered left to right", settingsBounds.right <= spacerBounds.first().left + 1f)
+        assertTrue("empty cells sit inside the grid", spacerBounds.last().right <= gridBounds.right + 1f)
+        assertTrue(
+            "document destination must be absent",
+            composeRule.onAllNodesWithTag("function_item_documents").fetchSemanticsNodes().isEmpty(),
+        )
         assertTouchTargetAtLeast48Dp("function_item_tasks")
-        assertTouchTargetAtLeast48Dp("function_item_documents")
         assertTouchTargetAtLeast48Dp("function_item_settings")
 
         composeRule.onNodeWithTag("function_item_tasks").performClick()
@@ -231,71 +271,6 @@ class PolishRegressionUiTest {
         waitForTag("settings_child_agents_screen")
         composeRule.onNodeWithTag("top_bar_back").performClick()
         waitForTag("tasks_screen")
-    }
-
-    @Test
-    fun documentEditorRotationConflictReloadAndMissingDocumentState() {
-        assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), FakeUiKimiGateway()) })
-        val docId: String
-        val goneId: String
-        runBlocking {
-            val docs = app.container.stores!!.documents
-            docId = docs.create("Spec", "Draft body").id
-            goneId = docs.create("Gone soon", "Temporary body").id
-        }
-        launchAndWait { it.documentsLoaded && it.documents.size == 2 }
-
-        openFunctions()
-        composeRule.onNodeWithTag("function_item_documents").performClick()
-        waitForTag("documents_screen")
-        composeRule.onNodeWithTag("document_row_$docId").performClick()
-        waitForTag("document_preview_screen")
-        composeRule.onNodeWithTag("document_edit_button").performClick()
-        waitForTag("document_editor_screen")
-        waitForInput("document_title_input", "Spec")
-
-        composeRule.onNodeWithTag("document_title_input").performTextReplacement("Spec draft")
-        composeRule.onNodeWithTag("document_content_input").performTextReplacement("Draft body v2")
-        composeRule.waitForIdle()
-        scenario!!.recreate()
-        attachViewModel()
-        waitForTag("document_editor_screen")
-        waitForInput("document_title_input", "Spec draft")
-        assertEquals("Draft body v2", inputText("document_content_input"))
-
-        // Agent Node-side update after the editor started: saving conflicts and reload adopts it.
-        runBlocking {
-            app.container.stores!!.documents.update(docId, "Node title", "Node body v2", expectedVersion = 1)
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("document_save_button").performClick()
-        waitForTag("document_conflict_reload")
-        composeRule.onNodeWithTag("document_conflict_reload").performClick()
-        waitForInput("document_title_input", "Node title")
-        assertEquals("Node body v2", inputText("document_content_input"))
-
-        composeRule.onNodeWithTag("document_content_input").performTextReplacement("Merged body v3")
-        composeRule.onNodeWithTag("document_save_button").performClick()
-        waitForTag("document_preview_screen")
-        val saved = runBlocking { app.container.stores!!.documents.get(docId) }
-        assertEquals(3, saved?.version)
-        assertEquals("Merged body v3", saved?.content)
-
-        // A document deleted while editing must surface a not-found state, not endless loading.
-        composeRule.onNodeWithTag("top_bar_back").performClick()
-        waitForTag("documents_screen")
-        composeRule.onNodeWithTag("document_row_$goneId").performClick()
-        waitForTag("document_preview_screen")
-        composeRule.onNodeWithTag("document_edit_button").performClick()
-        waitForTag("document_editor_screen")
-        waitForInput("document_title_input", "Gone soon")
-        runBlocking { app.container.stores!!.documents.delete(goneId) }
-        waitForText("Document not found.")
-        composeRule.onNodeWithText("Document not found.").assertIsDisplayed()
-        assertTrue(
-            "missing document must not keep showing loading copy",
-            composeRule.onAllNodesWithText("Loading document…").fetchSemanticsNodes().isEmpty(),
-        )
     }
 
     @Test
@@ -443,9 +418,12 @@ class PolishRegressionUiTest {
         assertTrue("clear empties key field", inputText("kimi_key_input").isEmpty())
     }
 
-    private class GatedKimiGateway : KimiGateway {
-        val started = CompletableDeferred<Unit>()
-        val release = CompletableDeferred<Unit>()
+    private class InterruptingKimiGateway : KimiGateway {
+        val firstStarted = CompletableDeferred<Unit>()
+        val firstCancelled = CompletableDeferred<Unit>()
+        val secondStarted = CompletableDeferred<Unit>()
+        val secondRelease = CompletableDeferred<Unit>()
+        private val calls = AtomicInteger(0)
 
         override suspend fun streamChat(
             apiKey: String,
@@ -454,10 +432,20 @@ class PolishRegressionUiTest {
             reasoningEffort: String,
             onDelta: (KimiDelta) -> Unit,
         ): KimiCompletion {
-            started.complete(Unit)
-            release.await()
+            if (calls.getAndIncrement() == 0) {
+                onDelta(KimiDelta(content = "Old partial"))
+                firstStarted.complete(Unit)
+                try {
+                    awaitCancellation()
+                } finally {
+                    firstCancelled.complete(Unit)
+                }
+            }
+            secondStarted.complete(Unit)
+            secondRelease.await()
+            onDelta(KimiDelta(content = "Latest answer"))
             return KimiCompletion(
-                content = "Done",
+                content = "Latest answer",
                 reasoning = null,
                 toolCalls = emptyList(),
                 usage = null,
@@ -503,7 +491,7 @@ class PolishRegressionUiTest {
     }
 
     private fun openFunctions() {
-        composeRule.onNodeWithTag("composer_action_button").performClick()
+        composeRule.onNodeWithTag("composer_functions_button").performClick()
         waitForTag("function_sheet")
     }
 
@@ -522,12 +510,29 @@ class PolishRegressionUiTest {
         composeRule.waitForIdle()
     }
 
-    private fun waitForContentDescription(description: String) {
-        composeRule.waitUntil(10_000) {
-            composeRule.onAllNodesWithContentDescription(description, useUnmergedTree = true)
-                .fetchSemanticsNodes().isNotEmpty()
-        }
+    private fun waitForMarkdown(markdown: String) {
+        composeRule.waitUntil(10_000) { findMarkdownTextView(markdown) != null }
         composeRule.waitForIdle()
+    }
+
+    private fun findMarkdownTextView(markdown: String): TextView? {
+        val found = AtomicReference<TextView?>()
+        val current = scenario ?: return null
+        current.onActivity { activity ->
+            val views = mutableListOf<View>()
+            fun collect(view: View) {
+                views += view
+                if (view is ViewGroup) {
+                    for (index in 0 until view.childCount) collect(view.getChildAt(index))
+                }
+            }
+            collect(activity.window.decorView)
+            found.set(
+                views.filterIsInstance<TextView>()
+                    .firstOrNull { it.contentDescription == markdown },
+            )
+        }
+        return found.get()
     }
 
     private fun waitForInput(tag: String, expected: String) {

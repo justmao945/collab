@@ -38,7 +38,7 @@ class KimiSseAndCodecTest {
         feed(
             """{"choices":[{"index":0,"delta":{"content":null,"tool_calls":[""" +
                 """{"index":0,"id":"call_a","type":"function","function":{"name":"todo","arguments":"{\"action\":\"li"}},""" +
-                """{"index":1,"id":"call_b","type":"function","function":{"name":"document_read","arguments":"{"}}]}}]}""",
+                """{"index":1,"id":"call_b","type":"function","function":{"name":"project_read","arguments":"{"}}]}}]}""",
         )
         // Deliberately out-of-order fragment for the first call; accumulator appends by index.
         feed(
@@ -66,7 +66,7 @@ class KimiSseAndCodecTest {
         assertEquals("todo", completion.toolCalls[0].name)
         assertEquals("""{"action":"list"}""", completion.toolCalls[0].arguments)
         assertEquals("call_b", completion.toolCalls[1].id)
-        assertEquals("document_read", completion.toolCalls[1].name)
+        assertEquals("project_read", completion.toolCalls[1].name)
         assertEquals("""{"id":"d1"}""", completion.toolCalls[1].arguments)
     }
 
@@ -74,19 +74,19 @@ class KimiSseAndCodecTest {
     fun toolOnlyAssistantTurnHasNullContentAndReplaysReasoning() {
         val accumulator = KimiSseAccumulator()
         accumulator.consumeData(
-            """{"choices":[{"index":0,"delta":{"content":null,"reasoning_content":"I should read the doc.","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"document_read","arguments":"{\"id\":\"d1\"}"}}]},"finish_reason":"tool_calls"}]}""",
+            """{"choices":[{"index":0,"delta":{"content":null,"reasoning_content":"I should inspect the project.","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"project_read","arguments":"{\"id\":\"d1\"}"}}]},"finish_reason":"tool_calls"}]}""",
         )
         val completion = accumulator.complete()
         assertNull(completion.content)
-        assertEquals("I should read the doc.", completion.reasoning)
+        assertEquals("I should inspect the project.", completion.reasoning)
         assertEquals(1, completion.toolCalls.size)
 
         val assistant = ModelMessage(
             localId = "assistant:1",
             role = "assistant",
             content = null,
-            reasoningContent = "I should read the doc.",
-            toolCalls = listOf(ModelToolCall("call_1", "document_read", """{"id":"d1"}""")),
+            reasoningContent = "I should inspect the project.",
+            toolCalls = listOf(ModelToolCall("call_1", "project_read", """{"id":"d1"}""")),
         )
         val wire = ModelMessageCodec.toWireMessages(
             systemPrompt = "sys",
@@ -98,7 +98,7 @@ class KimiSseAndCodecTest {
                     role = "tool",
                     content = """{"id":"d1","content":"hello"}""",
                     toolCallId = "call_1",
-                    name = "document_read",
+                    name = "project_read",
                 ),
             ),
         )
@@ -110,17 +110,17 @@ class KimiSseAndCodecTest {
         assertEquals("assistant", assistantJson["role"]!!.jsonPrimitive.content)
         assertTrue("content key must exist", assistantJson.containsKey("content"))
         assertEquals(JsonNull, assistantJson["content"])
-        assertEquals("I should read the doc.", assistantJson["reasoning_content"]!!.jsonPrimitive.content)
+        assertEquals("I should inspect the project.", assistantJson["reasoning_content"]!!.jsonPrimitive.content)
         val call = assistantJson["tool_calls"]!!.jsonArray[0].jsonObject
         assertEquals("call_1", call["id"]!!.jsonPrimitive.content)
         assertEquals("function", call["type"]!!.jsonPrimitive.content)
-        assertEquals("document_read", call["function"]!!.jsonObject["name"]!!.jsonPrimitive.content)
+        assertEquals("project_read", call["function"]!!.jsonObject["name"]!!.jsonPrimitive.content)
         assertEquals("""{"id":"d1"}""", call["function"]!!.jsonObject["arguments"]!!.jsonPrimitive.content)
 
         val toolJson = wire[3].jsonObject
         assertEquals("tool", toolJson["role"]!!.jsonPrimitive.content)
         assertEquals("call_1", toolJson["tool_call_id"]!!.jsonPrimitive.content)
-        assertEquals("document_read", toolJson["name"]!!.jsonPrimitive.content)
+        assertEquals("project_read", toolJson["name"]!!.jsonPrimitive.content)
     }
 
     @Test

@@ -3,6 +3,7 @@ package app.collab
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.w3c.dom.Element
@@ -26,6 +27,19 @@ class LocalizationResourcesTest {
                 placeholder.findAll(englishValue).map { it.value }.toList(),
                 placeholder.findAll(chineseValue).map { it.value }.toList(),
             )
+        }
+    }
+
+    @Test
+    fun productCopyHasNoLegacyAgentNameDocumentEntryOrDirectorStopAction() {
+        val strings = listOf(stringsFile("values"), stringsFile("values-zh-rCN"))
+            .flatMap { parseStrings(it).entries }
+        for ((key, value) in strings) {
+            assertFalse("Legacy English agent name in $key", value.contains("Super Agent"))
+            assertFalse("Legacy Chinese agent name in $key", value.contains("超级智能体"))
+            assertFalse("Generic working indicator remains in $key", key == "director_working")
+            assertFalse("Document function entry remains in $key", key == "function_documents")
+            assertFalse("Director stop action remains in $key", key == "composer_stop_description")
         }
     }
 

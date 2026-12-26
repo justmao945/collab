@@ -2,6 +2,7 @@ package app.collab
 
 import app.collab.db.TimelineMessageEntity
 import app.collab.data.ChatStore
+import app.collab.director.DirectorPhase
 import app.collab.director.DirectorState
 import app.collab.model.ChildProfile
 import app.collab.model.ModelInfo
@@ -14,25 +15,24 @@ import org.junit.Test
 
 class UiStateLogicTest {
     @Test
-    fun composerActionFollowsBlankSendAndDirectorActivityRules() {
-        assertEquals(ComposerAction.FUNCTIONS, UiLogic.composerAction("", directorActive = false))
-        assertEquals(ComposerAction.FUNCTIONS, UiLogic.composerAction("   ", directorActive = false))
-        assertEquals(ComposerAction.SEND, UiLogic.composerAction("hello", directorActive = false))
-        assertEquals(ComposerAction.STOP, UiLogic.composerAction("", directorActive = true))
-        assertEquals(ComposerAction.STOP, UiLogic.composerAction("typed while active", directorActive = true))
-        // A queued trigger with no in-flight model call still keeps STOP and blocks new sends.
+    fun composerSendDependsOnlyOnDraftAndNeverBecomesStop() {
+        assertFalse(UiLogic.canSend(""))
+        assertFalse(UiLogic.canSend("   "))
+        assertTrue(UiLogic.canSend("hello"))
+        assertTrue(UiLogic.canSend("typed while active"))
+        // Queued/running activity no longer changes the send action or blocks new prompts.
         assertTrue(DirectorState(running = false, pendingTriggers = 1).active)
         assertTrue(DirectorState(running = true, pendingTriggers = 0).active)
         assertFalse(DirectorState(running = false, pendingTriggers = 0).active)
     }
 
     @Test
-    fun functionSheetHasExactlyThreeCraftFeaturesAndBadgeOnlyWhenRunningTasksExist() {
+    fun functionSheetHasOnlyTasksAndSettingsWithBadgeForRunningTasks() {
         assertEquals(
-            listOf(FunctionItem.TASKS, FunctionItem.DOCUMENTS, FunctionItem.SETTINGS),
+            listOf(FunctionItem.TASKS, FunctionItem.SETTINGS),
             UiLogic.functionItems,
         )
-        assertEquals(3, UiLogic.functionItems.size)
+        assertEquals(2, UiLogic.functionItems.size)
         val workers = listOf(
             WorkerSnapshot(id = "queued", status = "queued", createdAt = 1),
             WorkerSnapshot(id = "running1", status = "running", createdAt = 2),
@@ -90,10 +90,6 @@ class UiStateLogicTest {
             AppRoute.Chat,
             AppRoute.Tasks,
             AppRoute.WorkerDetail("w1"),
-            AppRoute.Documents,
-            AppRoute.DocumentPreview("d1"),
-            AppRoute.DocumentEditor(null),
-            AppRoute.DocumentEditor("d1"),
             AppRoute.Settings,
             AppRoute.LargeModels,
             AppRoute.Agent,
@@ -119,9 +115,6 @@ class UiStateLogicTest {
         assertNull(RouteCodec.parent(AppRoute.Chat))
         assertEquals(AppRoute.Chat, RouteCodec.parent(AppRoute.Tasks))
         assertEquals(AppRoute.Tasks, RouteCodec.parent(AppRoute.WorkerDetail("w1")))
-        assertEquals(AppRoute.Documents, RouteCodec.parent(AppRoute.DocumentPreview("d1")))
-        assertEquals(AppRoute.DocumentPreview("d1"), RouteCodec.parent(AppRoute.DocumentEditor("d1")))
-        assertEquals(AppRoute.Documents, RouteCodec.parent(AppRoute.DocumentEditor(null)))
         assertEquals(AppRoute.Chat, RouteCodec.parent(AppRoute.Settings))
         assertEquals(AppRoute.Settings, RouteCodec.parent(AppRoute.LargeModels))
         assertEquals(AppRoute.Settings, RouteCodec.parent(AppRoute.Agent))
@@ -140,6 +133,9 @@ class UiStateLogicTest {
         assertEquals(AppRoute.Node, RouteCodec.parent(AppRoute.NodeLogs))
         assertEquals(AppRoute.Node, RouteCodec.parent(AppRoute.PairScanner))
         assertEquals(AppRoute.Chat, RouteCodec.decode("unknown-route"))
+        assertEquals(AppRoute.Chat, RouteCodec.decode("documents"))
+        assertEquals(AppRoute.Chat, RouteCodec.decode("docpreview:d1"))
+        assertEquals(AppRoute.Chat, RouteCodec.decode("docedit:d1"))
     }
 
     @Test
@@ -175,6 +171,73 @@ class UiStateLogicTest {
         )
         assertEquals(2, UiLogic.mergeTimeline(persisted, "partial answer").size)
         assertTrue(UiLogic.mergeTimeline(persisted, "partial answer").none { it.streaming })
+    }
+
+    @Test
+    fun activeReplyFollowsPendingStreamingToolCompletionAndCancellation() {
+        val user = TimelineMessageEntity(
+            id = "p1",
+            role = ChatStore.ROLE_USER,
+            content = "hello",
+            createdAt = 1,
+            status = ChatStore.STATUS_COMPLETE,
+        )
+        val activeId = "assistant:p1:0"
+        val pending = UiLogic.mergeTimeline(
+            messages = listOf(user),
+            streamingText = "",
+            directorActive = true,
+            directorPhase = DirectorPhase.THINKING,
+            activeAssistantId = activeId,
+        )
+        assertEquals(2, pending.size)
+        assertEquals(activeId, pending.last().id)
+        assertEquals("", pending.last().content)
+        assertEquals(DirectorPhase.THINKING, pending.last().activePhase)
+
+        val streaming = UiLogic.mergeTimeline(
+            messages = listOf(user),
+            streamingText = "Partial answer",
+            directorActive = true,
+            directorPhase = DirectorPhase.RESPONDING,
+            activeAssistantId = activeId,
+        )
+        assertEquals(2, streaming.size)
+        assertEquals(activeId, streaming.last().id)
+        assertEquals("Partial answer", streaming.last().content)
+        assertEquals(DirectorPhase.RESPONDING, streaming.last().activePhase)
+
+        val persisted = user.copy(
+            id = activeId,
+            role = ChatStore.ROLE_ASSISTANT,
+            content = "Partial answer",
+            createdAt = 2,
+        )
+        val callingTools = UiLogic.mergeTimeline(
+            messages = listOf(user, persisted),
+            streamingText = "",
+            directorActive = true,
+            directorPhase = DirectorPhase.TOOL_CALLING,
+            activeAssistantId = activeId,
+        )
+        assertEquals("tool phase must decorate the same persisted reply, not add a row", 2, callingTools.size)
+        assertEquals(activeId, callingTools.last().id)
+        assertEquals("Partial answer", callingTools.last().content)
+        assertEquals(DirectorPhase.TOOL_CALLING, callingTools.last().activePhase)
+
+        val completed = UiLogic.mergeTimeline(listOf(user, persisted), "")
+        assertEquals(2, completed.size)
+        assertEquals(null, completed.last().activePhase)
+
+        val stopped = persisted.copy(
+            id = "stopped:assistant:p1:0",
+            status = ChatStore.STATUS_STOPPED,
+        )
+        val cancelled = UiLogic.mergeTimeline(listOf(user, stopped), "")
+        assertEquals(2, cancelled.size)
+        assertEquals(ChatStore.STATUS_STOPPED, cancelled.last().status)
+        assertEquals(null, cancelled.last().activePhase)
+        assertTrue(cancelled.none { it.id == UiLogic.STREAMING_ITEM_ID })
     }
 
     @Test

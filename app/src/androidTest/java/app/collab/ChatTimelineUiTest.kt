@@ -7,6 +7,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.TextView
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -27,13 +28,16 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.collab.db.TimelineMessageEntity
 import app.collab.model.KimiCompletion
 import app.collab.model.KimiDelta
+import app.collab.model.KimiToolCall
 import app.collab.model.ToolSpec
 import app.collab.net.KimiGateway
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -41,8 +45,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Instrumented coverage for the fixed working indicator, the single stick-to-bottom follow, the
- * visible worker completion notice and selectable chat text.
+ * Instrumented coverage for activity attached to the current assistant reply, the single
+ * stick-to-bottom follow, the visible worker completion notice and selectable chat text.
  */
 @RunWith(AndroidJUnit4::class)
 class ChatTimelineUiTest {
@@ -67,44 +71,52 @@ class ChatTimelineUiTest {
     }
 
     @Test
-    fun workingIndicatorIsOneFixedSlotOutsideTheListForTheWholeDirectorActivity() {
-        val kimi = GatedTimelineKimiGateway()
+    fun activityStatusFollowsPendingReplyThroughStreamingToolsAndCompletion() {
+        val kimi = PhaseTimelineKimiGateway()
         reset(kimi)
         launchAndWait()
 
-        // Idle: the slot is reserved but no indicator is rendered.
-        composeRule.onNodeWithTag("working_indicator_slot").assertIsDisplayed()
         assertTrue(
-            "no working indicator while the Director is idle",
-            composeRule.onAllNodesWithTag("working_indicator").fetchSemanticsNodes().isEmpty(),
+            "no assistant activity while idle",
+            composeRule.onAllNodesWithTag("assistant_activity").fetchSemanticsNodes().isEmpty(),
         )
-
         composeRule.onNodeWithTag("composer_input").performTextInput("Audit the layout")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("composer_action_button").performClick()
-        CollabTestSupport.waitFor("director active") { viewModel.uiState.value.directorActive }
-        CollabTestSupport.waitFor("kimi stream started") { kimi.started.isCompleted }
-
-        composeRule.waitUntil(10_000) {
-            composeRule.onAllNodesWithTag("working_indicator").fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.onNodeWithTag("working_indicator").assertIsDisplayed()
-        composeRule.onNodeWithTag("working_indicator_slot").assertIsDisplayed()
-        // The indicator sits below the timeline list, never inside it.
-        val listBounds = composeRule.onNodeWithTag("timeline_list").fetchSemanticsNode().boundsInRoot
-        val indicatorBounds = composeRule.onNodeWithTag("working_indicator")
-            .fetchSemanticsNode().boundsInRoot
+        CollabTestSupport.waitFor("thinking stream started") { kimi.streamStarted.isCompleted }
+        waitForTag("assistant_activity")
+        composeRule.onNodeWithText("Thinking…").assertIsDisplayed()
+        assertActivityInsideAssistantTimelineRow()
         assertTrue(
-            "working indicator must be outside and below the timeline list",
-            indicatorBounds.top >= listBounds.bottom - 1f,
+            "old fixed working slot must be removed",
+            composeRule.onAllNodesWithTag("working_indicator_slot").fetchSemanticsNodes().isEmpty(),
         )
 
-        kimi.release.complete(Unit)
+        kimi.emitContent.complete(Unit)
+        waitForMarkdown("Partial")
+        waitForText("Replying…")
+        assertEquals(1, composeRule.onAllNodesWithTag("timeline_assistant").fetchSemanticsNodes().size)
+        assertActivityInsideAssistantTimelineRow()
+
+        kimi.finishFirstRound.complete(Unit)
+        CollabTestSupport.waitFor("tool started") { kimi.toolStarted.isCompleted }
+        waitForText("Calling tools…")
+        assertEquals(
+            "tool phase must not add a second pending reply",
+            1,
+            composeRule.onAllNodesWithTag("timeline_assistant").fetchSemanticsNodes().size,
+        )
+        assertTrue("partial answer must remain in the same reply", findMarkdownTextView("Partial")?.isShown == true)
+        assertActivityInsideAssistantTimelineRow()
+
+        kimi.releaseTool.complete(Unit)
         CollabTestSupport.waitFor("director idle") { !viewModel.uiState.value.directorActive }
+        waitForMarkdown("Latest answer")
         composeRule.waitUntil(10_000) {
-            composeRule.onAllNodesWithTag("working_indicator").fetchSemanticsNodes().isEmpty()
+            composeRule.onAllNodesWithTag("assistant_activity").fetchSemanticsNodes().isEmpty()
         }
-        composeRule.onNodeWithTag("working_indicator_slot").assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithText("Thinking…").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithText("Calling tools…").fetchSemanticsNodes().isEmpty())
     }
 
     @Test
@@ -225,6 +237,30 @@ class ChatTimelineUiTest {
         )
     }
 
+    private fun assertActivityInsideAssistantTimelineRow() {
+        val activity = composeRule.onNodeWithTag("assistant_activity").fetchSemanticsNode()
+        val ancestorTags = generateSequence(activity) { it.parent }
+            .mapNotNull { it.config.getOrNull(SemanticsProperties.TestTag) }
+            .toList()
+        assertTrue(
+            "activity must be attached to its current assistant reply",
+            "timeline_assistant" in ancestorTags,
+        )
+        assertTrue("assistant activity must remain in the timeline", "timeline_list" in ancestorTags)
+    }
+
+    private fun waitForTag(tag: String) {
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.waitForIdle()
+    }
+
+    private fun waitForMarkdown(markdown: String) {
+        composeRule.waitUntil(10_000) { findMarkdownTextView(markdown) != null }
+        composeRule.waitForIdle()
+    }
+
     private fun findMarkdownTextView(markdown: String): TextView? {
         val found = AtomicReference<TextView?>()
         val current = requireNotNull(scenario)
@@ -281,6 +317,65 @@ class ChatTimelineUiTest {
                 .fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.waitForIdle()
+    }
+
+    private class PhaseTimelineKimiGateway : KimiGateway {
+        val streamStarted = CompletableDeferred<Unit>()
+        val emitContent = CompletableDeferred<Unit>()
+        val finishFirstRound = CompletableDeferred<Unit>()
+        val toolStarted = CompletableDeferred<Unit>()
+        val releaseTool = CompletableDeferred<Unit>()
+        private val streamCalls = AtomicInteger(0)
+
+        override suspend fun streamChat(
+            apiKey: String,
+            messages: JsonArray,
+            tools: List<ToolSpec>,
+            reasoningEffort: String,
+            onDelta: (KimiDelta) -> Unit,
+        ): KimiCompletion {
+            return when (streamCalls.getAndIncrement()) {
+                0 -> {
+                    streamStarted.complete(Unit)
+                    emitContent.await()
+                    onDelta(KimiDelta(content = "Partial"))
+                    finishFirstRound.await()
+                    KimiCompletion(
+                        content = "Partial",
+                        reasoning = "Call the phase probe",
+                        toolCalls = listOf(
+                            KimiToolCall("phase_tool", "web_search", """{"query":"phase"}"""),
+                        ),
+                        usage = null,
+                        finishReason = "tool_calls",
+                    )
+                }
+                else -> {
+                    onDelta(KimiDelta(content = "Latest answer"))
+                    KimiCompletion(
+                        content = "Latest answer",
+                        reasoning = null,
+                        toolCalls = emptyList(),
+                        usage = null,
+                        finishReason = "stop",
+                    )
+                }
+            }
+        }
+
+        override suspend fun webSearch(
+            apiKey: String,
+            query: String,
+            count: Int,
+            needContent: Boolean,
+        ): String {
+            toolStarted.complete(Unit)
+            releaseTool.await()
+            return """{"search_results":[]}"""
+        }
+
+        override suspend fun fetch(apiKey: String, url: String): String = """{"content":""}"""
+        override suspend fun testApiKey(apiKey: String) = Unit
     }
 
     private class GatedTimelineKimiGateway : KimiGateway {

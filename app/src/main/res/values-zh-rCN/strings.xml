@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">collab</string>
+    <string name="app_name">Collab</string>
 
     <string name="action_back">返回</string>
     <string name="action_save">保存</string>
@@ -11,18 +11,19 @@
     <string name="action_open_settings">打开系统设置</string>
     <string name="back_content_description">返回</string>
 
-    <string name="agent_name">超级智能体</string>
-    <string name="welcome_title">collab</string>
-    <string name="welcome_message">一个超级智能体，一条时间线。</string>
-    <string name="composer_placeholder">给超级智能体发消息</string>
+    <string name="agent_name">Collab</string>
+    <string name="welcome_title">Collab</string>
+    <string name="welcome_message">一个 Collab，一条时间线。</string>
+    <string name="composer_placeholder">给 Collab 发消息</string>
     <string name="composer_functions_description">打开功能</string>
     <string name="composer_send_description">发送消息</string>
-    <string name="composer_stop_description">停止超级智能体</string>
     <string name="message_error_label">出错了：%1$s</string>
     <string name="message_error_generic">发生错误。</string>
-    <string name="message_stopped">已停止</string>
+    <string name="message_stopped">已中断</string>
     <string name="task_card_title">任务</string>
-    <string name="director_working">处理中…</string>
+    <string name="director_thinking">思考中…</string>
+    <string name="director_calling_tools">调用工具…</string>
+    <string name="director_responding">正在回复…</string>
     <string name="timeline_worker_completion">收到子代理完成通知：%1$s</string>
 
     <string name="task_cancel_dialog_title">取消子任务？</string>
@@ -31,7 +32,6 @@
     <string name="task_cancel_confirm">确认取消</string>
     <string name="task_cancel_decline">继续运行</string>
     <string name="function_tasks">任务</string>
-    <string name="function_documents">文档</string>
     <string name="function_settings">设置</string>
     <string name="function_badge_description">运行中的任务：%1$d</string>
 
@@ -40,8 +40,6 @@
     <string name="error_request_failed">请求失败：%1$s</string>
     <string name="error_not_found">未找到该项。</string>
     <string name="error_message_too_long">消息内容过长。</string>
-    <string name="error_document_title_too_long">文档标题过长。</string>
-    <string name="error_document_content_too_large">文档内容过大。</string>
     <string name="error_todo_too_long">待办内容过长。</string>
     <string name="error_unsupported_effort">不支持的思考强度。</string>
 
@@ -99,33 +97,6 @@
     <string name="worker_unpaired_hint">请先在设置中配对智能体节点以管理子智能体。</string>
     <string name="node_unpaired_hint">配对智能体节点后可同步项目、模型和子智能体。</string>
 
-    <string name="documents_title">文档</string>
-    <string name="documents_new">新建文档</string>
-    <string name="documents_empty">还没有文档。</string>
-    <string name="document_meta">版本 %1$d</string>
-    <string name="document_preview_title">预览</string>
-    <string name="document_edit_action">编辑</string>
-    <string name="document_export_action">导出</string>
-    <string name="document_delete_action">删除</string>
-    <string name="document_delete_confirm_title">删除文档？</string>
-    <string name="document_delete_confirm_message">删除「%1$s」及其版本历史？此操作无法撤销。</string>
-    <string name="document_editor_title_new">新建文档</string>
-    <string name="document_editor_title_edit">编辑文档</string>
-    <string name="document_title_label">标题</string>
-    <string name="document_content_label">Markdown 内容</string>
-    <string name="document_save_action">保存</string>
-    <string name="document_conflict_title">版本冲突</string>
-    <string name="document_conflict_message">文档在你打开后已被修改。请重新加载最新版本后再保存。</string>
-    <string name="document_conflict_reload">加载最新</string>
-    <string name="document_title_required">请输入标题。</string>
-    <string name="document_export_failed">无法导出文档。</string>
-    <string name="document_exported">文档已导出。</string>
-    <string name="document_saved">文档已保存。</string>
-    <string name="document_deleted">文档已删除。</string>
-    <string name="document_loading">正在加载文档…</string>
-    <string name="document_not_found">未找到文档。</string>
-    <string name="document_preview_empty">此文档为空。</string>
-
     <string name="settings_title">设置</string>
     <string name="settings_large_models">大模型</string>
     <string name="settings_large_models_summary">Kimi Code 密钥与模型目录</string>
@@ -159,7 +130,7 @@
     <string name="kimi_key_required">请先输入 API 密钥。</string>
     <string name="kimi_test_failed">连接测试失败：%1$s</string>
     <string name="kimi_test_no_key">请先输入或保存 API 密钥。</string>
-    <string name="agent_prompt_label">超级智能体提示词</string>
+    <string name="agent_prompt_label">Collab 提示词</string>
     <string name="agent_prompt_readonly_note">内置提示词 · 只读</string>
     <string name="agent_prompt_expand">展开完整提示词</string>
     <string name="agent_prompt_collapse">收起</string>
@@ -357,8 +328,8 @@
     <string name="camera_permission_denied_message">相机权限未授予。请在系统设置中允许使用相机，或重新请求授权。</string>
     <string name="camera_permission_message">允许使用相机以扫描二维码。</string>
 
-    <string name="director_notification_channel">超级智能体活动</string>
-    <string name="director_notification_channel_description">超级智能体运行或等待子智能体完成时显示</string>
-    <string name="director_notification_title">超级智能体正在工作</string>
+    <string name="director_notification_channel">Collab 活动</string>
+    <string name="director_notification_channel_description">Collab 运行或等待子智能体完成时显示</string>
+    <string name="director_notification_title">Collab 正在工作</string>
     <string name="director_notification_text">正在运行或等待子智能体</string>
 </resources>

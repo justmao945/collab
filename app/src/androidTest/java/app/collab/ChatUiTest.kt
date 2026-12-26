@@ -56,7 +56,7 @@ class ChatUiTest {
 
         composeRule.onNodeWithTag("chat_screen").assertExists()
         composeRule.onNodeWithTag("empty_state").assertIsDisplayed()
-        composeRule.onNodeWithText("One Super Agent, one timeline.").assertIsDisplayed()
+        composeRule.onNodeWithText("One Collab, one timeline.").assertIsDisplayed()
         composeRule.onAllNodesWithTag("top_bar_title").assertCountEquals(0)
         composeRule.onAllNodesWithTag("top_bar_back").assertCountEquals(0)
         composeRule.onNodeWithTag("composer_input").assertExists()
@@ -102,38 +102,30 @@ class ChatUiTest {
     }
 
     @Test
-    fun functionSheetHasExactlyThreeCraftFeaturesAndNavigatesToSubPages() {
+    fun functionSheetHasOnlyTasksAndSettingsAndNavigatesToSubPages() {
         reset()
         launchAndWait()
         openFunctions()
 
         composeRule.onNodeWithTag("function_sheet").assertExists()
         composeRule.onNodeWithTag("function_sheet_grid").assertExists()
-        composeRule.onNodeWithTag("function_sheet_spacer").assertExists()
+        composeRule.onAllNodesWithTag("function_sheet_spacer").assertCountEquals(2)
         assertTrue(
             "Function sheet must not show a title",
             composeRule.onAllNodesWithText("Functions").fetchSemanticsNodes().isEmpty(),
         )
         composeRule.onNodeWithTag("function_item_tasks").assertIsDisplayed()
-        composeRule.onNodeWithTag("function_item_documents").assertIsDisplayed()
         composeRule.onNodeWithTag("function_item_settings").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("function_item_documents").assertCountEquals(0)
         composeRule.onAllNodesWithTag("function_badge_tasks").assertCountEquals(0)
         composeRule.onNodeWithText("Tasks").assertIsDisplayed()
-        composeRule.onNodeWithText("Documents").assertIsDisplayed()
         composeRule.onNodeWithText("Settings").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Documents").assertCountEquals(0)
 
         composeRule.onNodeWithTag("function_item_tasks").performClick()
         waitForTag("tasks_screen")
         composeRule.onNodeWithText("Tasks").assertIsDisplayed()
         composeRule.onNodeWithText("Director to-do").assertIsDisplayed()
-        composeRule.onNodeWithTag("top_bar_back").performClick()
-        waitForTag("chat_screen")
-
-        openFunctions()
-        composeRule.onNodeWithTag("function_item_documents").performClick()
-        waitForTag("documents_screen")
-        composeRule.onNodeWithText("Documents").assertIsDisplayed()
-        composeRule.onNodeWithText("No documents yet.").assertIsDisplayed()
         composeRule.onNodeWithTag("top_bar_back").performClick()
         waitForTag("chat_screen")
 
@@ -281,7 +273,7 @@ class ChatUiTest {
     }
 
     private fun openFunctions() {
-        composeRule.onNodeWithTag("composer_action_button").performClick()
+        composeRule.onNodeWithTag("composer_functions_button").performClick()
         waitForTag("function_sheet")
     }
 

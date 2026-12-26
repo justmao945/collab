@@ -10,7 +10,6 @@ import app.collab.FakeTodoDao
 import app.collab.FakeTriggerDao
 import app.collab.InlineTestRunner
 import app.collab.data.ChatStore
-import app.collab.data.DocumentStore
 import app.collab.data.SettingsStore
 import app.collab.data.TodoStore
 import app.collab.model.ChildProfile
@@ -53,7 +52,6 @@ class DirectorToolsTest {
     private lateinit var nodeGateway: FakeNodeGateway
     private lateinit var kimiGateway: FakeKimiGateway
     private lateinit var chatStore: ChatStore
-    private lateinit var documentStore: DocumentStore
     private lateinit var settingsStore: SettingsStore
     private lateinit var tools: DirectorTools
     private lateinit var cancelConfirmation: TaskCancelConfirmationCoordinator
@@ -88,11 +86,9 @@ class DirectorToolsTest {
             settingsDao,
             SecretBox(JvmAesGcmCipher(keyGen.generateKey())),
         )
-        documentStore = DocumentStore(documentDao, InlineTestRunner, clock = { now })
         cancelConfirmation = TaskCancelConfirmationCoordinator()
         tools = DirectorTools(
             todos = TodoStore(todoDao, clock = { now }),
-            documents = documentStore,
             settings = settingsStore,
             cache = nodeData,
             gateway = nodeGateway,
@@ -107,16 +103,12 @@ class DirectorToolsTest {
     fun allowlistSpecsContainOnlyNativeSafeToolsAndRejectUnknownTools() = runTest {
         val names = tools.specs().map { it.name }
         assertEquals(tools.toolNames, names.toSet())
-        assertEquals(15, names.size)
+        assertEquals(11, names.size)
         assertEquals(
             setOf(
                 "todo",
                 "web_search",
                 "fetch",
-                "document_list",
-                "document_read",
-                "document_write",
-                "document_edit",
                 "project_list",
                 "project_read",
                 "worker_profile_list",
@@ -128,7 +120,10 @@ class DirectorToolsTest {
             ),
             names.toSet(),
         )
-        for (forbidden in listOf("bash", "shell", "eval", "exec", "read_file", "write_file", "device", "camera")) {
+        for (forbidden in listOf(
+            "bash", "shell", "eval", "exec", "read_file", "write_file", "device", "camera",
+            "document_list", "document_read", "document_write", "document_edit",
+        )) {
             assertFalse("Forbidden tool $forbidden must not exist", forbidden in names)
         }
         for (spec in tools.specs()) {
@@ -138,6 +133,11 @@ class DirectorToolsTest {
 
         val unknown = tools.execute(ModelToolCall("c1", "bash", """{"cmd":"ls"}"""), "assistant:1")
         assertEquals("unknown_tool", errorCode(unknown))
+        val removedDocumentTool = tools.execute(
+            ModelToolCall("doc-removed", "document_write", """{"title":"Hidden","content":"no write"}"""),
+            "assistant:1",
+        )
+        assertEquals("unknown_tool", errorCode(removedDocumentTool))
         val oldFetchAlias = tools.execute(
             ModelToolCall("c-old", "web_fetch", """{"url":"https://example.com"}"""),
             "assistant:1",
@@ -152,7 +152,7 @@ class DirectorToolsTest {
     }
 
     @Test
-    fun todoAndDocumentToolsSharePersistentStoreWithVersionConflictProtection() = runTest {
+    fun todoToolSharesPersistentStoreAndRejectsDocumentTools() = runTest {
         val added = tools.execute(ModelToolCall("c1", "todo", """{"action":"add","text":"Ship feature"}"""), "assistant:1")
         val todoId = parseObject(added)["todo"]!!.jsonObject["id"]!!.jsonPrimitive.content
         val list = tools.execute(ModelToolCall("c2", "todo", """{"action":"list"}"""), "assistant:1")
@@ -169,103 +169,11 @@ class DirectorToolsTest {
         assertTrue(parseObject(deleted)["deleted"]!!.jsonPrimitive.booleanOrNull == true)
         assertEquals(0, todoDao.getAll().size)
 
-        val created = tools.execute(
-            ModelToolCall("d1", "document_write", """{"title":"Design","content":"line1\nline2"}"""),
-            "assistant:1",
-        )
-        val document = parseObject(created)["document"]!!.jsonObject
-        val docId = document["id"]!!.jsonPrimitive.content
-        assertEquals(1, document["version"]!!.jsonPrimitive.intOrNull)
-        assertEquals(1, documentDao.getVersions(docId).size)
-
-        val read = tools.execute(
-            ModelToolCall("d2", "document_read", """{"id":"$docId","offset":0,"limit":5}"""),
-            "assistant:1",
-        )
-        assertEquals("line1", parseObject(read)["content"]!!.jsonPrimitive.content)
-        assertTrue(parseObject(read)["truncated"]!!.jsonPrimitive.booleanOrNull == true)
-
-        val edited = tools.execute(
-            ModelToolCall(
-                "d3",
-                "document_edit",
-                """{"id":"$docId","expectedVersion":1,"find":"line2","replace":"line3"}""",
-            ),
-            "assistant:1",
-        )
-        assertEquals(2, parseObject(edited)["document"]!!.jsonObject["version"]!!.jsonPrimitive.intOrNull)
-        assertEquals("line1\nline3", documentDao.getById(docId)!!.content)
-        assertEquals(listOf(2, 1), documentDao.getVersions(docId).map { it.version })
-
-        val conflict = tools.execute(
-            ModelToolCall(
-                "d4",
-                "document_write",
-                """{"id":"$docId","content":"overwrite","expectedVersion":1}""",
-            ),
-            "assistant:1",
-        )
-        assertEquals("version_conflict", errorCode(conflict))
-        assertEquals(2, parseObject(conflict)["error"]!!.jsonObject["currentVersion"]!!.jsonPrimitive.intOrNull)
-        assertEquals("line1\nline3", documentDao.getById(docId)!!.content)
-
-        val listed = tools.execute(ModelToolCall("d5", "document_list", "{}"), "assistant:1")
-        assertEquals(1, parseObject(listed)["documents"]!!.jsonArray.size)
-    }
-
-    @Test
-    fun documentEditRejectsMultipleMatchesUnlessReplaceAllIsTrue() = runTest {
-        val created = tools.execute(
-            ModelToolCall("d1", "document_write", """{"title":"Repeat","content":"foo one foo two"}"""),
-            "assistant:1",
-        )
-        val docId = parseObject(created)["document"]!!.jsonObject["id"]!!.jsonPrimitive.content
-
-        val ambiguous = tools.execute(
-            ModelToolCall(
-                "d2",
-                "document_edit",
-                """{"id":"$docId","expectedVersion":1,"find":"foo","replace":"bar"}""",
-            ),
-            "assistant:1",
-        )
-        assertEquals("multiple_matches", errorCode(ambiguous))
-        assertEquals(2, parseObject(ambiguous)["error"]!!.jsonObject["matches"]!!.jsonPrimitive.intOrNull)
-        val unchanged = documentStore.get(docId)!!
-        assertEquals(1, unchanged.version)
-        assertEquals("foo one foo two", unchanged.content)
-
-        val replacedAll = tools.execute(
-            ModelToolCall(
-                "d3",
-                "document_edit",
-                """{"id":"$docId","expectedVersion":1,"find":"foo","replace":"bar","replaceAll":true}""",
-            ),
-            "assistant:1",
-        )
-        assertEquals(2, parseObject(replacedAll)["replacements"]!!.jsonPrimitive.intOrNull)
-        assertEquals(2, parseObject(replacedAll)["document"]!!.jsonObject["version"]!!.jsonPrimitive.intOrNull)
-        assertEquals("bar one bar two", documentStore.get(docId)!!.content)
-
-        val single = tools.execute(
-            ModelToolCall(
-                "d4",
-                "document_edit",
-                """{"id":"$docId","expectedVersion":2,"find":"one","replace":"1"}""",
-            ),
-            "assistant:1",
-        )
-        assertEquals(1, parseObject(single)["replacements"]!!.jsonPrimitive.intOrNull)
-        val conflict = tools.execute(
-            ModelToolCall(
-                "d5",
-                "document_edit",
-                """{"id":"$docId","expectedVersion":1,"find":"bar","replace":"x"}""",
-            ),
-            "assistant:1",
-        )
-        assertEquals("version_conflict", errorCode(conflict))
-        assertEquals("bar 1 bar two", documentStore.get(docId)!!.content)
+        for (name in listOf("document_list", "document_read", "document_write", "document_edit")) {
+            val result = tools.execute(ModelToolCall("removed-$name", name, "{}"), "assistant:1")
+            assertEquals("$name must be unavailable to the model", "unknown_tool", errorCode(result))
+        }
+        assertTrue("removed document tools must not write local data", documentDao.getAll().isEmpty())
     }
 
     @Test

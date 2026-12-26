@@ -1,6 +1,5 @@
 package app.collab.director
 
-import app.collab.FakeDocumentDao
 import app.collab.FakePendingPromptDao
 import app.collab.FakeNodeDataStore
 import app.collab.FakeNodeGateway
@@ -11,7 +10,6 @@ import app.collab.FakeTriggerDao
 import app.collab.InlineTestRunner
 import app.collab.data.ChatStore
 import app.collab.data.ContextStore
-import app.collab.data.DocumentStore
 import app.collab.data.SettingsStore
 import app.collab.data.TodoStore
 import app.collab.db.ContextCheckpointEntity
@@ -78,8 +76,6 @@ class DirectorEngineTest {
             val keyGen = KeyGenerator.getInstance("AES").apply { init(256) }
             val settings = SettingsStore(settingsDao, SecretBox(JvmAesGcmCipher(keyGen.generateKey())))
             settings.saveApiKey("director-test-key")
-            val documentDao = FakeDocumentDao()
-            val documents = DocumentStore(documentDao, InlineTestRunner) { 100L }
             val todos = TodoStore(FakeTodoDao()) { 100L }
             val nodeData = FakeNodeDataStore(paired = null)
             val nodeGateway = FakeNodeGateway()
@@ -87,19 +83,19 @@ class DirectorEngineTest {
                 listOf(
                     KimiCompletion(
                         content = null,
-                        reasoning = "I will create the document first.",
+                        reasoning = "I will add the to-do first.",
                         toolCalls = listOf(
                             KimiToolCall(
                                 id = "call_write_1",
-                                name = "document_write",
-                                arguments = """{"title":"Director Plan","content":"# Plan\n- item"}""",
+                                name = "todo",
+                                arguments = """{"action":"add","text":"Director Plan"}""",
                             ),
                         ),
                         usage = TokenUsage(promptTokens = 100, completionTokens = 20, totalTokens = 120),
                         finishReason = "tool_calls",
                     ),
                     KimiCompletion(
-                        content = "Created **Director Plan**.",
+                        content = "Added **Director Plan**.",
                         reasoning = null,
                         toolCalls = emptyList(),
                         usage = TokenUsage(promptTokens = 180, completionTokens = 15, totalTokens = 195),
@@ -109,7 +105,6 @@ class DirectorEngineTest {
             )
             val tools = DirectorTools(
                 todos = todos,
-                documents = documents,
                 settings = settings,
                 cache = nodeData,
                 gateway = nodeGateway,
@@ -127,7 +122,7 @@ class DirectorEngineTest {
                 clock = { 100L },
             )
             val promptId = ChatStore.newPromptId()
-            chat.appendUserPrompt(promptId, "Create a plan document")
+            chat.appendUserPrompt(promptId, "Add a plan to-do")
             engine.enqueuePrompt(promptId)
 
             withTimeout(10_000) {
@@ -153,7 +148,7 @@ class DirectorEngineTest {
             assertTrue(assistantWire.containsKey("content"))
             assertEquals(JsonNull, assistantWire["content"])
             assertEquals(
-                "I will create the document first.",
+                "I will add the to-do first.",
                 assistantWire["reasoning_content"]?.jsonPrimitive?.content,
             )
             val toolWire = secondMessages.first { element ->
@@ -162,13 +157,13 @@ class DirectorEngineTest {
             assertEquals("call_write_1", toolWire["tool_call_id"]?.jsonPrimitive?.content)
             assertTrue(toolWire["content"]!!.jsonPrimitive.content.contains("Director Plan"))
 
-            val doc = documents.list().single()
-            assertEquals("Director Plan", doc.title)
-            assertEquals(1, doc.version)
+            val todo = todos.list().single()
+            assertEquals("Director Plan", todo.text)
+            assertFalse(todo.done)
             val timeline = chat.timeline()
             assertEquals(2, timeline.size)
-            assertTrue(timeline.any { it.role == "user" && it.content == "Create a plan document" })
-            assertTrue(timeline.any { it.role == "assistant" && it.content == "Created **Director Plan**." })
+            assertTrue(timeline.any { it.role == "user" && it.content == "Add a plan to-do" })
+            assertTrue(timeline.any { it.role == "assistant" && it.content == "Added **Director Plan**." })
 
             val checkpoint = context.load()
             assertTrue("round checkpoint should clear event tail", checkpoint.eventCount == 0)
@@ -176,15 +171,15 @@ class DirectorEngineTest {
             val roles = checkpoint.messages.map { it.role }
             assertEquals(listOf("user", "assistant", "tool", "assistant"), roles)
             val toolCallTurn = checkpoint.messages[1]
-            assertEquals("I will create the document first.", toolCallTurn.reasoningContent)
+            assertEquals("I will add the to-do first.", toolCallTurn.reasoningContent)
             assertEquals("call_write_1", toolCallTurn.toolCalls.single().id)
             assertTrue(checkpoint.messages[2].content!!.contains("Director Plan"))
 
-            // Explicit context reset preserves visible timeline, documents and profiles/workers/pairing stores.
+            // Explicit context reset preserves visible timeline, to-dos and profiles/workers/pairing stores.
             engine.resetContext()
             assertTrue(context.load().messages.isEmpty())
             assertEquals(timeline.map { it.id }, chat.timeline().map { it.id })
-            assertNotNull(documents.get(doc.id))
+            assertEquals(todo, todos.list().single())
         } finally {
             scope.cancel()
         }
@@ -224,7 +219,6 @@ class DirectorEngineTest {
             )
             val tools = DirectorTools(
                 todos = TodoStore(FakeTodoDao()) { 10L },
-                documents = DocumentStore(FakeDocumentDao(), InlineTestRunner) { 10L },
                 settings = settings,
                 cache = FakeNodeDataStore(paired = null),
                 gateway = FakeNodeGateway(),
@@ -350,7 +344,6 @@ class DirectorEngineTest {
             )
             val tools = DirectorTools(
                 todos = TodoStore(FakeTodoDao()) { 100L },
-                documents = DocumentStore(FakeDocumentDao(), InlineTestRunner) { 100L },
                 settings = settings,
                 cache = nodeData,
                 gateway = gateway,
@@ -429,7 +422,6 @@ class DirectorEngineTest {
             val kimi = SuspendingStreamKimiGateway(partialText, streamStarted)
             val tools = DirectorTools(
                 todos = TodoStore(FakeTodoDao()) { 100L },
-                documents = DocumentStore(FakeDocumentDao(), InlineTestRunner) { 100L },
                 settings = settings,
                 cache = FakeNodeDataStore(paired = null),
                 gateway = FakeNodeGateway(),
@@ -462,7 +454,11 @@ class DirectorEngineTest {
                         role = "assistant",
                         content = null,
                         toolCalls = listOf(
-                            ModelToolCall(id = "orphan_call", name = "document_list", arguments = "{}"),
+                            ModelToolCall(
+                                id = "orphan_call",
+                                name = "todo",
+                                arguments = """{"action":"list"}""",
+                            ),
                         ),
                         createdAt = 100L,
                     ),
@@ -537,10 +533,8 @@ class DirectorEngineTest {
                 SecretBox(JvmAesGcmCipher(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())),
             )
             val kimi = ScriptedKimiGateway(emptyList())
-            val documents = DocumentStore(FakeDocumentDao(), InlineTestRunner) { 1L }
             val tools = DirectorTools(
                 todos = TodoStore(FakeTodoDao()) { 1L },
-                documents = documents,
                 settings = settings,
                 cache = FakeNodeDataStore(paired = null),
                 gateway = FakeNodeGateway(),
@@ -616,10 +610,8 @@ class DirectorEngineTest {
                     ),
                 ),
             )
-            val documents = DocumentStore(FakeDocumentDao(), InlineTestRunner) { 7L }
             val tools = DirectorTools(
                 todos = TodoStore(FakeTodoDao()) { 7L },
-                documents = documents,
                 settings = settings,
                 cache = FakeNodeDataStore(paired = null),
                 gateway = FakeNodeGateway(),
@@ -922,12 +914,12 @@ private suspend fun awaitPromptDone(
 /** One scripted read-only tool round that advances the Director to the next model call. */
 private fun toolRoundCompletion(round: Int): KimiCompletion = KimiCompletion(
     content = null,
-    reasoning = "Round $round: reviewing the document index.",
+    reasoning = "Round $round: reviewing the to-do list.",
     toolCalls = listOf(
         KimiToolCall(
             id = "call_$round",
-            name = "document_list",
-            arguments = "{}",
+            name = "todo",
+            arguments = """{"action":"list"}""",
         ),
     ),
     usage = TokenUsage(
@@ -956,7 +948,6 @@ private class DirectorEngineFixture {
 
     fun tools(kimi: KimiGateway): DirectorTools = DirectorTools(
         todos = TodoStore(FakeTodoDao()) { 100L },
-        documents = DocumentStore(FakeDocumentDao(), InlineTestRunner) { 100L },
         settings = settings,
         cache = FakeNodeDataStore(paired = null),
         gateway = FakeNodeGateway(),

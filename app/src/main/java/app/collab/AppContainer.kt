@@ -85,6 +85,8 @@ class AppContainer(private val app: Application) {
     private val appJob = SupervisorJob()
     private val appScope = CoroutineScope(appJob + Dispatchers.Default)
     private val openMutex = Mutex()
+    /** Serializes interrupt -> persist -> enqueue so rapid sends cannot reorder prompts. */
+    private val promptMutex = Mutex()
 
     @Volatile
     var stores: AppStores? = null
@@ -166,7 +168,6 @@ class AppContainer(private val app: Application) {
             val cacheStore = NodeCacheStore(db, clock)
             val tools = DirectorTools(
                 todos = todoStore,
-                documents = documentStore,
                 settings = settingsStore,
                 cache = cacheStore,
                 gateway = nodeGateway,
@@ -309,22 +310,29 @@ class AppContainer(private val app: Application) {
     suspend fun closeForTests() = openMutex.withLock { closeLocked() }
 
     suspend fun sendPrompt(text: String): Result<String> = runSuspending {
-        val stores = requireStores()
-        val clean = text.trim()
-        if (clean.isEmpty()) throw ClientError("invalid_input", "Message is empty.")
-        if (clean.length > MAX_PROMPT_CHARS) throw ClientError("invalid_input", "Message is too long.")
-        if (!stores.settings.hasApiKey()) {
-            throw ClientError("missing_api_key", "No Kimi Code API key is saved.")
-        }
-        val id = ChatStore.newPromptId()
-        stores.chat.appendUserPrompt(id, clean)
-        val engine = director ?: throw ClientError("not_ready", "Director is not ready.")
-        engine.enqueuePrompt(id)
-        id
-    }
+        promptMutex.withLock {
+            val stores = requireStores()
+            val clean = text.trim()
+            if (clean.isEmpty()) throw ClientError("invalid_input", "Message is empty.")
+            if (clean.length > MAX_PROMPT_CHARS) throw ClientError("invalid_input", "Message is too long.")
+            if (!stores.settings.hasApiKey()) {
+                throw ClientError("missing_api_key", "No Kimi Code API key is saved.")
+            }
+            val engine = director ?: throw ClientError("not_ready", "Director is not ready.")
 
-    fun stopDirector() {
-        director?.stopCurrent()
+            // A new user prompt supersedes every older queued/running prompt. Marking queued rows
+            // cancelled first makes their already-enqueued triggers harmless; joining the active
+            // job then finishes cancellation/context repair before the new user row is inserted.
+            stores.chat.listActivePrompts().forEach { prompt ->
+                stores.chat.markPromptCancelled(prompt.id)
+            }
+            engine.interruptCurrent()
+
+            val id = ChatStore.newPromptId()
+            stores.chat.appendUserPrompt(id, clean)
+            engine.enqueuePrompt(id)
+            id
+        }
     }
 
     suspend fun resetModelContext(): Result<Unit> = runSuspending {
@@ -606,24 +614,6 @@ class AppContainer(private val app: Application) {
 
     suspend fun fetchNodeLogs(limit: Int = 200): Result<List<NodeLogEntry>> = runSuspending {
         nodeGateway.getLogs(pairedConnection(requireStores()), limit)
-    }
-
-    suspend fun createDocument(title: String, content: String): Result<app.collab.db.DocumentEntity> =
-        runSuspending {
-            requireStores().documents.create(title, content)
-        }
-
-    suspend fun updateDocument(
-        id: String,
-        title: String,
-        content: String,
-        expectedVersion: Int,
-    ): Result<app.collab.db.DocumentEntity> = runSuspending {
-        requireStores().documents.update(id, title, content, expectedVersion)
-    }
-
-    suspend fun deleteDocument(id: String): Result<Boolean> = runSuspending {
-        requireStores().documents.delete(id)
     }
 
     suspend fun addTodo(text: String): Result<Unit> = runSuspending {

@@ -31,7 +31,6 @@ fun CraftFunctionIcon(
 ) {
     val colors = when (item) {
         FunctionItem.TASKS -> listOf(Color(0xFF6C67F2), Color(0xFF4D47D2))
-        FunctionItem.DOCUMENTS -> listOf(Color(0xFFD18B4C), Color(0xFFB56A37))
         FunctionItem.SETTINGS -> listOf(Color(0xFF3C9D8D), Color(0xFF287A70))
     }
     val shape = RoundedCornerShape(16.dp)
@@ -71,26 +70,6 @@ fun CraftFunctionIcon(
                             start = Offset(startX + w * 0.055f, y + h * 0.055f),
                             end = Offset(startX + w * 0.15f, y - h * 0.065f),
                             strokeWidth = stroke,
-                            cap = StrokeCap.Round,
-                        )
-                    }
-                }
-
-                FunctionItem.DOCUMENTS -> {
-                    drawRoundRect(
-                        color = Color.White,
-                        topLeft = Offset(w * 0.29f, h * 0.21f),
-                        size = Size(w * 0.42f, h * 0.58f),
-                        cornerRadius = CornerRadius(w * 0.06f, w * 0.06f),
-                        style = Stroke(width = stroke),
-                    )
-                    for (i in 0 until 3) {
-                        val y = h * (0.36f + i * 0.14f)
-                        drawLine(
-                            color = Color.White,
-                            start = Offset(w * 0.38f, y),
-                            end = Offset(w * 0.62f, y),
-                            strokeWidth = stroke * 0.82f,
                             cap = StrokeCap.Round,
                         )
                     }
@@ -149,18 +128,5 @@ fun FunctionGridGlyph(
                 )
             }
         }
-    }
-}
-
-@Composable
-fun StopGlyph(modifier: Modifier = Modifier, size: Dp = 18.dp, color: Color = Color.White) {
-    Canvas(modifier = modifier.size(size)) {
-        val inset = this.size.width * 0.14f
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(inset, inset),
-            size = Size(this.size.width - inset * 2, this.size.height - inset * 2),
-            cornerRadius = CornerRadius(this.size.width * 0.16f, this.size.width * 0.16f),
-        )
     }
 }

@@ -25,8 +25,6 @@ object ContextCompactor {
     val READ_ONLY_TOOL_NAMES: Set<String> = setOf(
         "web_search",
         "fetch",
-        "document_list",
-        "document_read",
         "project_list",
         "project_read",
         "worker_profile_list",

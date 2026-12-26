@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">collab</string>
+    <string name="app_name">Collab</string>
 
     <string name="action_back">Back</string>
     <string name="action_save">Save</string>
@@ -11,18 +11,19 @@
     <string name="action_open_settings">Open system settings</string>
     <string name="back_content_description">Back</string>
 
-    <string name="agent_name">Super Agent</string>
-    <string name="welcome_title">collab</string>
-    <string name="welcome_message">One Super Agent, one timeline.</string>
-    <string name="composer_placeholder">Message Super Agent</string>
+    <string name="agent_name">Collab</string>
+    <string name="welcome_title">Collab</string>
+    <string name="welcome_message">One Collab, one timeline.</string>
+    <string name="composer_placeholder">Message Collab</string>
     <string name="composer_functions_description">Open functions</string>
     <string name="composer_send_description">Send message</string>
-    <string name="composer_stop_description">Stop Super Agent</string>
     <string name="message_error_label">Something went wrong: %1$s</string>
     <string name="message_error_generic">Something went wrong.</string>
-    <string name="message_stopped">Stopped</string>
+    <string name="message_stopped">Interrupted</string>
     <string name="task_card_title">Task</string>
-    <string name="director_working">Working…</string>
+    <string name="director_thinking">Thinking…</string>
+    <string name="director_calling_tools">Calling tools…</string>
+    <string name="director_responding">Replying…</string>
     <string name="timeline_worker_completion">Received worker completion: %1$s</string>
 
     <string name="task_cancel_dialog_title">Cancel worker?</string>
@@ -31,17 +32,14 @@
     <string name="task_cancel_confirm">Cancel worker</string>
     <string name="task_cancel_decline">Keep running</string>
     <string name="function_tasks">Tasks</string>
-    <string name="function_documents">Documents</string>
     <string name="function_settings">Settings</string>
     <string name="function_badge_description">Running tasks: %1$d</string>
 
-    <string name="error_no_api_key">Add a Kimi Code API key in Settings to chat with Super Agent.</string>
+    <string name="error_no_api_key">Add a Kimi Code API key in Settings to chat with Collab.</string>
     <string name="error_not_paired">Pair an Agent Node in Settings first.</string>
     <string name="error_request_failed">Request failed: %1$s</string>
     <string name="error_not_found">Item not found.</string>
     <string name="error_message_too_long">Message is too long.</string>
-    <string name="error_document_title_too_long">Document title is too long.</string>
-    <string name="error_document_content_too_large">Document content is too large.</string>
     <string name="error_todo_too_long">To-do text is too long.</string>
     <string name="error_unsupported_effort">Unsupported thinking effort.</string>
 
@@ -99,33 +97,6 @@
     <string name="worker_unpaired_hint">Pair an Agent Node in Settings to manage workers.</string>
     <string name="node_unpaired_hint">Pair an Agent Node to sync projects, models and workers.</string>
 
-    <string name="documents_title">Documents</string>
-    <string name="documents_new">New document</string>
-    <string name="documents_empty">No documents yet.</string>
-    <string name="document_meta">Version %1$d</string>
-    <string name="document_preview_title">Preview</string>
-    <string name="document_edit_action">Edit</string>
-    <string name="document_export_action">Export</string>
-    <string name="document_delete_action">Delete</string>
-    <string name="document_delete_confirm_title">Delete document?</string>
-    <string name="document_delete_confirm_message">Delete "%1$s" and its version history? This cannot be undone.</string>
-    <string name="document_editor_title_new">New document</string>
-    <string name="document_editor_title_edit">Edit document</string>
-    <string name="document_title_label">Title</string>
-    <string name="document_content_label">Markdown</string>
-    <string name="document_save_action">Save</string>
-    <string name="document_conflict_title">Version conflict</string>
-    <string name="document_conflict_message">This document changed since you opened it. Reload the latest version before saving again.</string>
-    <string name="document_conflict_reload">Reload latest</string>
-    <string name="document_title_required">Enter a title.</string>
-    <string name="document_export_failed">Could not export document.</string>
-    <string name="document_exported">Document exported.</string>
-    <string name="document_saved">Document saved.</string>
-    <string name="document_deleted">Document deleted.</string>
-    <string name="document_loading">Loading document…</string>
-    <string name="document_not_found">Document not found.</string>
-    <string name="document_preview_empty">This document is empty.</string>
-
     <string name="settings_title">Settings</string>
     <string name="settings_large_models">Large models</string>
     <string name="settings_large_models_summary">Kimi Code key and model catalog</string>
@@ -159,7 +130,7 @@
     <string name="kimi_test_success">Connection succeeded.</string>
     <string name="kimi_test_failed">Connection test failed: %1$s</string>
     <string name="kimi_test_no_key">Enter or save an API key first.</string>
-    <string name="agent_prompt_label">Super Agent prompt</string>
+    <string name="agent_prompt_label">Collab prompt</string>
     <string name="agent_prompt_readonly_note">Built-in prompt · read-only</string>
     <string name="agent_prompt_expand">Show full prompt</string>
     <string name="agent_prompt_collapse">Show less</string>
@@ -357,8 +328,8 @@
     <string name="camera_permission_denied_message">Camera permission was not granted. Allow camera access in system settings or request permission again.</string>
     <string name="camera_permission_message">Allow camera access to scan QR codes.</string>
 
-    <string name="director_notification_channel">Super Agent activity</string>
-    <string name="director_notification_channel_description">Shows while Super Agent runs or waits for worker completions</string>
-    <string name="director_notification_title">Super Agent is working</string>
+    <string name="director_notification_channel">Collab activity</string>
+    <string name="director_notification_channel_description">Shows while Collab runs or waits for worker completions</string>
+    <string name="director_notification_title">Collab is working</string>
     <string name="director_notification_text">Running or waiting for child agents</string>
 </resources>

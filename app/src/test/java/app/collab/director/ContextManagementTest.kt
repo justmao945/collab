@@ -18,8 +18,8 @@ import org.junit.Test
 class ContextManagementTest {
     @Test
     fun repairDropsOrphansAndCompletesUnansweredToolCalls() {
-        val callA = ModelToolCall("call_a", "document_read", "{}")
-        val callB = ModelToolCall("call_b", "document_list", "{}")
+        val callA = ModelToolCall("call_a", "project_read", "{}")
+        val callB = ModelToolCall("call_b", "project_list", "{}")
         val assistant = ModelMessage(
             localId = "assistant:1",
             role = "assistant",
@@ -30,7 +30,7 @@ class ContextManagementTest {
             ModelMessage(role = "tool", content = "orphan", toolCallId = "nope"),
             ModelMessage(role = "user", content = "go"),
             assistant,
-            ModelMessage(role = "tool", content = "ok", toolCallId = "call_a", name = "document_read"),
+            ModelMessage(role = "tool", content = "ok", toolCallId = "call_a", name = "project_read"),
             ModelMessage(role = "tool", content = "duplicate", toolCallId = "call_a"),
             ModelMessage(role = "tool", content = "unknown", toolCallId = "call_x"),
             ModelMessage(role = "assistant", content = "done"),
@@ -76,12 +76,12 @@ class ContextManagementTest {
         val oldRead = ModelMessage(
             localId = "a1",
             role = "assistant",
-            toolCalls = listOf(ModelToolCall("c1", "document_read", "{}")),
+            toolCalls = listOf(ModelToolCall("c1", "project_read", "{}")),
         )
         val messages = listOf(
             ModelMessage(role = "user", content = "old question"),
             oldRead,
-            ModelMessage(role = "tool", content = "x".repeat(4000), toolCallId = "c1", name = "document_read"),
+            ModelMessage(role = "tool", content = "x".repeat(4000), toolCallId = "c1", name = "project_read"),
             ModelMessage(role = "assistant", content = "old answer"),
             ModelMessage(role = "user", content = "recent question"),
             ModelMessage(role = "assistant", content = "recent answer"),
@@ -100,9 +100,9 @@ class ContextManagementTest {
             ModelMessage(role = "user", content = "old question"),
             ModelMessage(
                 role = "assistant",
-                toolCalls = listOf(ModelToolCall("w1", "document_write", "{}")),
+                toolCalls = listOf(ModelToolCall("w1", "delegate_task", "{}")),
             ),
-            ModelMessage(role = "tool", content = "y".repeat(4000), toolCallId = "w1", name = "document_write"),
+            ModelMessage(role = "tool", content = "y".repeat(4000), toolCallId = "w1", name = "delegate_task"),
             ModelMessage(role = "assistant", content = "old answer"),
             ModelMessage(role = "user", content = "recent"),
             ModelMessage(role = "assistant", content = "recent answer"),
@@ -120,13 +120,13 @@ class ContextManagementTest {
             ModelMessage(
                 localId = "assistant:2",
                 role = "assistant",
-                toolCalls = listOf(ModelToolCall("write_1", "document_write", """{"id":"d1"}""")),
+                toolCalls = listOf(ModelToolCall("write_1", "delegate_task", """{"id":"d1"}""")),
             ),
             ModelMessage(
                 role = "tool",
                 content = "z".repeat(4000),
                 toolCallId = "write_1",
-                name = "document_write",
+                name = "delegate_task",
             ),
         )
         val tail = listOf(
@@ -159,9 +159,9 @@ class ContextManagementTest {
         val oldBatch = listOf(
             ModelMessage(
                 role = "assistant",
-                toolCalls = listOf(ModelToolCall("w1", "document_write", "{}")),
+                toolCalls = listOf(ModelToolCall("w1", "delegate_task", "{}")),
             ),
-            ModelMessage(role = "tool", content = "q".repeat(4000), toolCallId = "w1", name = "document_write"),
+            ModelMessage(role = "tool", content = "q".repeat(4000), toolCallId = "w1", name = "delegate_task"),
         )
         val tail = listOf(
             ModelMessage(role = "user", content = "recent user"),
@@ -190,12 +190,12 @@ class ContextManagementTest {
             role = "assistant",
             localId = "a1",
             toolCalls = listOf(
-                ModelToolCall("c1", "document_read", "{}"),
-                ModelToolCall("c2", "document_list", "{}"),
+                ModelToolCall("c1", "project_read", "{}"),
+                ModelToolCall("c2", "project_list", "{}"),
             ),
         )
         store.append(assistant)
-        store.append(ModelMessage(role = "tool", localId = "t1", content = "ok", toolCallId = "c1", name = "document_read"))
+        store.append(ModelMessage(role = "tool", localId = "t1", content = "ok", toolCallId = "c1", name = "project_read"))
 
         val repaired = store.loadRepairedAndPersist()
         assertEquals(4, repaired.messages.size)

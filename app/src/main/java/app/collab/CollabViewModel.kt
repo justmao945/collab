@@ -1,13 +1,9 @@
 package app.collab
 
 import android.app.Application
-import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
-import app.collab.data.DocumentConflictException
-import app.collab.data.DocumentNotFoundException
-import app.collab.db.DocumentEntity
 import app.collab.director.DirectorEngine
 import app.collab.model.ModelWriteRequest
 import app.collab.model.NodeLimits
@@ -25,10 +21,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class CollabViewModel(
     application: Application,
@@ -106,8 +100,12 @@ class CollabViewModel(
                         timeline = UiLogic.mergeTimeline(
                             messages = messages,
                             streamingText = directorState.streamingText,
+                            directorActive = directorState.active,
+                            directorPhase = directorState.phase,
+                            activeAssistantId = directorState.activeAssistantId,
                         ),
                         directorActive = directorState.active,
+                        directorPhase = directorState.phase,
                         streamingText = directorState.streamingText,
                     )
                 }
@@ -116,11 +114,6 @@ class CollabViewModel(
         launchCollector {
             stores.todos.observeAll().collect { list ->
                 _uiState.update { it.copy(todo = list) }
-            }
-        }
-        launchCollector {
-            stores.documents.observeAll().collect { list ->
-                _uiState.update { it.copy(documents = list, documentsLoaded = true) }
             }
         }
         launchCollector {
@@ -182,7 +175,7 @@ class CollabViewModel(
     fun sendDraft() {
         val state = _uiState.value
         val text = state.draft.trim()
-        if (text.isEmpty() || state.directorActive) return
+        if (text.isEmpty()) return
         if (!state.kimiKeyPresent) {
             setMessage(UiText(R.string.error_no_api_key))
             return
@@ -204,10 +197,6 @@ class CollabViewModel(
                 }
             }
         }
-    }
-
-    fun stopDirector() {
-        container.stopDirector()
     }
 
     fun confirmTaskCancel(requestId: String) {
@@ -580,42 +569,6 @@ class CollabViewModel(
         }
     }
 
-    fun saveDocument(
-        id: String?,
-        title: String,
-        content: String,
-        expectedVersion: Int?,
-        onSaved: (DocumentEntity) -> Unit = {},
-        onConflict: () -> Unit = {},
-    ) {
-        viewModelScope.launch {
-            val result = if (id == null) {
-                container.createDocument(title, content)
-            } else {
-                container.updateDocument(id, title, content, expectedVersion ?: 0)
-            }
-            if (result.isSuccess) {
-                setMessage(UiText(R.string.document_saved))
-                onSaved(result.getOrThrow())
-            } else {
-                val error = result.exceptionOrNull()
-                if (error is DocumentConflictException) onConflict() else setMessage(errorText(error))
-            }
-        }
-    }
-
-    fun deleteDocument(id: String, onDeleted: () -> Unit = {}) {
-        viewModelScope.launch {
-            val result = container.deleteDocument(id)
-            if (result.isSuccess) {
-                setMessage(UiText(R.string.document_deleted))
-                onDeleted()
-            } else {
-                setMessage(errorText(result.exceptionOrNull()))
-            }
-        }
-    }
-
     fun addTodo(text: String) {
         viewModelScope.launch {
             val result = container.addTodo(text)
@@ -634,26 +587,6 @@ class CollabViewModel(
         viewModelScope.launch {
             val result = container.deleteTodo(id)
             if (result.isFailure) setMessage(errorText(result.exceptionOrNull()))
-        }
-    }
-
-    fun exportMarkdown(uri: Uri, content: String) {
-        viewModelScope.launch {
-            val result = runCatching {
-                withContext(Dispatchers.IO) {
-                    val resolver = getApplication<Application>().contentResolver
-                    val stream = resolver.openOutputStream(uri)
-                        ?: error("Could not open export destination")
-                    stream.use { output ->
-                        output.write(content.toByteArray(Charsets.UTF_8))
-                    }
-                }
-            }
-            if (result.isSuccess) {
-                setMessage(UiText(R.string.document_exported))
-            } else {
-                setMessage(UiText(R.string.document_export_failed))
-            }
         }
     }
 
@@ -970,8 +903,6 @@ class CollabViewModel(
                         databaseFailure = null,
                         timeline = emptyList(),
                         todo = emptyList(),
-                        documents = emptyList(),
-                        documentsLoaded = false,
                         workers = emptyList(),
                         profiles = emptyList(),
                         models = emptyList(),
@@ -1020,15 +951,10 @@ class CollabViewModel(
             else -> UiText(R.string.error_request_failed, listOf(error.message.take(200)))
         }
         is QrFormatException -> UiText(R.string.node_pair_invalid_qr)
-        is DocumentNotFoundException -> UiText(R.string.error_not_found)
         is CancellationException -> UiText(R.string.error_request_failed, listOf(""))
         is IllegalArgumentException -> {
             val message = error.message.orEmpty()
             when {
-                message.contains("content is too large", ignoreCase = true) ->
-                    UiText(R.string.error_document_content_too_large)
-                message.contains("title is too long", ignoreCase = true) ->
-                    UiText(R.string.error_document_title_too_long)
                 message.contains("To-do text is too long", ignoreCase = true) ->
                     UiText(R.string.error_todo_too_long)
                 message.contains("Message is too long", ignoreCase = true) ->

@@ -186,27 +186,6 @@ class ScreenshotFixtureTest {
         waitForTag("chat_screen")
 
         openFunctions()
-        composeRule.onNodeWithTag("function_item_documents").performClick()
-        waitForTag("documents_screen")
-        waitForText("Release checklist")
-        capture("05-documents-light")
-        composeRule.onNodeWithTag("documents_new").performClick()
-        waitForTag("document_editor_screen")
-        waitForTag("document_title_input")
-        capture("05b-document-editor-light")
-        back()
-        waitForTag("documents_screen")
-
-        composeRule.onNodeWithText("Release checklist").performClick()
-        waitForTag("document_preview_screen")
-        waitForTag("markdown_text")
-        capture("06-document-preview-light")
-        back()
-        waitForTag("documents_screen")
-        back()
-        waitForTag("chat_screen")
-
-        openFunctions()
         composeRule.onNodeWithTag("function_item_settings").performClick()
         waitForTag("settings_screen")
         capture("07-settings-light")
@@ -311,7 +290,7 @@ class ScreenshotFixtureTest {
                 TimelineMessageEntity(
                     id = "zh-a1",
                     role = "assistant",
-                    content = "已安排 **Builder** 优化设置页排版，并将 **发布清单** 保存到文档。\n\n" +
+                    content = "已安排 **Builder** 优化设置页排版，并整理了 **发布清单**。\n\n" +
                         "- 检查浅色与深色对比度\n" +
                         "- 确认中文长文本不溢出",
                     createdAt = 70,
@@ -361,30 +340,6 @@ class ScreenshotFixtureTest {
             }
             stores.todos.add("Polish the mobile chat composer")
             stores.todos.add("Verify release signing")
-            stores.documents.create(
-                "Release checklist",
-                "# Release checklist\n\n" +
-                    "- [x] Run the **native UI** suite\n" +
-                    "- [ ] Verify release signing\n" +
-                    "- [ ] Export the final notes\n\n" +
-                    "Ship `collab` when every item is checked.",
-            )
-            stores.documents.create(
-                "Product notes",
-                "One native Super Agent runs on the phone with a single endless timeline.\n\n" +
-                    "Delegated work stays visible as quiet worker status instead of a second chat.",
-            )
-            val archivedDraft = stores.documents.create(
-                "Pairing draft",
-                "Pair over plain HTTP on a trusted LAN. Keep the device token on this phone.",
-            )
-            stores.documents.update(
-                archivedDraft.id,
-                "Pairing draft",
-                "Pair over plain HTTP on a trusted LAN. Keep the device token on this phone.\n\n" +
-                    "Revoking pairing leaves local documents untouched.",
-                expectedVersion = 1,
-            )
         }
     }
 
@@ -416,7 +371,7 @@ class ScreenshotFixtureTest {
                 TimelineMessageEntity(
                     id = "u2",
                     role = "user",
-                    content = "Delegate the layout pass and save a release checklist.",
+                    content = "Delegate the layout pass and prepare a release checklist.",
                     createdAt = 30,
                     status = "complete",
                 ),
@@ -425,7 +380,7 @@ class ScreenshotFixtureTest {
                 TimelineMessageEntity(
                     id = "a2",
                     role = "assistant",
-                    content = "Builder is on the layout pass. I saved **Release checklist** to Documents.",
+                    content = "Builder is on the layout pass. I prepared **Release checklist**.",
                     createdAt = 40,
                     status = "complete",
                 ),
@@ -457,7 +412,7 @@ class ScreenshotFixtureTest {
         }
         CollabTestSupport.waitFor("fixture cache") {
             val state = viewModel.uiState.value
-            state.workers.isNotEmpty() && state.documents.isNotEmpty() && state.todo.isNotEmpty()
+            state.workers.isNotEmpty() && state.todo.isNotEmpty()
         }
         if (expectTimeline) {
             CollabTestSupport.waitFor("fixture timeline") {
@@ -474,7 +429,7 @@ class ScreenshotFixtureTest {
     }
 
     private fun openFunctions() {
-        composeRule.onNodeWithTag("composer_action_button").performClick()
+        composeRule.onNodeWithTag("composer_functions_button").performClick()
         waitForTag("function_sheet")
     }
 

@@ -1,6 +1,6 @@
 # Collab Node API
 
-This document describes the current HTTP/WebSocket contract for `collab-node` and the Android **Node Config** client, plus the local-only Unix control socket used by `collab-node qr`. The protocol and SQLite schema are latest-only: there are no legacy routes, flags, config files, or database migrations. The node rejects unsupported old SQLite schemas and never automatically deletes its database; Android Room v6 uses `fallbackToDestructiveMigration`, so an older app database is recreated on open and local chat, documents, and pairing are lost. Back up `<dataDir>/collab.db` and `<dataDir>/credentials.key` before upgrading; re-pairing may be required.
+This document describes the current HTTP/WebSocket contract for `collab-node` and the Android **Node Config** client, plus the local-only Unix control socket used by `collab-node qr`. The protocol and SQLite schema are latest-only: there are no legacy routes, flags, config files, or database migrations. The node rejects unsupported old SQLite schemas and never automatically deletes its database; Android Room v6 uses `fallbackToDestructiveMigration`, so an older app database is recreated on open and local chat, any legacy document data, and pairing are lost. Back up `<dataDir>/collab.db` and `<dataDir>/credentials.key` before upgrading; re-pairing may be required.
 
 ## Transport and listeners
 

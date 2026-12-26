@@ -1,11 +1,10 @@
 package app.collab
 
-import app.collab.db.DocumentEntity
-import app.collab.db.DocumentSummary
 import app.collab.db.TimelineMessageEntity
 import app.collab.data.ChatStore
 import app.collab.data.SyncCursor
 import app.collab.db.TodoEntity
+import app.collab.director.DirectorPhase
 import app.collab.director.PendingTaskCancelRequest
 import app.collab.model.AgentSettings
 import app.collab.model.ChildProfile
@@ -26,9 +25,6 @@ sealed interface AppRoute {
     data object Chat : AppRoute
     data object Tasks : AppRoute
     data class WorkerDetail(val workerId: String) : AppRoute
-    data object Documents : AppRoute
-    data class DocumentPreview(val documentId: String) : AppRoute
-    data class DocumentEditor(val documentId: String?) : AppRoute
     data object Settings : AppRoute
     data object LargeModels : AppRoute
     data object Agent : AppRoute
@@ -51,9 +47,6 @@ object RouteCodec {
         AppRoute.Chat -> "chat"
         AppRoute.Tasks -> "tasks"
         is AppRoute.WorkerDetail -> "worker:${route.workerId}"
-        AppRoute.Documents -> "documents"
-        is AppRoute.DocumentPreview -> "docpreview:${route.documentId}"
-        is AppRoute.DocumentEditor -> "docedit:${route.documentId.orEmpty()}"
         AppRoute.Settings -> "settings"
         AppRoute.LargeModels -> "settings:models"
         AppRoute.Agent -> "settings:agent"
@@ -76,11 +69,6 @@ object RouteCodec {
         return when {
             raw == "tasks" -> AppRoute.Tasks
             raw.startsWith("worker:") -> AppRoute.WorkerDetail(raw.removePrefix("worker:"))
-            raw == "documents" -> AppRoute.Documents
-            raw.startsWith("docpreview:") -> AppRoute.DocumentPreview(raw.removePrefix("docpreview:"))
-            raw.startsWith("docedit:") -> AppRoute.DocumentEditor(
-                raw.removePrefix("docedit:").takeIf { it.isNotEmpty() },
-            )
             raw == "settings" -> AppRoute.Settings
             raw == "settings:models" -> AppRoute.LargeModels
             raw == "settings:agent" -> AppRoute.Agent
@@ -110,13 +98,6 @@ object RouteCodec {
         AppRoute.Chat -> null
         AppRoute.Tasks -> AppRoute.Chat
         is AppRoute.WorkerDetail -> AppRoute.Tasks
-        AppRoute.Documents -> AppRoute.Chat
-        is AppRoute.DocumentPreview -> AppRoute.Documents
-        is AppRoute.DocumentEditor -> if (route.documentId != null) {
-            AppRoute.DocumentPreview(route.documentId)
-        } else {
-            AppRoute.Documents
-        }
         AppRoute.Settings -> AppRoute.Chat
         AppRoute.LargeModels -> AppRoute.Settings
         AppRoute.Agent -> AppRoute.Settings
@@ -145,24 +126,19 @@ data class TimelineItem(
     val refId: String? = null,
     val title: String? = null,
     val streaming: Boolean = false,
+    /** Non-null only on the assistant row that currently owns Director activity. */
+    val activePhase: DirectorPhase? = null,
 )
 
-enum class ComposerAction { FUNCTIONS, SEND, STOP }
-
-enum class FunctionItem { TASKS, DOCUMENTS, SETTINGS }
+enum class FunctionItem { TASKS, SETTINGS }
 
 object UiLogic {
-    /** The composer action follows the Director's activity, not only its in-flight model call. */
-    fun composerAction(draft: String, directorActive: Boolean): ComposerAction = when {
-        directorActive -> ComposerAction.STOP
-        draft.isNotBlank() -> ComposerAction.SEND
-        else -> ComposerAction.FUNCTIONS
-    }
+    /** Sending depends only on the draft; Director activity never disables a new prompt. */
+    fun canSend(draft: String): Boolean = draft.isNotBlank()
 
-    /** Exactly three craft grid items: Tasks, Documents, Settings. No fourth feature. */
+    /** Tasks and Settings are the only app destinations in the function sheet. */
     val functionItems: List<FunctionItem> = listOf(
         FunctionItem.TASKS,
-        FunctionItem.DOCUMENTS,
         FunctionItem.SETTINGS,
     )
 
@@ -207,16 +183,20 @@ object UiLogic {
     }
 
     /**
-     * Persisted timeline rows plus at most one incremental `__streaming__` row for nonblank
-     * streamed text. Model reasoning is never mapped into the visible timeline.
+     * Persisted rows plus one active assistant row. While the Director is active that row exists
+     * even before text arrives, follows [activeAssistantId] through streaming and tool execution,
+     * and loses its phase marker as soon as the round becomes idle. Model reasoning is never
+     * mapped into the visible timeline.
      *
-     * The streaming row is suppressed only by the final assistant row for the *same* text
-     * (same content, status complete), so a persisted stopped/error row can never hide live
-     * streaming of the retried or continued answer.
+     * The inactive streaming fallback is kept for replay/tests: only a final assistant row for the
+     * same text suppresses it; stopped/error rows can never hide a live response.
      */
     fun mergeTimeline(
         messages: List<TimelineMessageEntity>,
         streamingText: String,
+        directorActive: Boolean = false,
+        directorPhase: DirectorPhase = DirectorPhase.THINKING,
+        activeAssistantId: String? = null,
     ): List<TimelineItem> {
         val items = messages.map { message ->
             TimelineItem(
@@ -230,6 +210,33 @@ object UiLogic {
                 title = message.title,
             )
         }.toMutableList()
+
+        if (directorActive) {
+            val activeId = activeAssistantId ?: STREAMING_ITEM_ID
+            val activeIndex = items.indexOfLast {
+                it.id == activeId && it.role == ChatStore.ROLE_ASSISTANT
+            }
+            if (activeIndex >= 0) {
+                val current = items[activeIndex]
+                items[activeIndex] = current.copy(
+                    content = streamingText.ifBlank { current.content },
+                    activePhase = directorPhase,
+                )
+            } else {
+                items += TimelineItem(
+                    id = activeId,
+                    role = ChatStore.ROLE_ASSISTANT,
+                    kind = ChatStore.KIND_CHAT,
+                    content = streamingText,
+                    createdAt = Long.MAX_VALUE,
+                    status = ChatStore.STATUS_STREAMING,
+                    streaming = true,
+                    activePhase = directorPhase,
+                )
+            }
+            return items
+        }
+
         if (streamingText.isNotBlank()) {
             val last = items.lastOrNull()
             val persistedFinal = last != null &&
@@ -251,7 +258,7 @@ object UiLogic {
         return items
     }
 
-    /** Id of the single transient streaming row; persisted rows never use this id. */
+    /** Fallback id of the transient pending/streaming row; persisted rows never use this id. */
     const val STREAMING_ITEM_ID = "__streaming__"
 }
 
@@ -263,10 +270,9 @@ data class CollabUiState(
     val timeline: List<TimelineItem> = emptyList(),
     /** Actual Director activity: a running round, a pending trigger, or a queued handoff. */
     val directorActive: Boolean = false,
+    val directorPhase: DirectorPhase = DirectorPhase.THINKING,
     val streamingText: String = "",
     val todo: List<TodoEntity> = emptyList(),
-    val documents: List<DocumentEntity> = emptyList(),
-    val documentsLoaded: Boolean = false,
     val workers: List<WorkerSnapshot> = emptyList(),
     val profiles: List<ChildProfile> = emptyList(),
     val models: List<ModelInfo> = emptyList(),
@@ -299,8 +305,5 @@ data class CollabUiState(
     val pendingTaskCancel: PendingTaskCancelRequest? = null,
     val message: UiText? = null,
 ) {
-    val documentSummaries: List<DocumentSummary>
-        get() = documents.map { DocumentSummary(it.id, it.title, it.version, it.createdAt, it.updatedAt) }
-
     fun worker(workerId: String): WorkerSnapshot? = workers.firstOrNull { it.id == workerId }
 }

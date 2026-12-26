@@ -1,10 +1,19 @@
 package app.collab.net
 
 import app.collab.model.KimiApiException
+import app.collab.model.KimiDelta
 import app.collab.model.KimiHttpException
 import app.collab.model.KimiSchemaException
 import app.collab.model.KimiTransportException
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
@@ -51,6 +60,8 @@ class KimiClientTest {
         MockResponse()
             .setHeader("Content-Type", "text/event-stream")
             .setBody(headersAndBody)
+
+    private fun sseJson(payload: String): MockResponse = sse("data: $payload\n\n")
 
     @Test
     fun streamChatSendsRequiredKimiContractAndCoalescesDeltas() = runTest {
@@ -150,6 +161,107 @@ class KimiClientTest {
         }.exceptionOrNull()
         assertTrue(error is KimiTransportException)
         assertEquals(3, server.requestCount - before)
+    }
+
+    @Test
+    fun emptySuccessfulSseBodyRetriesBeforeAnyDelta() = runTest {
+        server.enqueue(sse(""))
+        server.enqueue(
+            sseJson("""{"choices":[{"index":0,"delta":{"content":"fresh"},"finish_reason":"stop"}]}"""),
+        )
+        val deltas = mutableListOf<KimiDelta>()
+
+        val completion = client().streamChat("k", buildWireMessages(), emptyList(), "high", deltas::add)
+
+        assertEquals("fresh", completion.content)
+        assertEquals(listOf("fresh"), deltas.map { it.content })
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun reasoningOnlyInterruptedAttemptRetriesWithoutLeakingOldDeltas() = runTest {
+        server.enqueue(
+            sseJson("""{"choices":[{"index":0,"delta":{"reasoning_content":"old attempt reasoning"}}]}"""),
+        )
+        server.enqueue(
+            sseJson(
+                """{"choices":[{"index":0,"delta":{"content":"ok","reasoning_content":"fresh reasoning"},"finish_reason":"stop"}]}""",
+            ),
+        )
+        val deltas = mutableListOf<KimiDelta>()
+        val completion = client().streamChat("k", buildWireMessages(), emptyList(), "high", deltas::add)
+
+        assertEquals("ok", completion.content)
+        assertEquals("fresh reasoning", completion.reasoning)
+        assertEquals(2, server.requestCount)
+        assertEquals(listOf("ok"), deltas.map { it.content })
+        assertTrue("failed reasoning must not reach Director", deltas.all { it.reasoning.isEmpty() })
+        assertTrue(deltas.none { it.toolCallsChanged })
+    }
+
+    @Test
+    fun toolFragmentInterruptedAttemptRetriesWithoutExecutingOrReplayingFragments() = runTest {
+        server.enqueue(
+            sseJson(
+                """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"old_call","type":"function","function":{"name":"todo","arguments":"{\"action\":\"add\"}"}}]}}]}""",
+            ),
+        )
+        server.enqueue(
+            sseJson("""{"choices":[{"index":0,"delta":{"content":"done"},"finish_reason":"stop"}]}"""),
+        )
+        val deltas = mutableListOf<KimiDelta>()
+        val completion = client().streamChat("k", buildWireMessages(), emptyList(), "high", deltas::add)
+
+        assertEquals("done", completion.content)
+        assertTrue("failed tool call must be discarded", completion.toolCalls.isEmpty())
+        assertEquals(listOf("done"), deltas.map { it.content })
+        assertTrue("tool fragments must stay attempt-local", deltas.none { it.toolCallsChanged })
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun partialVisibleContentIsNotRetriedOrDuplicatedAndKeepsClearError() = runTest {
+        server.enqueue(sseJson("""{"choices":[{"index":0,"delta":{"content":"partial"}}]}"""))
+        // A valid queued response must remain untouched: restarting after visible content is unsafe.
+        server.enqueue(
+            sseJson("""{"choices":[{"index":0,"delta":{"content":"duplicate"},"finish_reason":"stop"}]}"""),
+        )
+        val deltas = mutableListOf<KimiDelta>()
+        val error = runCatching {
+            client().streamChat("k", buildWireMessages(), emptyList(), "high", deltas::add)
+        }.exceptionOrNull()
+
+        assertTrue(error is KimiTransportException)
+        assertTrue(error!!.message!!.contains("finish reason"))
+        assertEquals("one interrupted attempt only", 1, server.requestCount)
+        assertEquals(listOf("partial"), deltas.map { it.content })
+    }
+
+    @Test
+    fun activeCancellationDoesNotRetryOrBecomeTransportFailure() = runBlocking {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        server.enqueue(sseJson("""{"choices":[{"index":0,"delta":{"content":"must not run"},"finish_reason":"stop"}]}"""))
+        val slowRetryClient = KimiClient(
+            baseClient = OkHttpClient.Builder().build(),
+            chatUrl = server.url("/coding/v1/chat/completions"),
+            searchUrl = server.url("/coding/v1/search"),
+            fetchUrl = server.url("/coding/v1/fetch"),
+            ioDispatcher = Dispatchers.IO,
+            retryBaseDelayMs = 60_000L,
+            maxTransportAttempts = 3,
+        )
+        val request = async(start = CoroutineStart.UNDISPATCHED) {
+            slowRetryClient.streamChat("k", buildWireMessages(), emptyList(), "high", {})
+        }
+        withTimeout(5_000) {
+            while (server.requestCount < 1) kotlinx.coroutines.delay(10)
+        }
+        withTimeout(5_000) { request.cancelAndJoin() }
+
+        val error = runCatching { request.await() }.exceptionOrNull()
+        assertTrue("cancellation must stay cancellation, got $error", error is CancellationException)
+        kotlinx.coroutines.delay(100)
+        assertEquals("cancelled call must not be retried", 1, server.requestCount)
     }
 
     @Test

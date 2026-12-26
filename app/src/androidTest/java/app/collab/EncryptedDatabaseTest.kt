@@ -221,8 +221,8 @@ class EncryptedDatabaseTest {
                     localId = "a1",
                     role = "assistant",
                     toolCalls = listOf(
-                        ModelToolCall("call_1", "document_read", """{"id":"x"}"""),
-                        ModelToolCall("call_2", "document_list", "{}"),
+                        ModelToolCall("call_1", "project_read", """{"id":"x"}"""),
+                        ModelToolCall("call_2", "project_list", "{}"),
                     ),
                 ),
             )
@@ -232,7 +232,7 @@ class EncryptedDatabaseTest {
                     role = "tool",
                     content = """{"ok":true}""",
                     toolCallId = "call_1",
-                    name = "document_read",
+                    name = "project_read",
                 ),
             )
         }
