@@ -4,7 +4,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import app.collab.model.WorkerSnapshot
+import app.collab.model.WorkerSummary
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertTrue
@@ -47,21 +47,17 @@ class ForegroundServiceUiTest {
         CollabTestSupport.waitFor("ui loaded") { !viewModel.uiState.value.loading }
         composeRule.waitForIdle()
 
-        val cache = app.container.stores!!.cache
-        runBlocking {
-            cache.upsertWorker(
-                WorkerSnapshot(id = "w-service", name = "Runner", status = "running", createdAt = 1, updatedAt = 1),
-            )
-        }
+        val workers = app.container.stores!!.workers
+        workers.replaceAuthoritative(
+            listOf(WorkerSummary(id = "w-service", name = "Runner", status = "running", createdAt = 1, updatedAt = 1)),
+        )
         CollabTestSupport.waitFor("Director foreground service started") {
             CollabTestSupport.shell("dumpsys activity services app.collab")
                 .contains("DirectorForegroundService")
         }
-        runBlocking {
-            cache.upsertWorker(
-                WorkerSnapshot(id = "w-service", name = "Runner", status = "idle", createdAt = 1, updatedAt = 2),
-            )
-        }
+        workers.replaceAuthoritative(
+            listOf(WorkerSummary(id = "w-service", name = "Runner", status = "idle", createdAt = 1, updatedAt = 2)),
+        )
         CollabTestSupport.waitFor("Director foreground service stopped when idle") {
             !CollabTestSupport.shell("dumpsys activity services app.collab")
                 .contains("DirectorForegroundService")

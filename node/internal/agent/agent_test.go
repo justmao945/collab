@@ -52,8 +52,6 @@ type agentEnv struct {
 	root     string
 	settings config.Settings
 	id       string
-	mu       sync.Mutex
-	events   []model.Event
 }
 
 func newAgentEnv(t *testing.T, streamer provider.Streamer, brief string, limits config.LimitsConfig) *agentEnv {
@@ -63,21 +61,26 @@ func newAgentEnv(t *testing.T, streamer provider.Streamer, brief string, limits 
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	settings := config.Settings{Name: "agent test", PublicOrigin: "http://192.168.1.20:7443", Limits: limits}
-	settings.Limits.EventRetention = 1000
-	settings.Limits.LogRetention = 100
-	st, err := store.Open(base, settings.Limits.EventRetention, settings.Limits.LogRetention, 100, 100)
+	dataDir := filepath.Join(base, "data")
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.NodeConfig{
+		Version: config.NodeConfigVersion, NodeID: "agent-test-node", NodeName: "agent test",
+		Listen:       "127.0.0.1:7443",
+		Projects:     []config.ProjectConfig{{ID: "proj", Root: root}},
+		ProviderKeys: map[string]string{"opencode-go": "fake-opencode", "kimi-code": "fake-kimi"},
+	}
+	if err := config.ValidateNodeConfig(&cfg, dataDir); err != nil {
+		t.Fatal(err)
+	}
+	rawCfg, _ := json.Marshal(cfg)
+	if err := os.WriteFile(filepath.Join(dataDir, "config.json"), append(rawCfg, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	settings := config.Settings{Name: "agent test", Limits: limits}
+	st, err := store.Open(dataDir)
 	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.StartEpoch(); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.CreateSettings(&settings); err != nil {
-		t.Fatal(err)
-	}
-	project := config.ProjectConfig{ID: "proj", Name: "Project", Root: root, MaxWorkers: 4, Revision: 1}
-	if err := st.CreateProject(&project); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -88,15 +91,11 @@ func newAgentEnv(t *testing.T, streamer provider.Streamer, brief string, limits 
 			Brief: brief, Status: "queued", CreatedAt: now, UpdatedAt: now,
 			ChangedPaths: []string{}, TestEvidence: []string{},
 		},
+		ProjectName: "project", ProjectRoot: root, ProfileName: "Profile",
 		ProfilePrompt: "Be exact.", SessionID: "session-1", Provider: "opencode-go", ModelID: "deepseek-v4.1-flash",
 	}
 	env := &agentEnv{t: t, st: st, root: root, settings: settings, id: rec.ID}
-	st.SetEventSink(func(ev model.Event) {
-		env.mu.Lock()
-		env.events = append(env.events, ev)
-		env.mu.Unlock()
-	})
-	if _, err := st.CreateWorker(&rec); err != nil {
+	if err := st.CreateWorker(&rec); err != nil {
 		t.Fatal(err)
 	}
 	env.sup = NewSupervisor(st, streamer, func() config.Settings { return settings }, nil)
@@ -126,16 +125,6 @@ func (e *agentEnv) wait(pred func(model.Worker) bool, what string) model.Worker 
 	}
 	e.t.Fatalf("timed out waiting for %s; last=%+v", what, last)
 	return last
-}
-
-func (e *agentEnv) eventTypes() []string {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	out := make([]string, 0, len(e.events))
-	for _, ev := range e.events {
-		out = append(out, ev.Type)
-	}
-	return out
 }
 
 func TestSteerWaitsForActiveToolAndAppliesAtBoundary(t *testing.T) {
@@ -191,19 +180,6 @@ func TestSteerWaitsForActiveToolAndAppliesAtBoundary(t *testing.T) {
 	steers, err := env.st.ListWorkerSteers(env.id)
 	if err != nil || len(steers) != 1 || steers[0].AppliedAt == "" {
 		t.Fatalf("steers = %+v err=%v", steers, err)
-	}
-	types := env.eventTypes()
-	accepted, applied := -1, -1
-	for i, typ := range types {
-		if typ == "worker.steer_accepted" && accepted < 0 {
-			accepted = i
-		}
-		if typ == "worker.steer_applied" && applied < 0 {
-			applied = i
-		}
-	}
-	if accepted < 0 || applied < 0 || accepted >= applied {
-		t.Fatalf("steer events = %v", types)
 	}
 }
 
@@ -274,12 +250,6 @@ func TestAbortCancelsStreamAndDiscardsPendingSteers(t *testing.T) {
 	}
 	if _, err := env.sup.Steer(context.Background(), env.id, "after-abort", "nope"); !errors.Is(err, ErrNotRunning) {
 		t.Fatalf("steer after abort err = %v", err)
-	}
-	types := env.eventTypes()
-	for _, typ := range types {
-		if typ == "worker.steer_applied" {
-			t.Fatalf("aborted steer was marked applied: %v", types)
-		}
 	}
 }
 
@@ -455,51 +425,6 @@ func TestAbortQueuedWorkerBeforeStart(t *testing.T) {
 	}
 }
 
-func TestProjectRootIsCapturedAtStart(t *testing.T) {
-	started := make(chan struct{})
-	release := make(chan struct{})
-	var calls int32
-	streamer := streamFunc(func(ctx context.Context, req provider.Request, onOutput func()) (provider.Result, error) {
-		n := atomic.AddInt32(&calls, 1)
-		if n == 1 {
-			close(started)
-			<-release
-			return toolResult("call-write", "write", map[string]any{"path": "captured.txt", "content": "ok\n"}, "tool_calls"), nil
-		}
-		return finalResult("root captured", "stop"), nil
-	})
-	env := newAgentEnv(t, streamer, "write in captured root", config.DefaultLimits())
-	env.start()
-	select {
-	case <-started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("stream did not start")
-	}
-	newRoot := filepath.Join(t.TempDir(), "moved-project")
-	if err := os.MkdirAll(newRoot, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	project, err := env.st.GetProject("proj")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project.Root = newRoot
-	if err := env.st.UpdateProject(&project); err != nil {
-		t.Fatalf("update project root while worker active: %v", err)
-	}
-	close(release)
-	done := env.wait(func(w model.Worker) bool { return w.Status == "idle" }, "idle after root update")
-	if done.Result != "root captured" {
-		t.Fatalf("worker = %+v", done)
-	}
-	if _, err := os.Stat(filepath.Join(env.root, "captured.txt")); err != nil {
-		t.Fatalf("file not written to originally captured root: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(newRoot, "captured.txt")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("active worker followed edited project root: %v", err)
-	}
-}
-
 func TestNoFixedRoundCapAndTurnsCountModelRequests(t *testing.T) {
 	var calls int32
 	streamer := streamFunc(func(ctx context.Context, req provider.Request, onOutput func()) (provider.Result, error) {
@@ -530,21 +455,6 @@ func (e *agentEnv) waitRuntimeGone() {
 		time.Sleep(5 * time.Millisecond)
 	}
 	e.t.Fatal("worker runtime goroutine did not exit")
-}
-
-func (e *agentEnv) hasWorkerEventWithStatus(status string) bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	for _, ev := range e.events {
-		if ev.Type != "worker.updated" {
-			continue
-		}
-		var worker model.Worker
-		if err := json.Unmarshal(ev.Data, &worker); err == nil && worker.Status == status {
-			return true
-		}
-	}
-	return false
 }
 
 func TestQueuedAbortAfterRegistrationBeforeRunNeverStarts(t *testing.T) {
@@ -580,9 +490,6 @@ func TestQueuedAbortAfterRegistrationBeforeRunNeverStarts(t *testing.T) {
 	if err != nil || rec.Status != "cancelled" || rec.Turn != 0 || rec.CurrentActivity != "" {
 		t.Fatalf("worker after aborted start race = %+v err=%v", rec.Worker, err)
 	}
-	if env.hasWorkerEventWithStatus("running") {
-		t.Fatal("aborted queued worker emitted a running update")
-	}
 }
 
 func TestStaleRuntimeCannotResurrectExternallyCancelledQueuedWorker(t *testing.T) {
@@ -605,7 +512,7 @@ func TestStaleRuntimeCannotResurrectExternallyCancelledQueuedWorker(t *testing.T
 		t.Fatal("worker runtime did not reach start barrier")
 	}
 	worker, applied, err := env.st.CancelQueuedWorker(env.id)
-	if err != nil || !applied || worker.Status != "cancelled" {
+	if err != nil || !applied || worker.Status != "cancelled" || worker.StartedAt != "" || worker.FinishedAt == "" {
 		t.Fatalf("conditional queued cancellation = %+v applied=%v err=%v", worker, applied, err)
 	}
 	close(release)
@@ -615,11 +522,8 @@ func TestStaleRuntimeCannotResurrectExternallyCancelledQueuedWorker(t *testing.T
 		t.Fatalf("stale runtime called provider %d times after durable cancellation", got)
 	}
 	rec, err := env.st.GetWorker(env.id)
-	if err != nil || rec.Status != "cancelled" || rec.Turn != 0 || rec.CurrentActivity != "" {
+	if err != nil || rec.Status != "cancelled" || rec.Turn != 0 || rec.CurrentActivity != "" || rec.StartedAt != "" || rec.FinishedAt == "" {
 		t.Fatalf("worker after stale runtime exit = %+v err=%v", rec.Worker, err)
-	}
-	if env.hasWorkerEventWithStatus("running") {
-		t.Fatal("stale runtime emitted a running update after durable cancellation")
 	}
 }
 
@@ -737,8 +641,11 @@ func TestWorkerUsageSpeedContextAndTimingPersist(t *testing.T) {
 	env := newAgentEnv(t, streamer, "metrics task", config.DefaultLimits())
 	env.start()
 	done := env.wait(func(w model.Worker) bool { return w.Status == "idle" }, "idle with usage")
-	if done.Usage.Input != 250 || done.Usage.Output != 40 || done.Usage.Cache != 50 ||
-		done.Usage.Requests != 2 || done.Usage.CacheRate != 20 {
+	if done.Usage.Input == nil || *done.Usage.Input != 250 ||
+		done.Usage.Output == nil || *done.Usage.Output != 40 ||
+		done.Usage.Cache == nil || *done.Usage.Cache != 50 ||
+		done.Usage.Requests == nil || *done.Usage.Requests != 2 ||
+		done.Usage.CacheRate == nil || *done.Usage.CacheRate != 20 {
 		t.Fatalf("cumulative usage = %+v", done.Usage)
 	}
 	if done.Usage.Context == nil || *done.Usage.Context != 150 {
@@ -771,28 +678,10 @@ func TestWorkerUsageSpeedContextAndTimingPersist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stored.UsageState.Requests != 2 || stored.UsageState.GenerationMs != 1500 ||
-		stored.UsageState.MeasuredTokens != 40 || stored.ContextWindow != 1_000_000 {
+	if stored.UsageState.UsageRounds != 2 || stored.UsageState.ReportedRounds != 2 ||
+		stored.UsageState.GenerationMs != 1500 || stored.UsageState.MeasuredTokens != 40 ||
+		stored.ContextWindow != 1_000_000 {
 		t.Fatalf("persisted usage state = %+v", stored.UsageState)
-	}
-	env.mu.Lock()
-	events := append([]model.Event(nil), env.events...)
-	env.mu.Unlock()
-	var sawUsageUpdate bool
-	for _, ev := range events {
-		if ev.Type != "worker.updated" {
-			continue
-		}
-		var worker model.Worker
-		if err := json.Unmarshal(ev.Data, &worker); err != nil {
-			t.Fatal(err)
-		}
-		if worker.Usage.Requests == 2 && worker.ContextWindow == 1_000_000 {
-			sawUsageUpdate = true
-		}
-	}
-	if !sawUsageUpdate {
-		t.Fatal("no worker.updated event carried the final usage snapshot")
 	}
 }
 
@@ -806,9 +695,17 @@ func TestWorkerUsageOmittedStaysUnavailable(t *testing.T) {
 	env := newAgentEnv(t, streamer, "omitted usage", config.DefaultLimits())
 	env.start()
 	done := env.wait(func(w model.Worker) bool { return w.Status == "idle" }, "idle without usage")
-	if done.Usage.Requests != 0 || done.Usage.Input != 0 || done.Usage.Output != 0 ||
-		done.Usage.Cache != 0 || done.Usage.Context != nil || done.Usage.OutputRate != nil {
-		t.Fatalf("usage should stay unavailable: %+v", done.Usage)
+	if done.Usage.Requests == nil || *done.Usage.Requests != 1 ||
+		done.Usage.Input != nil || done.Usage.Output != nil || done.Usage.Cache != nil ||
+		done.Usage.CacheRate != nil || done.Usage.Context != nil || done.Usage.OutputRate != nil {
+		t.Fatalf("usage tokens should stay unavailable while requests counts the round: %+v", done.Usage)
+	}
+	stored, err := env.st.GetWorker(done.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.UsageState.UsageRounds != 1 || stored.UsageState.ReportedRounds != 0 {
+		t.Fatalf("usage round discriminator = %+v", stored.UsageState)
 	}
 	if done.ContextWindow != 1_000_000 || done.StartedAt == "" || done.FinishedAt == "" {
 		t.Fatalf("non-usage metrics should still be real: %+v", done)
@@ -833,7 +730,9 @@ func TestWorkerOutputRateIgnoresRoundsWithoutMeasurableTiming(t *testing.T) {
 	env := newAgentEnv(t, streamer, "unmeasurable first round", config.DefaultLimits())
 	env.start()
 	done := env.wait(func(w model.Worker) bool { return w.Status == "idle" }, "idle with partial timing")
-	if done.Usage.Requests != 2 || done.Usage.Input != 180 || done.Usage.Output != 20 {
+	if done.Usage.Requests == nil || *done.Usage.Requests != 2 ||
+		done.Usage.Input == nil || *done.Usage.Input != 180 ||
+		done.Usage.Output == nil || *done.Usage.Output != 20 {
 		t.Fatalf("totals = %+v", done.Usage)
 	}
 	if done.Usage.Context == nil || *done.Usage.Context != 100 {

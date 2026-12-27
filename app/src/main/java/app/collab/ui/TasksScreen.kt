@@ -49,7 +49,7 @@ import app.collab.FunctionItem
 import app.collab.R
 import app.collab.UiLogic
 import app.collab.db.TodoEntity
-import app.collab.model.WorkerSnapshot
+import app.collab.model.WorkerSummary
 import kotlin.math.roundToInt
 
 @Composable
@@ -204,8 +204,8 @@ private fun TasksEmptyState() {
 
 @Composable
 private fun TasksSummaryCard(
-    currentWorkers: List<WorkerSnapshot>,
-    historyWorkers: List<WorkerSnapshot>,
+    currentWorkers: List<WorkerSummary>,
+    historyWorkers: List<WorkerSummary>,
     todos: List<TodoEntity>,
 ) {
     val active = currentWorkers.size

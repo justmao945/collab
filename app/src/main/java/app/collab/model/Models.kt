@@ -4,95 +4,28 @@ import app.collab.provider.ModelCatalog
 import app.collab.provider.ModelSpec
 import kotlinx.serialization.Serializable
 
-/** Shared Agent Node contract DTOs. All decoding is lenient via Json { ignoreUnknownKeys = true }. */
+/** Shared latest-only Agent Node contract DTOs. */
 
 @Serializable
 data class ProjectInfo(
     val id: String = "",
     val name: String = "",
+    val root: String = "",
+    val activeWorkers: Int = 0,
 )
 
+/** Static built-in child agent metadata from GET /v1/agents (no prompts). */
 @Serializable
-data class ProjectDetail(
+data class NodeAgent(
     val id: String = "",
     val name: String = "",
-    val root: String = "",
-    val maxWorkers: Int = 0,
-    val activeWorkers: Int = 0,
-    val revision: Int = 0,
-)
-
-@Serializable
-data class ProjectWriteRequest(
-    val id: String? = null,
-    val name: String = "",
-    val root: String = "",
-    val maxWorkers: Int = 0,
-    val revision: Int? = null,
-)
-
-@Serializable
-data class NodeModel(
-    val alias: String = "",
-    val name: String = "",
+    val description: String = "",
     val provider: String = "",
+    val modelAlias: String = "",
+    val modelName: String = "",
     val modelId: String = "",
-    val efforts: List<String> = emptyList(),
-    val defaultEffort: String = "",
+    val effort: String = "",
     val revision: Int = 0,
-)
-
-@Serializable
-data class ModelWriteRequest(
-    val alias: String? = null,
-    val name: String = "",
-    val provider: String = "",
-    val modelId: String = "",
-    val efforts: List<String> = emptyList(),
-    val defaultEffort: String = "",
-    val revision: Int? = null,
-)
-
-@Serializable
-data class NodeLimits(
-    val maxActiveWorkers: Int = 0,
-    val maxRequestBytes: Long = 0,
-    val maxBriefBytes: Long = 0,
-    val maxMessageBytes: Long = 0,
-    val maxPromptBytes: Long = 0,
-    val maxReadBytes: Long = 0,
-    val maxReadLines: Int = 0,
-    val maxReadFileBytes: Long = 0,
-    val maxDirectoryEntries: Int = 0,
-    val eventRetention: Int = 0,
-    val eventReplayLimit: Int = 0,
-    val pairingCodeTTLSeconds: Int = 0,
-    val toolTimeoutSeconds: Int = 0,
-    val abortGraceSeconds: Int = 0,
-    val logRetention: Int = 0,
-    val maxDevices: Int = 0,
-    val maxProfiles: Int = 0,
-)
-
-@Serializable
-data class NodeSettings(
-    val nodeName: String = "",
-    val publicOrigin: String = "",
-    val limits: NodeLimits = NodeLimits(),
-    val revision: Int = 0,
-    val version: String = "",
-    val listen: String = "",
-    val dataDir: String = "",
-    val startedAt: String = "",
-    val epoch: String = "",
-    val headSeq: Long = 0,
-)
-
-data class NodeSettingsWriteRequest(
-    val nodeName: String,
-    val publicOrigin: String,
-    val limits: NodeLimits,
-    val revision: Int,
 )
 
 @Serializable
@@ -103,74 +36,46 @@ data class NodeProvider(
 )
 
 @Serializable
-data class NodeDevice(
-    val id: String = "",
-    val name: String = "",
-    val createdAt: String = "",
-    val lastSeenAt: String = "",
-    val revokedAt: String = "",
-    val connected: Boolean = false,
+data class NodeInfo(
+    val nodeId: String = "",
+    val nodeName: String = "",
+    val version: String = "",
+    val startedAt: String = "",
 )
 
-@Serializable
-data class NodeLogEntry(
-    val id: Long = 0,
-    val ts: String = "",
-    val level: String = "",
-    val source: String = "",
-    val message: String = "",
-)
-
-@Serializable
-data class ModelInfo(
-    val alias: String = "",
-    val name: String = "",
-    val provider: String = "",
-    val modelId: String = "",
-    val efforts: List<String> = emptyList(),
-    val defaultEffort: String? = null,
-)
-
-@Serializable
-data class ChildProfile(
-    val id: String = "",
-    val slug: String = "",
-    val name: String = "",
-    val intendedUse: String = "",
-    val prompt: String = "",
-    val modelAlias: String = "",
-    val effort: String = "",
-    val revision: Int = 0,
-    val archived: Boolean = false,
-)
-
-/** Real provider-reported usage of one Worker; absent metrics stay null rather than fabricated. */
+/** Real measured usage exposed by WorkerSummary; unavailable values are null. */
 @Serializable
 data class WorkerUsage(
-    val input: Int = 0,
-    val output: Int = 0,
-    val cache: Int = 0,
-    val cacheRate: Double = 0.0,
-    val requests: Int = 0,
-    val context: Int? = null,
-    val outputRate: Double? = null,
+    val contextTokens: Int? = null,
+    val contextWindow: Int? = null,
+    val inputTokens: Int? = null,
+    val outputTokens: Int? = null,
+    val cachedInputTokens: Int? = null,
+    val requests: Int? = null,
+    val outputTokensPerSecond: Double? = null,
 )
 
+/** Real internal list counts only; never pass/fail inference. */
 @Serializable
-data class WorkerSnapshot(
+data class WorkerCounts(
+    val changedFiles: Int = 0,
+    val testEvidence: Int = 0,
+)
+
+/** The only public worker DTO. Never contains brief/result/messages/paths/evidence arrays. */
+@Serializable
+data class WorkerSummary(
     val id: String = "",
-    val projectId: String = "",
-    val profileId: String = "",
-    val profileRevision: Int = 0,
     val name: String = "",
+    val projectId: String = "",
+    val projectName: String = "",
+    val profileId: String = "",
+    val profileName: String = "",
+    val profileRevision: Int = 0,
     val modelAlias: String = "",
     val modelName: String = "",
     val effort: String = "",
-    val brief: String = "",
     val status: String = STATUS_QUEUED,
-    val currentActivity: String = "",
-    val turn: Int = 0,
-    val contextWindow: Int = 0,
     @Serializable(with = Rfc3339TimestampSerializer::class)
     val createdAt: Long = 0,
     @Serializable(with = Rfc3339TimestampSerializer::class)
@@ -179,11 +84,12 @@ data class WorkerSnapshot(
     val startedAt: Long = 0,
     @Serializable(with = Rfc3339TimestampSerializer::class)
     val finishedAt: Long = 0,
+    val elapsedMs: Long = 0,
+    val turn: Int = 0,
+    val currentActivity: String = "",
+    val error: String = "",
     val usage: WorkerUsage = WorkerUsage(),
-    val result: String? = null,
-    val error: String? = null,
-    val changedPaths: List<String> = emptyList(),
-    val testEvidence: List<String> = emptyList(),
+    val counts: WorkerCounts = WorkerCounts(),
 )
 
 @Serializable
@@ -202,45 +108,22 @@ data class WorkerCreateRequest(
     val requestId: String,
     val projectId: String,
     val profileId: String,
-    val modelAlias: String? = null,
-    val effort: String? = null,
     val brief: String,
 )
 
 @Serializable
-data class ProfileWriteRequest(
-    val id: String? = null,
-    val slug: String? = null,
-    val name: String,
-    val intendedUse: String,
-    val prompt: String,
-    val modelAlias: String,
-    val effort: String,
-    val revision: Int? = null,
-)
-
-@Serializable
 data class PairRequest(
+    val nodeId: String,
     val code: String,
     val deviceName: String,
 )
 
 @Serializable
 data class PairResponse(
+    val nodeId: String = "",
+    val nodeName: String = "",
     val deviceId: String = "",
     val deviceToken: String = "",
-    val nodeName: String = "",
-)
-
-@Serializable
-data class NodeEvent(
-    val epoch: String = "",
-    val seq: Long = 0,
-    val type: String = "",
-    val workerId: String? = null,
-    @Serializable(with = Rfc3339TimestampSerializer::class)
-    val occurredAt: Long = 0,
-    val data: kotlinx.serialization.json.JsonObject? = null,
 )
 
 @Serializable
@@ -261,6 +144,7 @@ data class AgentSettings(
 }
 
 data class PairedNode(
+    val nodeId: String,
     val origin: String,
     val nodeName: String,
     val deviceId: String,
@@ -284,24 +168,12 @@ const val STATUS_IDLE = "idle"
 const val STATUS_FAILED = "failed"
 const val STATUS_INTERRUPTED = "interrupted"
 const val STATUS_CANCELLED = "cancelled"
-const val STATUS_DEAD = "dead"
-
-val WORKER_STATUSES = listOf(
-    STATUS_QUEUED,
-    STATUS_RUNNING,
-    STATUS_IDLE,
-    STATUS_FAILED,
-    STATUS_INTERRUPTED,
-    STATUS_CANCELLED,
-    STATUS_DEAD,
-)
 
 val TERMINAL_WORKER_STATUSES = setOf(
     STATUS_IDLE,
     STATUS_FAILED,
     STATUS_INTERRUPTED,
     STATUS_CANCELLED,
-    STATUS_DEAD,
 )
 
 val ACTIVE_WORKER_STATUSES = setOf(STATUS_QUEUED, STATUS_RUNNING)
@@ -322,6 +194,6 @@ const val DEFAULT_AGENT_PROMPT =
         "self-contained: objective, starting paths or symbols, constraints, read/write scope, acceptance " +
         "criteria and the required evidence; an exploration-only brief must forbid edits and any other " +
         "side effects. While workers run, do non-overlapping work instead of waiting idle, steer a running " +
-        "worker when it needs correction, collect its results, and avoid creating duplicate workers. Verify " +
-        "important worker claims with targeted reads, and keep Director responsibility for final synthesis. " +
-        "Keep the user's visible timeline readable and use Markdown."
+        "worker when it needs correction, inspect worker status and stats, and avoid creating duplicate " +
+        "workers. Verify important worker claims with targeted reads, and keep Director responsibility for " +
+        "final synthesis. Keep the user's visible timeline readable and use Markdown."

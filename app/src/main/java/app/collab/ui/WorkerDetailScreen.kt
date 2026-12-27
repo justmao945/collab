@@ -63,7 +63,6 @@ import app.collab.CollabViewModel
 import app.collab.R
 import app.collab.model.ACTIVE_WORKER_STATUSES
 import app.collab.model.WorkerDisplay
-import app.collab.model.WorkerSnapshot
 import java.text.DateFormat
 import java.util.Date
 
@@ -90,9 +89,8 @@ fun WorkerDetailScreen(
             .fillMaxSize()
             .testTag("worker_detail_screen"),
     ) {
-        val title = worker?.name?.ifBlank {
-            worker.brief.lineSequence().firstOrNull().orEmpty()
-        }?.ifBlank { stringResource(R.string.worker_detail_title) }
+        val title = worker?.name?.ifBlank { worker.id }
+            ?.ifBlank { stringResource(R.string.worker_detail_title) }
             ?: stringResource(R.string.worker_detail_title)
         CollabBackBar(
             title = title,
@@ -148,13 +146,10 @@ fun WorkerDetailScreen(
             }
             return@Column
         }
-        val projectName = WorkerDisplay.projectName(worker, state.projects)
-            ?: worker.projectId.ifBlank { stringResource(R.string.worker_none) }
-        val profileName = WorkerDisplay.profileName(worker, state.profiles)
-            ?: worker.profileId.ifBlank { stringResource(R.string.worker_none) }
+        val projectName = WorkerDisplay.projectName(worker)
+        val profileName = WorkerDisplay.profileName(worker)
         val modelEffort = WorkerDisplay.modelEffortText(
             worker = worker,
-            models = state.models,
             defaultEffortLabel = stringResource(R.string.effort_default),
         )
         val sendSteer = {
@@ -198,31 +193,6 @@ fun WorkerDetailScreen(
                             projectName = projectName,
                             profileName = profileName,
                         )
-                    }
-                    worker.result?.takeIf { it.isNotBlank() }?.let { result ->
-                        item(key = "result") {
-                            WorkerResultPanel(result = result)
-                        }
-                    }
-                    if (worker.changedPaths.isNotEmpty()) {
-                        item(key = "changed_paths") {
-                            WorkerDataListPanel(
-                                title = stringResource(R.string.worker_field_changed_paths),
-                                items = worker.changedPaths,
-                                cardTag = "worker_detail_changed_paths",
-                                monospace = true,
-                            )
-                        }
-                    }
-                    if (worker.testEvidence.isNotEmpty()) {
-                        item(key = "test_evidence") {
-                            WorkerDataListPanel(
-                                title = stringResource(R.string.worker_field_test_evidence),
-                                items = worker.testEvidence,
-                                cardTag = "worker_detail_test_evidence",
-                                monospace = false,
-                            )
-                        }
                     }
                     if (!running) {
                         item(key = "steer_unavailable") {

@@ -1,124 +1,118 @@
-// Package config defines persisted Agent Node settings, validation rules, and
-// device listener helpers shared by the Collab Agent Node and its /v1 API.
+// Package config owns the desktop-authored Node configuration, fixed built-in
+// Agents/Models, and immutable safe defaults shared by the Node runtime.
 package config
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"collab/node/internal/idgen"
+	"collab/node/internal/provider"
 )
 
-// Runtime and persisted-setting defaults.
 const (
+	NodeConfigVersion   = 1
 	DefaultDeviceListen = "0.0.0.0:7443"
-	DefaultMaxWorkers   = 2
+	DefaultMaxDevices   = 200
+	PairingTTL          = 5 * time.Minute
+	LogRetentionDays    = 7
+	MaxConfigBytes      = 1 << 20
 )
-
-const fallbackNodeName = "collab-node"
-
-// AllowedEfforts are the catalog effort strings accepted for model metadata.
-// The native runtime only executes the subset supported by each provider spec.
-var AllowedEfforts = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto"}
 
 var (
-	idPattern       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
-	providerPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	idPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 )
 
-// ProjectConfig is the SQLite-backed project definition managed through the
-// authenticated device API and mobile Node Config UI. Projects are managed
-// roots and Worker limits; native Workers receive the fixed coding toolset
-// inside the trusted LAN/local deployment boundary (bash is not sandboxed).
+// ProjectConfig is one configured Workspace. Its display name is derived from
+// the canonical root basename; it is not stored separately in config.json.
 type ProjectConfig struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Root       string `json:"root"`
-	MaxWorkers int    `json:"maxWorkers"`
-	Revision   int    `json:"revision"`
+	ID   string `json:"id"`
+	Root string `json:"root"`
 }
 
-// ModelConfig is a non-secret model catalog entry stored in SQLite. Provider
-// credentials are stored separately, encrypted at rest, via the device API.
-type ModelConfig struct {
-	Alias         string   `json:"alias"`
-	Name          string   `json:"name"`
-	Provider      string   `json:"provider"`
-	ModelID       string   `json:"modelId"`
-	Efforts       []string `json:"efforts"`
-	DefaultEffort string   `json:"defaultEffort"`
-	Revision      int      `json:"revision"`
+func (p ProjectConfig) Name() string {
+	base := filepath.Base(filepath.Clean(p.Root))
+	if base == "." || base == string(filepath.Separator) || base == "" {
+		return p.Root
+	}
+	return base
 }
 
-// Settings is the single SQLite-backed settings document.
+// NodeConfig is the exact schema of <dataDir>/config.json.
+type NodeConfig struct {
+	Version      int               `json:"version"`
+	NodeID       string            `json:"nodeId"`
+	NodeName     string            `json:"nodeName"`
+	Listen       string            `json:"listen"`
+	Projects     []ProjectConfig   `json:"projects"`
+	ProviderKeys map[string]string `json:"providerKeys"`
+}
+
+// Settings holds the immutable runtime values needed by the Worker runtime.
 type Settings struct {
-	Name         string
-	PublicOrigin string
-	Limits       LimitsConfig
-	Revision     int
+	Name   string
+	Limits LimitsConfig
 }
 
-// LimitsConfig bounds requests, stored history, and native tool execution.
-// Durations are expressed in seconds.
+// LimitsConfig is a fixed internal default set. It is not user-editable.
 type LimitsConfig struct {
-	MaxActiveWorkers      int   `json:"maxActiveWorkers"`
-	MaxRequestBytes       int64 `json:"maxRequestBytes"`
-	MaxBriefBytes         int64 `json:"maxBriefBytes"`
-	MaxMessageBytes       int64 `json:"maxMessageBytes"`
-	MaxPromptBytes        int64 `json:"maxPromptBytes"`
-	MaxReadBytes          int64 `json:"maxReadBytes"`
-	MaxReadLines          int   `json:"maxReadLines"`
-	MaxReadFileBytes      int64 `json:"maxReadFileBytes"`
-	MaxDirectoryEntries   int   `json:"maxDirectoryEntries"`
-	EventRetention        int   `json:"eventRetention"`
-	EventReplayLimit      int   `json:"eventReplayLimit"`
-	PairingCodeTTLSeconds int   `json:"pairingCodeTTLSeconds"`
-	ToolTimeoutSeconds    int   `json:"toolTimeoutSeconds"`
-	AbortGraceSeconds     int   `json:"abortGraceSeconds"`
-	LogRetention          int   `json:"logRetention"`
-	MaxDevices            int   `json:"maxDevices"`
-	MaxProfiles           int   `json:"maxProfiles"`
+	MaxActiveWorkers      int
+	MaxRequestBytes       int64
+	MaxBriefBytes         int64
+	MaxMessageBytes       int64
+	MaxReadBytes          int64
+	MaxReadLines          int
+	MaxReadFileBytes      int64
+	MaxDirectoryEntries   int
+	PairingCodeTTLSeconds int
+	ToolTimeoutSeconds    int
+	AbortGraceSeconds     int
+	MaxDevices            int
 }
 
-// DefaultLimits returns secure, conservative defaults.
 func DefaultLimits() LimitsConfig {
 	return LimitsConfig{
 		MaxActiveWorkers:      16,
 		MaxRequestBytes:       1 << 20,
 		MaxBriefBytes:         64 << 10,
 		MaxMessageBytes:       16 << 10,
-		MaxPromptBytes:        64 << 10,
 		MaxReadBytes:          256 << 10,
 		MaxReadLines:          2000,
 		MaxReadFileBytes:      4 << 20,
 		MaxDirectoryEntries:   1000,
-		EventRetention:        5000,
-		EventReplayLimit:      1000,
 		PairingCodeTTLSeconds: 300,
 		ToolTimeoutSeconds:    120,
 		AbortGraceSeconds:     5,
-		LogRetention:          2000,
-		MaxDevices:            200,
-		MaxProfiles:           200,
+		MaxDevices:            DefaultMaxDevices,
 	}
 }
 
 func (l LimitsConfig) PairingCodeTTL() time.Duration {
-	return time.Duration(l.PairingCodeTTLSeconds) * time.Second
-}
-func (l LimitsConfig) AbortGrace() time.Duration {
-	return time.Duration(l.AbortGraceSeconds) * time.Second
+	if l.PairingCodeTTLSeconds > 0 {
+		return time.Duration(l.PairingCodeTTLSeconds) * time.Second
+	}
+	return PairingTTL
 }
 
-// DefaultDataDir returns the per-user data directory used when -dataDir is
-// omitted: $XDG_DATA_HOME/collab or ~/.local/share/collab.
+func (l LimitsConfig) AbortGrace() time.Duration {
+	if l.AbortGraceSeconds > 0 {
+		return time.Duration(l.AbortGraceSeconds) * time.Second
+	}
+	return 5 * time.Second
+}
+
+// DefaultDataDir locates config.json when -dataDir is omitted.
 func DefaultDataDir() string {
 	if dir := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); dir != "" {
 		return filepath.Join(dir, "collab")
@@ -130,242 +124,298 @@ func DefaultDataDir() string {
 	return filepath.Join(home, ".local", "share", "collab")
 }
 
-// DefaultNodeName returns the host name used for the initial SQLite node settings.
 func DefaultNodeName() string {
 	if h, err := os.Hostname(); err == nil && strings.TrimSpace(h) != "" {
 		return strings.TrimSpace(h)
 	}
-	return fallbackNodeName
+	return "collab-node"
 }
 
-// ValidateLimits checks every configured limit without touching external services.
-func ValidateLimits(l LimitsConfig) error {
-	if l.MaxActiveWorkers < 1 || l.MaxActiveWorkers > 256 {
-		return errors.New("limits.maxActiveWorkers must be 1-256")
+// PathContains reports whether child is parent or lies beneath it. Both paths
+// must already be absolute and canonical.
+func PathContains(parent, child string) bool {
+	rel, err := filepath.Rel(parent, child)
+	if err != nil || filepath.IsAbs(rel) {
+		return false
 	}
-	if l.MaxRequestBytes < 1024 || l.MaxRequestBytes > 64<<20 {
-		return errors.New("limits.maxRequestBytes must be 1024-67108864")
-	}
-	if l.MaxBriefBytes < 64 || l.MaxBriefBytes > 4<<20 {
-		return errors.New("limits.maxBriefBytes must be 64-4194304")
-	}
-	if l.MaxMessageBytes < 16 || l.MaxMessageBytes > 1<<20 {
-		return errors.New("limits.maxMessageBytes must be 16-1048576")
-	}
-	if l.MaxPromptBytes < 64 || l.MaxPromptBytes > 4<<20 {
-		return errors.New("limits.maxPromptBytes must be 64-4194304")
-	}
-	if l.MaxReadBytes < 1024 || l.MaxReadBytes > 16<<20 {
-		return errors.New("limits.maxReadBytes must be 1024-16777216")
-	}
-	if l.MaxReadLines < 1 || l.MaxReadLines > 100000 {
-		return errors.New("limits.maxReadLines must be 1-100000")
-	}
-	if l.MaxReadFileBytes < l.MaxReadBytes || l.MaxReadFileBytes > 64<<20 {
-		return errors.New("limits.maxReadFileBytes must be >= maxReadBytes and <= 67108864")
-	}
-	if l.MaxDirectoryEntries < 1 || l.MaxDirectoryEntries > 100000 {
-		return errors.New("limits.maxDirectoryEntries must be 1-100000")
-	}
-	if l.EventRetention < 10 || l.EventRetention > 1000000 {
-		return errors.New("limits.eventRetention must be 10-1000000")
-	}
-	if l.EventReplayLimit < 1 || l.EventReplayLimit > l.EventRetention {
-		return errors.New("limits.eventReplayLimit must be 1..eventRetention")
-	}
-	if l.PairingCodeTTLSeconds < 1 || l.PairingCodeTTLSeconds > 3600 {
-		return errors.New("limits.pairingCodeTTLSeconds must be 1-3600")
-	}
-	if l.ToolTimeoutSeconds < 1 || l.ToolTimeoutSeconds > 600 {
-		return errors.New("limits.toolTimeoutSeconds must be 1-600")
-	}
-	if l.AbortGraceSeconds < 1 || l.AbortGraceSeconds > 120 {
-		return errors.New("limits.abortGraceSeconds must be 1-120")
-	}
-	if l.LogRetention < 10 || l.LogRetention > 100000 {
-		return errors.New("limits.logRetention must be 10-100000")
-	}
-	if l.MaxDevices < 1 || l.MaxDevices > 10000 {
-		return errors.New("limits.maxDevices must be 1-10000")
-	}
-	if l.MaxProfiles < 1 || l.MaxProfiles > 10000 {
-		return errors.New("limits.maxProfiles must be 1-10000")
-	}
-	return nil
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
-// ValidateProject normalizes and validates a project definition. Root must be
-// an existing absolute directory and is canonicalized via EvalSymlinks.
-func ValidateProject(p *ProjectConfig, limits LimitsConfig) error {
-	p.ID = strings.TrimSpace(p.ID)
-	p.Name = strings.TrimSpace(p.Name)
-	p.Root = strings.TrimSpace(p.Root)
-	if !idPattern.MatchString(p.ID) {
-		return fmt.Errorf("project id %q is invalid", p.ID)
+// PathsOverlap reports equal/ancestor/descendant relationships.
+func PathsOverlap(a, b string) bool {
+	return PathContains(a, b) || PathContains(b, a)
+}
+
+func canonicalExistingDir(raw, what string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || !filepath.IsAbs(raw) {
+		return "", fmt.Errorf("%s must be an absolute path", what)
 	}
-	if p.Name == "" || utf8.RuneCountInString(p.Name) > 100 {
-		return fmt.Errorf("project %q name must be 1-100 characters", p.ID)
-	}
-	if p.Root == "" || !filepath.IsAbs(p.Root) {
-		return fmt.Errorf("project %q root must be an absolute path", p.ID)
-	}
-	root := filepath.Clean(p.Root)
+	root := filepath.Clean(raw)
 	info, err := os.Stat(root)
 	if err != nil {
-		return fmt.Errorf("project %q root: %w", p.ID, err)
+		return "", fmt.Errorf("%s: %w", what, err)
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("project %q root %q is not a directory", p.ID, root)
+		return "", fmt.Errorf("%s is not a directory", what)
 	}
 	resolved, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return fmt.Errorf("project %q root: %w", p.ID, err)
+		return "", fmt.Errorf("%s: %w", what, err)
 	}
-	p.Root = filepath.Clean(resolved)
-	if p.MaxWorkers == 0 {
-		p.MaxWorkers = DefaultMaxWorkers
-	}
-	if p.MaxWorkers < 1 || p.MaxWorkers > limits.MaxActiveWorkers {
-		return fmt.Errorf("project %q maxWorkers must be 1..%d", p.ID, limits.MaxActiveWorkers)
-	}
-	return nil
+	return filepath.Clean(resolved), nil
 }
 
-// ValidateModel normalizes and validates one model catalog entry.
-func ValidateModel(m *ModelConfig) error {
-	m.Alias = strings.TrimSpace(m.Alias)
-	m.Name = strings.TrimSpace(m.Name)
-	m.Provider = strings.TrimSpace(m.Provider)
-	m.ModelID = strings.TrimSpace(m.ModelID)
-	m.DefaultEffort = strings.TrimSpace(m.DefaultEffort)
-	if m.Efforts == nil {
-		m.Efforts = []string{}
+// ValidateNodeConfig verifies all configuration fields and enforces that every
+// Project root is canonical, unique, and disjoint from dataDir.
+func ValidateNodeConfig(c *NodeConfig, dataDir string) error {
+	if c == nil {
+		return errors.New("config is missing")
 	}
-	if !idPattern.MatchString(m.Alias) {
-		return fmt.Errorf("model alias %q is invalid", m.Alias)
+	if c.Version != NodeConfigVersion {
+		return fmt.Errorf("config version must be %d", NodeConfigVersion)
 	}
-	if m.Name == "" || utf8.RuneCountInString(m.Name) > 100 {
-		return fmt.Errorf("model %q name must be 1-100 characters", m.Alias)
+	if !idPattern.MatchString(c.NodeID) {
+		return errors.New("config nodeId is invalid")
 	}
-	if !providerPattern.MatchString(m.Provider) {
-		return fmt.Errorf("model %q provider %q is invalid", m.Alias, m.Provider)
-	}
-	if !validModelID(m.ModelID) {
-		return fmt.Errorf("model %q modelId %q is invalid", m.Alias, m.ModelID)
-	}
-	allowed := map[string]bool{}
-	for _, e := range AllowedEfforts {
-		allowed[e] = true
-	}
-	seenEffort := map[string]bool{}
-	unique := make([]string, 0, len(m.Efforts))
-	for _, effort := range m.Efforts {
-		effort = strings.TrimSpace(effort)
-		if !allowed[effort] {
-			return fmt.Errorf("model %q effort %q is not allowed (allowed: %s)", m.Alias, effort, strings.Join(AllowedEfforts, ", "))
-		}
-		if seenEffort[effort] {
-			return fmt.Errorf("model %q has duplicate effort %q", m.Alias, effort)
-		}
-		seenEffort[effort] = true
-		unique = append(unique, effort)
-	}
-	m.Efforts = unique
-	if m.DefaultEffort != "" {
-		if len(m.Efforts) == 0 || !seenEffort[m.DefaultEffort] {
-			return fmt.Errorf("model %q defaultEffort %q must be one of its efforts", m.Alias, m.DefaultEffort)
-		}
-	}
-	return nil
-}
-
-func validModelID(id string) bool {
-	if id == "" || utf8.RuneCountInString(id) > 200 || strings.HasPrefix(id, "-") {
-		return false
-	}
-	for _, r := range id {
-		if r <= 0x20 || r == 0x7f {
-			return false
-		}
-	}
-	return true
-}
-
-// ValidateSettings normalizes and validates the SQLite settings row.
-func ValidateSettings(s *Settings) error {
-	s.Name = strings.TrimSpace(s.Name)
-	if s.Name == "" || utf8.RuneCountInString(s.Name) > 100 {
+	c.NodeName = strings.TrimSpace(c.NodeName)
+	if c.NodeName == "" || utf8.RuneCountInString(c.NodeName) > 100 {
 		return errors.New("nodeName must be 1-100 characters")
 	}
-	origin, err := NormalizePublicOrigin(s.PublicOrigin)
-	if err != nil {
-		return fmt.Errorf("publicOrigin: %w", err)
-	}
-	s.PublicOrigin = origin
-	if err := ValidateLimits(s.Limits); err != nil {
+	c.Listen = strings.TrimSpace(c.Listen)
+	if err := ValidateDeviceListen(c.Listen); err != nil {
 		return err
 	}
+	canonData, err := canonicalExistingDir(dataDir, "dataDir")
+	if err != nil {
+		return err
+	}
+	if c.Projects == nil {
+		c.Projects = []ProjectConfig{}
+	}
+	seenID := map[string]bool{}
+	seenRoot := map[string]bool{}
+	for i := range c.Projects {
+		p := &c.Projects[i]
+		p.ID = strings.TrimSpace(p.ID)
+		if !idPattern.MatchString(p.ID) {
+			return fmt.Errorf("project id %q is invalid", p.ID)
+		}
+		if seenID[p.ID] {
+			return fmt.Errorf("duplicate project id %q", p.ID)
+		}
+		seenID[p.ID] = true
+		root, err := canonicalExistingDir(p.Root, fmt.Sprintf("project %q root", p.ID))
+		if err != nil {
+			return err
+		}
+		p.Root = root
+		if PathsOverlap(root, canonData) {
+			return fmt.Errorf("project %q root %q must be disjoint from dataDir %q", p.ID, root, canonData)
+		}
+		if seenRoot[root] {
+			return fmt.Errorf("project %q root duplicates another project", p.ID)
+		}
+		seenRoot[root] = true
+	}
+	if c.ProviderKeys == nil {
+		c.ProviderKeys = map[string]string{}
+	}
+	keys := make(map[string]string, len(c.ProviderKeys))
+	for id, key := range c.ProviderKeys {
+		if _, ok := provider.LookupProvider(id); !ok {
+			return fmt.Errorf("providerKeys contains unsupported provider %q", id)
+		}
+		for i := 0; i < len(key); i++ {
+			if key[i] < 0x20 || key[i] == 0x7f {
+				return fmt.Errorf("providerKeys[%s] contains invalid characters", id)
+			}
+		}
+		key = strings.TrimSpace(key)
+		if key == "" {
+			continue
+		}
+		if len(key) > provider.MaxProviderKeyBytes {
+			return fmt.Errorf("providerKeys[%s] must be at most %d bytes", id, provider.MaxProviderKeyBytes)
+		}
+		keys[id] = key
+	}
+	c.ProviderKeys = keys
 	return nil
 }
 
-// NormalizePublicOrigin validates and canonicalizes an HTTP origin reachable
-// from the LAN. Loopback, wildcard, and localhost hosts are rejected because
-// devices pair and connect over the trusted LAN.
-func NormalizePublicOrigin(raw string) (string, error) {
-	u, err := url.Parse(strings.TrimSpace(raw))
+// LoadNodeConfig reads and strictly validates config.json without modifying it.
+func LoadNodeConfig(dataDir string) (*NodeConfig, error) {
+	path := filepath.Join(dataDir, "config.json")
+	info, err := os.Lstat(path)
 	if err != nil {
-		return "", err
+		return nil, fmt.Errorf("config.json: %w", err)
 	}
-	if u.Scheme != "http" {
-		return "", errors.New("must use http")
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return nil, errors.New("config.json must be a regular file, not a symlink")
 	}
-	if u.User != nil {
-		return "", errors.New("must not contain userinfo")
+	if info.Mode().Perm()&0o077 != 0 {
+		return nil, errors.New("config.json must have 0600 permissions (no group/other access)")
 	}
-	if u.Host == "" {
-		return "", errors.New("host is required")
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("config.json: %w", err)
 	}
-	if u.Path != "" && u.Path != "/" {
-		return "", errors.New("must not contain a path")
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, MaxConfigBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read config.json: %w", err)
 	}
-	if u.RawQuery != "" || u.Fragment != "" {
-		return "", errors.New("must not contain query or fragment")
+	if len(raw) > MaxConfigBytes {
+		return nil, errors.New("config.json is too large")
 	}
-	if _, _, err := net.SplitHostPort(u.Host); err != nil {
-		if strings.Contains(u.Host, ":") && !strings.HasPrefix(u.Host, "[") {
-			return "", errors.New("invalid host/port")
-		}
+	var cfg NodeConfig
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&cfg); err != nil {
+		return nil, fmt.Errorf("decode config.json: %w", err)
 	}
-	host := strings.ToLower(u.Hostname())
-	if host == "" {
-		return "", errors.New("host is required")
+	var extra any
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return nil, errors.New("config.json has trailing data")
 	}
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
-		return "", errors.New("must be reachable from the LAN, not localhost")
+	if err := ValidateNodeConfig(&cfg, dataDir); err != nil {
+		return nil, err
 	}
-	if ip := net.ParseIP(host); ip != nil {
-		if ip.IsLoopback() {
-			return "", errors.New("must be reachable from the LAN, not a loopback address")
-		}
-		if ip.IsUnspecified() {
-			return "", errors.New("must be reachable from the LAN, not a wildcard address")
-		}
-	}
-	port := u.Port()
-	if port != "" {
-		p, err := net.LookupPort("tcp", port)
-		if err != nil || p < 1 || p > 65535 {
-			return "", errors.New("invalid port")
-		}
-	}
-	origin := "http://" + FormatHost(host)
-	if port != "" {
-		origin = "http://" + net.JoinHostPort(host, port)
-	}
-	return origin, nil
+	return &cfg, nil
 }
 
-// ValidateDeviceListen validates the plaintext device/worker listener address.
+// LoadOrBootstrap returns config.json, creating safe first-run defaults only in
+// a truly fresh dataDir. Existing config is never rewritten.
+func LoadOrBootstrap(dataDir string) (*NodeConfig, bool, error) {
+	cfg, err := LoadNodeConfig(dataDir)
+	if err == nil {
+		return cfg, false, nil
+	}
+	path := filepath.Join(dataDir, "config.json")
+	if _, statErr := os.Lstat(path); statErr == nil || !errors.Is(statErr, os.ErrNotExist) {
+		return nil, false, err
+	}
+	if authoritativeStatePresent(dataDir) {
+		return nil, false, errors.New("config.json is missing but authoritative Node state exists; refusing to create a new config")
+	}
+	cfg = &NodeConfig{
+		Version:      NodeConfigVersion,
+		NodeID:       idgen.UUID(),
+		NodeName:     DefaultNodeName(),
+		Listen:       DefaultDeviceListen,
+		Projects:     []ProjectConfig{},
+		ProviderKeys: map[string]string{},
+	}
+	if p, ok := tryDefaultWorkspace(dataDir); ok {
+		cfg.Projects = append(cfg.Projects, p)
+	}
+	if err := ValidateNodeConfig(cfg, dataDir); err != nil {
+		return nil, false, fmt.Errorf("generated default config: %w", err)
+	}
+	raw, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return nil, false, err
+	}
+	raw = append(raw, '\n')
+	if err := atomicCreateFile(filepath.Dir(path), path, raw, 0o600); err != nil {
+		return nil, false, err
+	}
+	return cfg, true, nil
+}
+
+func authoritativeStatePresent(dataDir string) bool {
+	if _, err := os.Lstat(filepath.Join(dataDir, "devices.json")); err == nil {
+		return true
+	}
+	entries, err := os.ReadDir(filepath.Join(dataDir, "tasks"))
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".jsonl") {
+			return true
+		}
+	}
+	return false
+}
+
+func atomicCreateFile(dir, path string, data []byte, mode os.FileMode) error {
+	tmp, err := os.CreateTemp(dir, ".config.tmp-*")
+	if err != nil {
+		return fmt.Errorf("create temp config: %w", err)
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	// Link refuses to overwrite an existing config.json created concurrently.
+	if err := os.Link(tmpPath, path); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return errors.New("config.json appeared during bootstrap; refusing to overwrite")
+		}
+		return err
+	}
+	return syncDir(dir)
+}
+
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
+func tryDefaultWorkspace(dataDir string) (ProjectConfig, bool) {
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		return ProjectConfig{}, false
+	}
+	home = filepath.Clean(home)
+	root := filepath.Join(home, "Collab")
+	if root == "/" || root == home || PathsOverlap(root, dataDir) {
+		return ProjectConfig{}, false
+	}
+	info, err := os.Lstat(root)
+	if errors.Is(err, os.ErrNotExist) {
+		if err := os.Mkdir(root, 0o700); err != nil {
+			return ProjectConfig{}, false
+		}
+		info, err = os.Lstat(root)
+	}
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return ProjectConfig{}, false
+	}
+	if !ownedByCurrentUser(info) {
+		return ProjectConfig{}, false
+	}
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return ProjectConfig{}, false
+	}
+	resolved = filepath.Clean(resolved)
+	if resolved == "/" || resolved == home || PathsOverlap(resolved, filepath.Clean(dataDir)) {
+		return ProjectConfig{}, false
+	}
+	return ProjectConfig{ID: "default", Root: resolved}, true
+}
+
+// ValidateDeviceListen validates the plaintext HTTP listen address.
 func ValidateDeviceListen(listen string) error {
 	host, portStr, err := net.SplitHostPort(listen)
 	if err != nil {
@@ -381,84 +431,7 @@ func ValidateDeviceListen(listen string) error {
 	return nil
 }
 
-// DerivePublicOrigin builds the initial HTTP origin for the device listener.
-// Wildcard or loopback listeners use the first usable LAN IPv4 address so the
-// QR origin is reachable from devices on the trusted LAN.
-func DerivePublicOrigin(listen string) (string, error) {
-	host, port, err := net.SplitHostPort(listen)
-	if err != nil {
-		return "", err
-	}
-	originHost := strings.TrimSpace(host)
-	switch {
-	case originHost == "" || originHost == "0.0.0.0" || originHost == "::":
-		originHost = lanIPv4()
-	case strings.EqualFold(originHost, "localhost"):
-		originHost = lanIPv4()
-	default:
-		if ip := net.ParseIP(originHost); ip != nil {
-			if ip.IsUnspecified() || ip.IsLoopback() {
-				originHost = lanIPv4()
-			} else {
-				originHost = ip.String()
-			}
-		}
-	}
-	if originHost == "" {
-		originHost = "127.0.0.1"
-	}
-	if port == "80" {
-		return "http://" + FormatHost(originHost), nil
-	}
-	return "http://" + net.JoinHostPort(originHost, port), nil
-}
-
-func lanIPv4() string {
-	ifaces, err := net.Interfaces()
-	if err != nil {
-		return "127.0.0.1"
-	}
-	sort.Slice(ifaces, func(i, j int) bool { return ifaces[i].Index < ifaces[j].Index })
-	var fallback string
-	for _, iface := range ifaces {
-		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
-			continue
-		}
-		addrs, err := iface.Addrs()
-		if err != nil {
-			continue
-		}
-		for _, addr := range addrs {
-			var ip net.IP
-			switch v := addr.(type) {
-			case *net.IPNet:
-				ip = v.IP
-			case *net.IPAddr:
-				ip = v.IP
-			}
-			if ip == nil || ip.To4() == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
-				continue
-			}
-			if ipv4 := ip.To4(); ipv4 != nil {
-				if ipv4.IsPrivate() {
-					return ipv4.String()
-				}
-				if fallback == "" {
-					fallback = ipv4.String()
-				}
-			}
-		}
-	}
-	if fallback != "" {
-		return fallback
-	}
-	return "127.0.0.1"
-}
-
-// FormatHost wraps IPv6 literals in brackets for URL rendering.
-func FormatHost(host string) string {
-	if ip := net.ParseIP(host); ip != nil && ip.To4() == nil {
-		return "[" + host + "]"
-	}
-	return host
+func ownedByCurrentUser(info os.FileInfo) bool {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && int(st.Uid) == os.Geteuid()
 }

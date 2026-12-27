@@ -37,13 +37,3 @@ func Token(n int) string {
 	}
 	return base64.RawURLEncoding.EncodeToString(b)
 }
-
-// Epoch returns a random node event epoch identifier.
-func Epoch() string {
-	return Token(12)
-}
-
-// RequestID returns a random request identifier for node-initiated mutations.
-func RequestID() string {
-	return UUID()
-}

@@ -195,6 +195,10 @@ func TestMissingCredentialsAndUnsupportedModel(t *testing.T) {
 	if !errors.Is(err, ErrNotConfigured) || strings.Contains(err.Error(), "env-key-must-be-ignored") {
 		t.Fatalf("missing key err = %v", err)
 	}
+	if !strings.Contains(err.Error(), "config.json") || !strings.Contains(err.Error(), "restart Node") ||
+		strings.Contains(err.Error(), "mobile app") || strings.Contains(err.Error(), "Node Config") {
+		t.Fatalf("missing key guidance = %v", err)
+	}
 	if _, err := client.Stream(context.Background(), Request{Provider: "acme", ModelID: "x"}, nil); err == nil || !strings.Contains(err.Error(), "not supported") {
 		t.Fatalf("unsupported model err = %v", err)
 	}

@@ -3,6 +3,7 @@ package app.collab
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -12,7 +13,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.collab.model.ModelCompletion
 import app.collab.model.ModelToolCall
-import app.collab.model.WorkerSnapshot
+import app.collab.model.WorkerSummary
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -30,7 +31,7 @@ class TaskCancelUiTest {
     private lateinit var app: CollabApplication
     private var scenario: ActivityScenario<MainActivity>? = null
 
-    private val worker = WorkerSnapshot(
+    private val worker = WorkerSummary(
         id = "w1",
         projectId = "proj",
         profileId = "p1",
@@ -39,7 +40,6 @@ class TaskCancelUiTest {
         modelAlias = "kimi",
         modelName = "Kimi K2",
         effort = "high",
-        brief = "Fix bug",
         status = "running",
         currentActivity = "Editing files",
         turn = 1,
@@ -72,7 +72,6 @@ class TaskCancelUiTest {
         assertTrue(runBlocking { app.container.resetForTests(gateway, kimi) })
         runBlocking {
             val stores = app.container.stores!!
-            stores.cache.replaceWorkers(listOf(worker))
             stores.cache.savePaired(CollabTestSupport.pairedNode())
             stores.settings.saveApiKey("test-key")
         }
@@ -85,6 +84,7 @@ class TaskCancelUiTest {
         }
         val viewModel = requireNotNull(ref.get())
         CollabTestSupport.waitFor("ui loaded") { !viewModel.uiState.value.loading }
+        CollabTestSupport.waitFor("worker loaded") { viewModel.uiState.value.workers.any { it.id == "w1" } }
         composeRule.waitForIdle()
 
         // First prompt: decline; the dialog shows Worker name/brief and never aborts.
@@ -93,7 +93,10 @@ class TaskCancelUiTest {
         composeRule.onNodeWithTag("composer_action_button").performClick()
         waitForTag("task_cancel_dialog")
         composeRule.onNodeWithText("Worker: Builder").assertIsDisplayed()
-        composeRule.onNodeWithText("Fix bug").assertIsDisplayed()
+        assertTrue(
+            "removed worker brief must not be shown",
+            composeRule.onAllNodesWithText("Fix bug").fetchSemanticsNodes().isEmpty(),
+        )
         assertTrue("no abort before explicit confirm", gateway.abortAttempts.isEmpty())
         composeRule.onNodeWithTag("task_cancel_decline").performClick()
         waitForTagGone("task_cancel_dialog")

@@ -8,137 +8,98 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
 	"collab/node/internal/config"
 	"collab/node/internal/fakeprovider"
+	"collab/node/internal/idgen"
 	"collab/node/internal/provider"
 	"collab/node/internal/store"
 )
 
-type testEnv struct {
+type apiEnv struct {
 	t        *testing.T
-	runtime  Runtime
-	settings config.Settings
+	base     string
+	dataDir  string
+	project  string
+	cfg      config.NodeConfig
 	st       *store.Store
 	node     *Node
 	ts       *httptest.Server
 	client   *http.Client
-	project  string
+	token    string
+	deviceID string
 }
 
-func newTestEnv(t *testing.T) *testEnv {
+func writeAPIConfig(t *testing.T, base, dataDir, project string, keys map[string]string, projects []config.ProjectConfig, listen string) config.NodeConfig {
 	t.Helper()
-	return newTestEnvWithStreamer(t, fakeprovider.New())
+	if keys == nil {
+		keys = map[string]string{"opencode-go": "fake-opencode-secret-key", "kimi-code": "fake-kimi-secret-key"}
+	}
+	cfg := config.NodeConfig{
+		Version: config.NodeConfigVersion, NodeID: idgen.UUID(), NodeName: "test node",
+		Listen: listen, Projects: projects, ProviderKeys: keys,
+	}
+	if err := config.ValidateNodeConfig(&cfg, dataDir); err != nil {
+		t.Fatalf("validate test config: %v", err)
+	}
+	raw, _ := json.MarshalIndent(cfg, "", "  ")
+	if err := os.WriteFile(filepath.Join(dataDir, "config.json"), append(raw, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return cfg
 }
 
-func newTestEnvWithoutCredentials(t *testing.T) *testEnv {
-	t.Helper()
-	return newTestEnvWithStreamer(t, provider.New(nil, nil))
+func newAPIEnv(t *testing.T) *apiEnv {
+	return newAPIEnvWithStreamer(t, nil, fakeprovider.New())
 }
 
-func newTestEnvWithStreamer(t *testing.T, streamer provider.Streamer) *testEnv {
-	t.Helper()
-	return newTestEnvWithStreamerFactory(t, func(*store.Store) provider.Streamer { return streamer })
+func newAPIEnvWithKeys(t *testing.T, keys map[string]string) *apiEnv {
+	return newAPIEnvWithStreamer(t, keys, fakeprovider.New())
 }
 
-func newTestEnvWithStreamerFactory(t *testing.T, makeStreamer func(*store.Store) provider.Streamer) *testEnv {
+func newAPIEnvWithStreamer(t *testing.T, keys map[string]string, streamer provider.Streamer) *apiEnv {
 	t.Helper()
 	base := t.TempDir()
 	dataDir := filepath.Join(base, "data")
 	project := filepath.Join(base, "project")
-	if err := os.MkdirAll(filepath.Join(project, "src"), 0o755); err != nil {
+	for _, p := range []string{dataDir, project, filepath.Join(project, "src")} {
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(project, "src", "main.go"), []byte("package main\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(project, "src", "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	settings := config.Settings{
-		Name:         "test node",
-		PublicOrigin: "http://192.168.3.82:7443",
-		Limits:       config.DefaultLimits(),
-	}
-	settings.Limits.EventRetention = 50
-	settings.Limits.EventReplayLimit = 50
-	settings.Limits.PairingCodeTTLSeconds = 60
-	settings.Limits.ToolTimeoutSeconds = 5
-	settings.Limits.AbortGraceSeconds = 2
-	settings.Limits.LogRetention = 50
-
-	st, err := store.Open(dataDir, settings.Limits.EventRetention, settings.Limits.LogRetention, settings.Limits.MaxProfiles, settings.Limits.MaxDevices)
+	cfg := writeAPIConfig(t, base, dataDir, project, keys, []config.ProjectConfig{{ID: "demo", Root: project}}, "127.0.0.1:7443")
+	st, err := store.Open(dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.StartEpoch(); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.CreateSettings(&settings); err != nil {
-		t.Fatal(err)
-	}
-
-	projectDefs := []config.ProjectConfig{
-		{ID: "demo", Name: "Demo", Root: project, MaxWorkers: 2},
-		{ID: "readonly", Name: "Read Only", Root: project, MaxWorkers: 1},
-	}
-	for i := range projectDefs {
-		p := projectDefs[i]
-		if err := config.ValidateProject(&p, settings.Limits); err != nil {
-			t.Fatalf("validate test project: %v", err)
-		}
-		if err := st.CreateProject(&p); err != nil {
-			t.Fatalf("create test project: %v", err)
-		}
-	}
-	modelDefs := []config.ModelConfig{
-		{
-			Alias: "m1", Name: "Model One", Provider: "opencode-go", ModelID: "deepseek-v4.1-flash",
-			Efforts: []string{"low", "high"}, DefaultEffort: "low",
-		},
-		{
-			Alias: "ro", Name: "Read Only Model", Provider: "kimi-code", ModelID: "k3.1-pro",
-			Efforts: []string{"low"}, DefaultEffort: "low",
-		},
-	}
-	for i := range modelDefs {
-		m := modelDefs[i]
-		if err := config.ValidateModel(&m); err != nil {
-			t.Fatalf("validate test model: %v", err)
-		}
-		if err := st.CreateModel(&m); err != nil {
-			t.Fatalf("create test model: %v", err)
-		}
-	}
-	if err := st.SeedBuiltinDefaults(); err != nil {
-		t.Fatalf("seed builtins: %v", err)
-	}
-
-	runtime := Runtime{DataDir: dataDir, DeviceListen: "127.0.0.1:7443", Streamer: makeStreamer(st)}
-	node := New(runtime, st, settings)
+	settings := config.Settings{Name: cfg.NodeName, Limits: config.DefaultLimits()}
+	node := New(Runtime{DataDir: dataDir, DeviceListen: cfg.Listen, Streamer: streamer}, st, settings)
 	ts := httptest.NewServer(node)
-	client := &http.Client{Timeout: 10 * time.Second}
-	env := &testEnv{
-		t: t, runtime: runtime, settings: settings, st: st, node: node,
-		ts: ts, client: client, project: project,
+	env := &apiEnv{
+		t: t, base: base, dataDir: dataDir, project: project, cfg: cfg, st: st, node: node,
+		ts: ts, client: &http.Client{Timeout: 10 * time.Second},
 	}
 	t.Cleanup(func() {
 		node.Shutdown()
 		ts.Close()
 		_ = st.Close()
 	})
+	env.token, env.deviceID = env.pair("test phone")
 	return env
 }
 
-func (e *testEnv) doRequest(base string, client *http.Client, method, path string, body any, opts ...func(*http.Request)) (int, []byte) {
+func (e *apiEnv) do(method, path string, body any, token string) (int, []byte) {
 	e.t.Helper()
 	var reader io.Reader
 	if body != nil {
 		switch b := body.(type) {
 		case []byte:
 			reader = bytes.NewReader(b)
-		case string:
-			reader = strings.NewReader(b)
 		default:
 			raw, err := json.Marshal(body)
 			if err != nil {
@@ -147,17 +108,17 @@ func (e *testEnv) doRequest(base string, client *http.Client, method, path strin
 			reader = bytes.NewReader(raw)
 		}
 	}
-	req, err := http.NewRequest(method, base+path, reader)
+	req, err := http.NewRequest(method, e.ts.URL+path, reader)
 	if err != nil {
 		e.t.Fatal(err)
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	for _, opt := range opts {
-		opt(req)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	resp, err := client.Do(req)
+	resp, err := e.client.Do(req)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -166,22 +127,34 @@ func (e *testEnv) doRequest(base string, client *http.Client, method, path strin
 	return resp.StatusCode, raw
 }
 
-// do hits the LAN plaintext HTTP device listener.
-func (e *testEnv) do(method, path string, body any, opts ...func(*http.Request)) (int, []byte) {
+func (e *apiEnv) pair(name string) (string, string) {
 	e.t.Helper()
-	return e.doRequest(e.ts.URL, e.client, method, path, body, opts...)
+	pairing, err := store.GeneratePairing(e.dataDir)
+	if err != nil {
+		e.t.Fatalf("GeneratePairing: %v", err)
+	}
+	status, raw := e.do(http.MethodPost, "/v1/pair", map[string]any{
+		"nodeId": e.cfg.NodeID, "code": pairing.Code, "deviceName": name,
+	}, "")
+	if status != 200 {
+		e.t.Fatalf("pair status = %d body=%s", status, raw)
+	}
+	var out struct {
+		NodeID      string `json:"nodeId"`
+		NodeName    string `json:"nodeName"`
+		DeviceID    string `json:"deviceId"`
+		DeviceToken string `json:"deviceToken"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		e.t.Fatal(err)
+	}
+	if out.NodeID != e.cfg.NodeID || out.NodeName != e.cfg.NodeName || out.DeviceID == "" || out.DeviceToken == "" {
+		e.t.Fatalf("pair response = %+v", out)
+	}
+	return out.DeviceToken, out.DeviceID
 }
 
-func withBearer(token string) func(*http.Request) {
-	return func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+token) }
-}
-
-func (e *testEnv) authedReq(token, method, path string, body any) (int, []byte) {
-	e.t.Helper()
-	return e.do(method, path, body, withBearer(token))
-}
-
-func decodeJSON[T any](t *testing.T, raw []byte) T {
+func decodeBody[T any](t *testing.T, raw []byte) T {
 	t.Helper()
 	var out T
 	if err := json.Unmarshal(raw, &out); err != nil {
@@ -190,54 +163,21 @@ func decodeJSON[T any](t *testing.T, raw []byte) T {
 	return out
 }
 
-func (e *testEnv) pairDevice(name string) string {
+func (e *apiEnv) waitWorker(id, wantStatus string) map[string]any {
 	e.t.Helper()
-	pairing, err := e.node.CreatePairingCode()
-	if err != nil {
-		e.t.Fatalf("create pairing code: %v", err)
-	}
-	status, raw := e.do("POST", "/v1/pair", map[string]string{"code": pairing.Code, "deviceName": name})
-	if status != 200 {
-		e.t.Fatalf("pair status %d: %s", status, raw)
-	}
-	var paired struct {
-		DeviceID    string `json:"deviceId"`
-		DeviceToken string `json:"deviceToken"`
-		NodeName    string `json:"nodeName"`
-	}
-	if err := json.Unmarshal(raw, &paired); err != nil {
-		e.t.Fatal(err)
-	}
-	if paired.DeviceID == "" || paired.DeviceToken == "" || paired.NodeName != "test node" {
-		e.t.Fatalf("pair response = %s", raw)
-	}
-	return paired.DeviceToken
-}
-
-func (e *testEnv) createProfile(token string, body map[string]any) map[string]any {
-	e.t.Helper()
-	status, raw := e.do("POST", "/v1/profiles", body, withBearer(token))
-	if status != 201 {
-		e.t.Fatalf("create profile status %d: %s", status, raw)
-	}
-	return decodeJSON[map[string]any](e.t, raw)
-}
-
-func (e *testEnv) createWorker(token, requestID, brief string) (int, []byte) {
-	e.t.Helper()
-	return e.do("POST", "/v1/workers", map[string]any{
-		"requestId": requestID, "projectId": "demo", "profileId": "missing", "brief": brief,
-	}, withBearer(token))
-}
-
-func waitFor(t *testing.T, timeout time.Duration, desc string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
+	deadline := time.Now().Add(8 * time.Second)
+	var last map[string]any
 	for time.Now().Before(deadline) {
-		if cond() {
-			return
+		status, raw := e.do(http.MethodGet, "/v1/workers/"+id, nil, e.token)
+		if status != 200 {
+			e.t.Fatalf("get worker status=%d body=%s", status, raw)
 		}
-		time.Sleep(25 * time.Millisecond)
+		last = decodeBody[map[string]any](e.t, raw)
+		if last["status"] == wantStatus {
+			return last
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
-	t.Fatalf("timed out waiting for %s", desc)
+	e.t.Fatalf("worker %s did not reach %s; last=%v", id, wantStatus, last)
+	return nil
 }

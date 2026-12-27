@@ -12,6 +12,7 @@ import app.collab.data.ChatStore
 import app.collab.data.ContextStore
 import app.collab.data.SettingsStore
 import app.collab.data.TodoStore
+import app.collab.data.WorkerSummaryStore
 import app.collab.db.ContextCheckpointEntity
 import app.collab.db.ContextDao
 import app.collab.db.ContextEventEntity
@@ -31,7 +32,7 @@ import app.collab.model.ModelToolCall
 import app.collab.model.PairedNode
 import app.collab.model.TokenUsage
 import app.collab.model.ToolSpec
-import app.collab.model.WorkerSnapshot
+import app.collab.model.WorkerSummary
 import app.collab.net.DirectorGateway
 import app.collab.storage.JvmAesGcmCipher
 import app.collab.storage.SecretBox
@@ -106,6 +107,7 @@ class DirectorEngineTest {
                 todos = todos,
                 settings = settings,
                 cache = nodeData,
+                workers = WorkerSummaryStore(),
                 gateway = nodeGateway,
                 directorGateway = kimi,
                 chat = chat,
@@ -220,6 +222,7 @@ class DirectorEngineTest {
                 todos = TodoStore(FakeTodoDao()) { 10L },
                 settings = settings,
                 cache = FakeNodeDataStore(paired = null),
+                workers = WorkerSummaryStore(),
                 gateway = FakeNodeGateway(),
                 directorGateway = kimi,
                 chat = chat,
@@ -234,22 +237,23 @@ class DirectorEngineTest {
                 gateway = kimi,
                 clock = { 10L },
             )
-            val worker = WorkerSnapshot(
+            val worker = WorkerSummary(
                 id = "w-complete",
                 projectId = "p1",
                 profileId = "prof-1",
                 name = "Builder",
                 status = "idle",
                 turn = 0,
-                result = "All tests pass",
                 createdAt = 1000,
                 updatedAt = 2000,
+                elapsedMs = 3000,
+                counts = app.collab.model.WorkerCounts(changedFiles = 2, testEvidence = 1),
             )
             engine.onWorkerCompletion(worker)
             engine.onWorkerCompletion(worker)
-            // Same completion identity with changed updatedAt/result/error must not wake again.
+            // Same completion identity with changed updatedAt/error must not wake again.
             engine.onWorkerCompletion(
-                worker.copy(updatedAt = 2500, result = "Changed result", error = "Changed error"),
+                worker.copy(updatedAt = 2500, error = "Changed error"),
             )
             withTimeout(5_000) {
                 while (engine.state.value.running || engine.state.value.pendingTriggers > 0) {
@@ -263,12 +267,16 @@ class DirectorEngineTest {
             val key = "worker_done:w-complete:0:idle"
             assertNotNull(triggerDao.get(key))
             assertNotNull(triggerDao.get(key)?.consumedAt)
+            val payload = triggerDao.get(key)!!.payloadJson
+            assertFalse("trigger payload must not carry removed output fields", payload.contains("result"))
+            assertTrue(payload.contains("\"counts\""))
             assertTrue(context.load().messages.any { it.localId == "worker_done:$key" })
+            assertFalse(context.load().messages.any { it.content?.contains("All tests pass") == true })
 
             // A genuinely later completed turn wakes once more; duplicates of that turn do not.
-            val secondTurn = worker.copy(turn = 1, updatedAt = 3000, result = "Second result")
+            val secondTurn = worker.copy(turn = 1, updatedAt = 3000)
             engine.onWorkerCompletion(secondTurn)
-            engine.onWorkerCompletion(secondTurn.copy(updatedAt = 3500, result = "Second changed"))
+            engine.onWorkerCompletion(secondTurn.copy(updatedAt = 3500))
             withTimeout(5_000) {
                 while (engine.state.value.running || engine.state.value.pendingTriggers > 0) {
                     delay(10)
@@ -301,12 +309,11 @@ class DirectorEngineTest {
                 SecretBox(JvmAesGcmCipher(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())),
             )
             settings.saveApiKey("key")
-            val worker = WorkerSnapshot(
+            val worker = WorkerSummary(
                 id = "w-cancel",
                 projectId = "p1",
                 profileId = "prof-1",
                 name = "Builder",
-                brief = "Build the feature",
                 status = "running",
                 turn = 1,
                 createdAt = 1000,
@@ -314,6 +321,7 @@ class DirectorEngineTest {
             )
             val nodeData = FakeNodeDataStore(
                 paired = PairedNode(
+                    nodeId = "node-1",
                     origin = "http://collab.example:7443",
                     nodeName = "Test",
                     deviceId = "device-1",
@@ -321,7 +329,7 @@ class DirectorEngineTest {
                     pairedAt = 1,
                 ),
             )
-            nodeData.workers += worker
+            val workerStore = WorkerSummaryStore().apply { replaceAuthoritative(listOf(worker)) }
             val gateway = FakeNodeGateway().apply { workers = listOf(worker) }
             val confirmation = TaskCancelConfirmationCoordinator()
             val kimi = ScriptedKimiGateway(
@@ -345,6 +353,7 @@ class DirectorEngineTest {
                 todos = TodoStore(FakeTodoDao()) { 100L },
                 settings = settings,
                 cache = nodeData,
+                workers = workerStore,
                 gateway = gateway,
                 directorGateway = kimi,
                 chat = chat,
@@ -369,7 +378,7 @@ class DirectorEngineTest {
                 confirmation.pending.value!!
             }
             assertEquals("Builder", pending.workerName)
-            assertEquals("Build the feature", pending.workerBrief)
+            assertEquals("w-cancel", pending.workerId)
             assertTrue("abort must not run before confirm", gateway.calls.none { it.startsWith("abortWorker:") })
 
             // Simulates process/Director cancellation while confirmation is pending.
@@ -423,6 +432,7 @@ class DirectorEngineTest {
                 todos = TodoStore(FakeTodoDao()) { 100L },
                 settings = settings,
                 cache = FakeNodeDataStore(paired = null),
+                workers = WorkerSummaryStore(),
                 gateway = FakeNodeGateway(),
                 directorGateway = kimi,
                 chat = chat,
@@ -536,6 +546,7 @@ class DirectorEngineTest {
                 todos = TodoStore(FakeTodoDao()) { 1L },
                 settings = settings,
                 cache = FakeNodeDataStore(paired = null),
+                workers = WorkerSummaryStore(),
                 gateway = FakeNodeGateway(),
                 directorGateway = kimi,
                 chat = chat,
@@ -613,6 +624,7 @@ class DirectorEngineTest {
                 todos = TodoStore(FakeTodoDao()) { 7L },
                 settings = settings,
                 cache = FakeNodeDataStore(paired = null),
+                workers = WorkerSummaryStore(),
                 gateway = FakeNodeGateway(),
                 directorGateway = kimi,
                 chat = chat,
@@ -748,14 +760,13 @@ class DirectorEngineTest {
             )
             val tools = fixture.tools(kimi)
             val engine = fixture.engine(kimi, tools)
-            val worker = WorkerSnapshot(
+            val worker = WorkerSummary(
                 id = "w-long",
                 projectId = "p1",
                 profileId = "prof-1",
                 name = "Builder",
                 status = "idle",
                 turn = 2,
-                result = "Refactor complete",
                 createdAt = 1000,
                 updatedAt = 2000,
             )
@@ -855,14 +866,13 @@ class DirectorEngineTest {
             )
 
             // The same guard bounds a worker completion and consumes its trigger once.
-            val worker = WorkerSnapshot(
+            val worker = WorkerSummary(
                 id = "w-guard",
                 projectId = "p1",
                 profileId = "prof-1",
                 name = "Builder",
                 status = "idle",
                 turn = 0,
-                result = "Finished",
                 createdAt = 1000,
                 updatedAt = 2000,
             )
@@ -949,6 +959,7 @@ private class DirectorEngineFixture {
         todos = TodoStore(FakeTodoDao()) { 100L },
         settings = settings,
         cache = FakeNodeDataStore(paired = null),
+                workers = WorkerSummaryStore(),
         gateway = FakeNodeGateway(),
         directorGateway = kimi,
         chat = chat,

@@ -11,15 +11,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.collab.R
 import app.collab.director.PendingTaskCancelRequest
 
-/**
- * Single native confirmation dialog shown before a model-initiated task_cancel reaches the
- * Agent Node. Dismissing or declining always returns without side effects.
- */
 @Composable
 fun TaskCancelConfirmationDialog(
     request: PendingTaskCancelRequest,
@@ -39,16 +34,9 @@ fun TaskCancelConfirmationDialog(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = stringResource(R.string.task_cancel_dialog_brief_label),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = request.workerBrief.ifBlank { stringResource(R.string.worker_none) },
+                    text = stringResource(R.string.task_cancel_dialog_message),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 6,
-                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         },

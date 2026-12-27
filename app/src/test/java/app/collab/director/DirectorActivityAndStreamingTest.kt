@@ -13,6 +13,7 @@ import app.collab.data.ChatStore
 import app.collab.data.ContextStore
 import app.collab.data.SettingsStore
 import app.collab.data.TodoStore
+import app.collab.data.WorkerSummaryStore
 import app.collab.model.ModelCompletion
 import app.collab.model.ModelDelta
 import app.collab.model.ModelToolCall
@@ -349,6 +350,7 @@ private class ActivityFixture {
             todos = TodoStore(FakeTodoDao()) { 100L },
             settings = settings,
             cache = FakeNodeDataStore(paired = null),
+                workers = WorkerSummaryStore(),
             gateway = FakeNodeGateway(),
             directorGateway = kimi,
             chat = chat,

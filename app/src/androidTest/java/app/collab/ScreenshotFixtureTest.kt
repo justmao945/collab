@@ -17,13 +17,13 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.closeSoftKeyboard
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import app.collab.data.SyncCursor
 import app.collab.db.TimelineMessageEntity
 import app.collab.model.AgentSettings
-import app.collab.model.ChildProfile
-import app.collab.model.ModelInfo
+import app.collab.model.NodeAgent
 import app.collab.model.ProjectInfo
-import app.collab.model.WorkerSnapshot
+import app.collab.model.WorkerCounts
+import app.collab.model.WorkerSummary
+import app.collab.model.WorkerUsage
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.atomic.AtomicReference
@@ -52,83 +52,88 @@ class ScreenshotFixtureTest {
     private val prefix: String
         get() = InstrumentationRegistry.getArguments().getString("screenshotPrefix") ?: "shot"
 
-    private val models = listOf(
-        ModelInfo(
-            alias = "k3.1-pro",
-            name = "Kimi K3.1 Pro",
-            provider = "kimi",
-            modelId = "k3.1-pro",
-            efforts = listOf("low", "high", "max"),
-            defaultEffort = "high",
-        ),
-        ModelInfo(
-            alias = "deepseek-v4.1-flash",
-            name = "DeepSeek V4.1 Flash",
-            provider = "deepseek",
-            modelId = "deepseek-v4.1-flash",
-            efforts = listOf("low", "high"),
-            defaultEffort = "high",
-        ),
-    )
     private val projects = listOf(
-        ProjectInfo(id = "proj-collab", name = "Collab App"),
+        ProjectInfo(id = "proj-collab", name = "Collab App", root = "/work/collab", activeWorkers = 1),
     )
-    private val profiles = listOf(
-        ChildProfile(
+    private val agents = listOf(
+        NodeAgent(
             id = "p-builder",
-            slug = "builder",
             name = "Builder",
-            intendedUse = "Implementation and UI polish",
-            prompt = "Implement focused mobile UI changes. Keep edits small, tested and consistent.",
+            description = "Implementation and UI polish",
+            provider = "kimi",
             modelAlias = "k3.1-pro",
+            modelName = "Kimi K3.1 Pro",
+            modelId = "k3.1-pro",
             effort = "high",
             revision = 3,
         ),
-        ChildProfile(
+        NodeAgent(
             id = "p-research",
-            slug = "researcher",
             name = "Researcher",
-            intendedUse = "Research and synthesis",
-            prompt = "Gather sources and summarize only what is supported by evidence.",
+            description = "Research and synthesis",
+            provider = "opencode-go",
             modelAlias = "deepseek-v4.1-flash",
+            modelName = "DeepSeek V4.1 Flash",
+            modelId = "deepseek-v4.1-flash",
             effort = "low",
             revision = 2,
         ),
     )
     private val workers = listOf(
-        WorkerSnapshot(
+        WorkerSummary(
             id = "w-builder",
             projectId = "proj-collab",
+            projectName = "Collab App",
             profileId = "p-builder",
+            profileName = "Builder",
             profileRevision = 3,
             name = "Builder",
             modelAlias = "k3.1-pro",
             modelName = "Kimi K3.1 Pro",
             effort = "high",
-            brief = "Refine the mobile chat composer and quieter settings layout.",
             status = "running",
             currentActivity = "Refining the settings layout",
             turn = 4,
             createdAt = 1_766_000_000_000,
             updatedAt = 1_766_000_180_000,
-            changedPaths = listOf("app/src/main/java/app/collab/ui/SettingsScreen.kt"),
+            elapsedMs = 180_000,
+            usage = WorkerUsage(
+                contextTokens = 12_345,
+                contextWindow = 1_048_576,
+                inputTokens = 15_200,
+                outputTokens = 2_450,
+                cachedInputTokens = 7_600,
+                requests = 6,
+                outputTokensPerSecond = 31.5,
+            ),
+            counts = WorkerCounts(changedFiles = 3, testEvidence = 2),
         ),
-        WorkerSnapshot(
+        WorkerSummary(
             id = "w-research",
             projectId = "proj-collab",
+            projectName = "Collab App",
             profileId = "p-research",
+            profileName = "Researcher",
             profileRevision = 2,
             name = "Researcher",
             modelAlias = "deepseek-v4.1-flash",
             modelName = "DeepSeek V4.1 Flash",
             effort = "low",
-            brief = "Summarize native Markdown rendering constraints.",
             status = "idle",
-            currentActivity = "Idle",
             turn = 6,
             createdAt = 1_765_999_000_000,
             updatedAt = 1_766_000_090_000,
-            result = "Markwon keeps Markdown native in a TextView; no WebView needed.",
+            elapsedMs = 90_000,
+            usage = WorkerUsage(
+                contextTokens = 8_400,
+                contextWindow = 1_048_576,
+                inputTokens = 6_200,
+                outputTokens = 980,
+                cachedInputTokens = 3_100,
+                requests = 3,
+                outputTokensPerSecond = 24.0,
+            ),
+            counts = WorkerCounts(changedFiles = 1, testEvidence = 1),
         ),
     )
 
@@ -219,12 +224,6 @@ class ScreenshotFixtureTest {
         waitForTag("settings_child_agents_screen")
         waitForText("Builder")
         capture("09b-child-agents-light")
-        composeRule.onNodeWithText("Builder").performClick()
-        waitForTag("child_profile_edit_screen")
-        waitForTag("profile_name_input")
-        capture("09c-child-profile-edit-light")
-        back()
-        waitForTag("settings_child_agents_screen")
         back()
         waitForTag("settings_agents_screen")
         back()
@@ -329,20 +328,12 @@ class ScreenshotFixtureTest {
     private fun seedAll() {
         val gateway = FakeUiNodeGateway().apply {
             this.projects = this@ScreenshotFixtureTest.projects
-            this.models = this@ScreenshotFixtureTest.models
-            this.profiles = this@ScreenshotFixtureTest.profiles
+            this.agents = this@ScreenshotFixtureTest.agents
             this.workers = this@ScreenshotFixtureTest.workers
         }
         assertTrue(runBlocking { app.container.resetForTests(gateway, FakeUiKimiGateway()) })
         runBlocking {
             val stores = app.container.stores!!
-            stores.cache.replaceSnapshot(
-                projects = projects,
-                models = models,
-                profiles = profiles,
-                workers = workers,
-                cursor = SyncCursor(epoch = "epoch-demo", lastSeq = 42, headSeq = 42),
-            )
             stores.cache.savePaired(CollabTestSupport.pairedNode())
             stores.settings.saveApiKey("sk-demo-local-only")
             stores.settings.saveAgentSettings(
@@ -428,7 +419,7 @@ class ScreenshotFixtureTest {
         }
         CollabTestSupport.waitFor("fixture cache") {
             val state = viewModel.uiState.value
-            state.workers.isNotEmpty() && state.todo.isNotEmpty()
+            state.workers.isNotEmpty() && state.agents.isNotEmpty() && state.todo.isNotEmpty()
         }
         if (expectTimeline) {
             CollabTestSupport.waitFor("fixture timeline") {

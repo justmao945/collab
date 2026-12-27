@@ -2,8 +2,11 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func runCLI(t *testing.T, args ...string) (int, string, string) {
@@ -13,119 +16,87 @@ func runCLI(t *testing.T, args ...string) (int, string, string) {
 	return code, stdout.String(), stderr.String()
 }
 
-func TestCLIUsageAndErrors(t *testing.T) {
-	tests := []struct {
-		name     string
-		args     []string
-		wantCode int
-		wantOut  []string
-		wantErr  []string
+func TestCLIUsageErrorsAndRemovedFlags(t *testing.T) {
+	cases := []struct {
+		name    string
+		args    []string
+		code    int
+		wantOut []string
+		wantErr []string
 	}{
-		{
-			name:     "no command",
-			args:     nil,
-			wantCode: 2,
-			wantErr:  []string{"command is required", "collab-node serve", "collab-node qr"},
-		},
-		{
-			name:     "legacy implicit serve rejected",
-			args:     []string{"-dataDir", "."},
-			wantCode: 2,
-			wantErr:  []string{`unknown command "-dataDir"`},
-		},
-		{
-			name:     "unknown command",
-			args:     []string{"bogus"},
-			wantCode: 2,
-			wantErr:  []string{`unknown command "bogus"`},
-		},
-		{
-			name:     "help",
-			args:     []string{"help"},
-			wantCode: 0,
-			wantOut:  []string{"Usage:", "collab-node serve", "collab-node qr"},
-		},
-		{
-			name:     "version",
-			args:     []string{"-version"},
-			wantCode: 0,
-			wantOut:  []string{"collab-node 0.1.0\n"},
-		},
-		{
-			name:     "double dash version",
-			args:     []string{"--version"},
-			wantCode: 0,
-			wantOut:  []string{"collab-node 0.1.0\n"},
-		},
-		{
-			name:     "old serve flag alias rejected",
-			args:     []string{"serve", "-data-dir", "x"},
-			wantCode: 2,
-			wantErr:  []string{"flag provided but not defined"},
-		},
-		{
-			name:     "serve extra args",
-			args:     []string{"serve", "extra"},
-			wantCode: 2,
-			wantErr:  []string{"unexpected arguments: extra"},
-		},
-		{
-			name:     "qr bad flag",
-			args:     []string{"qr", "-listen", "127.0.0.1:1"},
-			wantCode: 2,
-			wantErr:  []string{"flag provided but not defined"},
-		},
-		{
-			name:     "qr extra args",
-			args:     []string{"qr", "extra"},
-			wantCode: 2,
-			wantErr:  []string{"unexpected arguments: extra"},
-		},
-		{
-			name:     "serve help",
-			args:     []string{"serve", "-h"},
-			wantCode: 0,
-			wantErr:  []string{"Usage: collab-node serve"},
-		},
-		{
-			name:     "qr help",
-			args:     []string{"qr", "-h"},
-			wantCode: 0,
-			wantErr:  []string{"Usage: collab-node qr"},
-		},
+		{"no command", nil, 2, nil, []string{"command is required", "collab-node serve", "collab-node qr"}},
+		{"legacy implicit serve", []string{"-dataDir", "."}, 2, nil, []string{`unknown command "-dataDir"`}},
+		{"unknown command", []string{"bogus"}, 2, nil, []string{`unknown command "bogus"`}},
+		{"help", []string{"help"}, 0, []string{"Usage:", "collab-node serve", "collab-node qr"}, nil},
+		{"version", []string{"-version"}, 0, []string{"collab-node 0.1.0\n"}, nil},
+		{"double dash version", []string{"--version"}, 0, []string{"collab-node 0.1.0\n"}, nil},
+		{"serve old listen flag", []string{"serve", "-listen", "127.0.0.1:1"}, 2, nil, []string{"flag provided but not defined"}},
+		{"serve old origin flag", []string{"serve", "-publicOrigin", "http://x"}, 2, nil, []string{"flag provided but not defined"}},
+		{"serve old data-dir alias", []string{"serve", "-data-dir", "x"}, 2, nil, []string{"flag provided but not defined"}},
+		{"serve extra args", []string{"serve", "extra"}, 2, nil, []string{"unexpected arguments: extra"}},
+		{"qr old listen flag", []string{"qr", "-listen", "127.0.0.1:1"}, 2, nil, []string{"flag provided but not defined"}},
+		{"qr extra args", []string{"qr", "extra"}, 2, nil, []string{"unexpected arguments: extra"}},
+		{"serve help", []string{"serve", "-h"}, 0, nil, []string{"Usage: collab-node serve"}},
+		{"qr help", []string{"qr", "-h"}, 0, nil, []string{"Usage: collab-node qr"}},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			code, stdout, stderr := runCLI(t, tt.args...)
-			if code != tt.wantCode {
-				t.Fatalf("exit code = %d, want %d\nstdout:\n%s\nstderr:\n%s", code, tt.wantCode, stdout, stderr)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			code, out, errOut := runCLI(t, tc.args...)
+			if code != tc.code {
+				t.Fatalf("code=%d want=%d out=%s err=%s", code, tc.code, out, errOut)
 			}
-			for _, want := range tt.wantOut {
-				if !strings.Contains(stdout, want) {
-					t.Fatalf("stdout missing %q:\n%s", want, stdout)
+			for _, w := range tc.wantOut {
+				if !strings.Contains(out, w) {
+					t.Fatalf("stdout missing %q:\n%s", w, out)
 				}
 			}
-			for _, want := range tt.wantErr {
-				if !strings.Contains(stderr, want) {
-					t.Fatalf("stderr missing %q:\n%s", want, stderr)
+			for _, w := range tc.wantErr {
+				if !strings.Contains(errOut, w) {
+					t.Fatalf("stderr missing %q:\n%s", w, errOut)
 				}
 			}
 		})
 	}
 }
 
-func TestQRWithoutRunningNode(t *testing.T) {
-	dataDir := t.TempDir()
-	code, stdout, stderr := runCLI(t, "qr", "-dataDir", dataDir)
-	if code != 1 {
-		t.Fatalf("exit code = %d, want 1\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+func TestQROfflineRequiresConfigAndWritesFreshLockedPairing(t *testing.T) {
+	emptyDir := filepath.Join(t.TempDir(), "empty")
+	code, out, errOut := runCLI(t, "qr", "-dataDir", emptyDir)
+	if code != 1 || out != "" || !strings.Contains(errOut, "config.json") {
+		t.Fatalf("qr without config = code=%d out=%q err=%q", code, out, errOut)
 	}
-	if stdout != "" {
-		t.Fatalf("qr without running Node wrote stdout: %q", stdout)
+
+	base := t.TempDir()
+	project := writeTestProject(t, base)
+	dataDir := filepath.Join(base, "data")
+	writeTestConfigFile(t, dataDir, project, "127.0.0.1:7443", nil)
+	code, out, errOut = runCLI(t, "qr", "-dataDir", dataDir)
+	if code != 0 || errOut != "" {
+		t.Fatalf("offline qr = code=%d out=%s err=%s", code, out, errOut)
 	}
-	for _, want := range []string{"collab-node qr:", "not running", "collab-node serve"} {
-		if !strings.Contains(stderr, want) {
-			t.Fatalf("stderr missing %q:\n%s", want, stderr)
+	for _, want := range []string{"Scan this QR with the Collab Android app on the same LAN.", "Pairing QR expires", "█"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("qr output missing %q:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, "Press Enter") {
+		t.Fatalf("qr output advertised refresh input:\n%s", out)
+	}
+	info, err := os.Stat(filepath.Join(dataDir, "pairing.json"))
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("pairing.json stat=%v err=%v", info, err)
+	}
+	rawBefore, _ := os.ReadFile(filepath.Join(dataDir, "pairing.json"))
+	if strings.Contains(string(rawBefore), "code\":\"") && strings.Contains(string(rawBefore), "used\":false") == false {
+		t.Fatalf("unexpected pairing file: %s", rawBefore)
+	}
+	time.Sleep(5 * time.Millisecond)
+	code, out2, errOut := runCLI(t, "qr", "-dataDir", dataDir)
+	if code != 0 || errOut != "" || out2 == out {
+		t.Fatalf("second qr did not produce fresh output: code=%d err=%s", code, errOut)
+	}
+	rawAfter, _ := os.ReadFile(filepath.Join(dataDir, "pairing.json"))
+	if string(rawBefore) == string(rawAfter) {
+		t.Fatal("fresh qr did not rewrite pairing.json")
 	}
 }

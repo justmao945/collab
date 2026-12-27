@@ -128,7 +128,7 @@ class KimiClientTest {
         assertEquals("POST", request.method)
         assertEquals("/coding/v1/chat/completions", request.path)
         assertEquals("Bearer secret-key", request.getHeader("Authorization"))
-        val body = SyncPayloadParser.json.parseToJsonElement(request.body.readUtf8()).jsonObject
+        val body = NodeJson.parseToJsonElement(request.body.readUtf8()).jsonObject
         assertEquals("k3.1-pro", body["model"]!!.jsonPrimitive.content)
         assertTrue(body["stream"]!!.jsonPrimitive.booleanOrNull == true)
         assertTrue(body["stream_options"]!!.jsonObject["include_usage"]!!.jsonPrimitive.booleanOrNull == true)
@@ -207,7 +207,7 @@ class KimiClientTest {
         assertEquals("Bearer oc-key", request.getHeader("Authorization"))
         assertEquals(ProviderCatalog.USER_AGENT, request.getHeader("User-Agent"))
         assertEquals("session-1", request.getHeader("x-opencode-session"))
-        val body = SyncPayloadParser.json.parseToJsonElement(request.body.readUtf8()).jsonObject
+        val body = NodeJson.parseToJsonElement(request.body.readUtf8()).jsonObject
         assertEquals(ProviderCatalog.OPENCODE_GO_MODEL, body["model"]!!.jsonPrimitive.content)
         assertEquals("high", body["reasoning_effort"]!!.jsonPrimitive.content)
         assertFalse("DeepSeek gateway rejects tool_choice", body.containsKey("tool_choice"))
@@ -385,7 +385,7 @@ class KimiClientTest {
             ),
         )
         val search = webAccess().search("key-1", "  android compose  ", 4, needContent = true)
-        val results = SyncPayloadParser.json.parseToJsonElement(search).jsonObject["search_results"]!!.jsonArray
+        val results = NodeJson.parseToJsonElement(search).jsonObject["search_results"]!!.jsonArray
         assertEquals(1, results.size)
         assertEquals("Compose", results[0].jsonObject["title"]!!.jsonPrimitive.content)
         val searchRequest = server.takeRequest()
@@ -394,7 +394,7 @@ class KimiClientTest {
         assertEquals("Bearer key-1", searchRequest.getHeader("Authorization"))
         assertEquals("application/json", searchRequest.getHeader("Accept"))
         assertTrue(searchRequest.getHeader("Content-Type")!!.startsWith("application/json"))
-        val searchBody = SyncPayloadParser.json.parseToJsonElement(searchRequest.body.readUtf8()).jsonObject
+        val searchBody = NodeJson.parseToJsonElement(searchRequest.body.readUtf8()).jsonObject
         assertEquals("android compose", searchBody["text_query"]!!.jsonPrimitive.content)
         assertEquals("context", searchBody["search_mode"]!!.jsonPrimitive.content)
         assertEquals(4, searchBody["links_num"]!!.jsonPrimitive.intOrNull)
@@ -404,7 +404,7 @@ class KimiClientTest {
         server.enqueue(MockResponse().setBody("""{"search_results":[]}"""))
         val links = webAccess().search("key-1", "links only", 6, needContent = false)
         assertTrue(links.contains("search_results"))
-        val linksBody = SyncPayloadParser.json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        val linksBody = NodeJson.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
         assertEquals("links", linksBody["search_mode"]!!.jsonPrimitive.content)
         assertEquals(6, linksBody["links_num"]!!.jsonPrimitive.intOrNull)
 
@@ -416,7 +416,7 @@ class KimiClientTest {
         assertEquals("/coding/v1/fetch", fetchRequest.path)
         assertEquals("Bearer key-1", fetchRequest.getHeader("Authorization"))
         assertEquals("text/markdown", fetchRequest.getHeader("Accept"))
-        val fetchBody = SyncPayloadParser.json.parseToJsonElement(fetchRequest.body.readUtf8()).jsonObject
+        val fetchBody = NodeJson.parseToJsonElement(fetchRequest.body.readUtf8()).jsonObject
         assertEquals("https://example.com/page", fetchBody["url"]!!.jsonPrimitive.content)
 
         val before = server.requestCount
@@ -456,7 +456,7 @@ class KimiClientTest {
                 """{"search_results":[{"title":"one","url":"u1"},{"title":"two","url":"u2"},{"title":"three","url":"u3"}]}""",
             ),
         )
-        val capped = SyncPayloadParser.json.parseToJsonElement(
+        val capped = NodeJson.parseToJsonElement(
             webAccess().search("k", "q", 2, false),
         ).jsonObject["search_results"]!!.jsonArray
         assertEquals(2, capped.size)
@@ -470,7 +470,7 @@ class KimiClientTest {
             MockResponse().setBody("""{"search_results":[{"title":"big","content":"$huge"}]}"""),
         )
         val result = webAccess().search("k", "q", 1, false)
-        val obj = SyncPayloadParser.json.parseToJsonElement(result).jsonObject
+        val obj = NodeJson.parseToJsonElement(result).jsonObject
         assertTrue(obj["truncated"]!!.jsonPrimitive.booleanOrNull == true)
         assertTrue(obj["content"]!!.jsonPrimitive.content.length <= MAX_TOOL_RESULT_CHARS)
     }
@@ -484,7 +484,7 @@ class KimiClientTest {
         val request = server.takeRequest()
         assertEquals("/coding/v1/chat/completions", request.path)
         assertEquals("Bearer probe-key", request.getHeader("Authorization"))
-        val body = SyncPayloadParser.json.parseToJsonElement(request.body.readUtf8()).jsonObject
+        val body = NodeJson.parseToJsonElement(request.body.readUtf8()).jsonObject
         assertEquals("k3.1-pro", body["model"]!!.jsonPrimitive.content)
         assertNotNull(body["messages"])
 

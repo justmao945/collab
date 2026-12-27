@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -26,8 +27,11 @@ func requestHash(v any) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// beginIdempotent inserts a pending request record or replays a completed
-// response. It writes the HTTP response and returns false when handled.
+func errorResponseBody(code, message string) []byte {
+	b, _ := json.Marshal(map[string]any{"error": map[string]string{"code": code, "message": message}})
+	return b
+}
+
 func (s *Node) replayExistingIdempotent(w http.ResponseWriter, action, requestID string, body any) bool {
 	hash := requestHash(body)
 	rec, err := s.st.GetIdempotency(requestID)
@@ -50,11 +54,11 @@ func (s *Node) replayExistingIdempotent(w http.ResponseWriter, action, requestID
 	return true
 }
 
-func (s *Node) beginIdempotent(w http.ResponseWriter, action, requestID string, body any) bool {
+func (s *Node) beginIdempotent(w http.ResponseWriter, action, requestID string, body any, ownerID string) bool {
 	hash := requestHash(body)
-	rec, exists, err := s.st.BeginIdempotency(requestID, action, hash)
+	rec, exists, err := s.st.BeginIdempotency(requestID, action, hash, ownerID)
 	if err != nil {
-		writeError(w, 500, "internal_error", "failed to record request idempotency")
+		writeError(w, 500, "internal_error", "failed to reserve request idempotency")
 		return false
 	}
 	if !exists {
@@ -72,27 +76,22 @@ func (s *Node) beginIdempotent(w http.ResponseWriter, action, requestID string, 
 	return false
 }
 
-func errorResponseBody(code, message string) []byte {
-	b, _ := json.Marshal(map[string]any{"error": map[string]string{"code": code, "message": message}})
-	return b
-}
-
-func (s *Node) finishIdempotent(w http.ResponseWriter, requestID string, status int, v any) {
+func (s *Node) finishIdempotent(w http.ResponseWriter, ownerID, requestID string, status int, v any) {
 	body, err := json.Marshal(v)
 	if err != nil {
 		body = errorResponseBody("internal_error", "failed to encode response")
 		status = 500
 	}
-	if err := s.st.CompleteIdempotency(requestID, status, body); err != nil {
-		s.log("error", "idempotency", "complete request: "+err.Error())
+	if err := s.st.CompleteIdempotency(ownerID, requestID, status, body); err != nil {
+		s.log("error", "idempotency", "complete request failed")
 	}
 	writeRawJSON(w, status, body)
 }
 
-func (s *Node) finishIdempotentError(w http.ResponseWriter, requestID string, status int, code, message string) {
+func (s *Node) finishIdempotentError(w http.ResponseWriter, ownerID, requestID string, status int, code, message string) {
 	body := errorResponseBody(code, redactString(message))
-	if err := s.st.CompleteIdempotency(requestID, status, body); err != nil {
-		s.log("error", "idempotency", "complete request error: "+err.Error())
+	if err := s.st.CompleteIdempotency(ownerID, requestID, status, body); err != nil {
+		s.log("error", "idempotency", "complete request error failed")
 	}
 	writeRawJSON(w, status, body)
 }
@@ -103,12 +102,10 @@ func (s *Node) writeWorkerError(w http.ResponseWriter, err error) {
 }
 
 type createWorkerRequest struct {
-	RequestID  string  `json:"requestId"`
-	ProjectID  string  `json:"projectId"`
-	ProfileID  string  `json:"profileId"`
-	ModelAlias *string `json:"modelAlias"`
-	Effort     *string `json:"effort"`
-	Brief      string  `json:"brief"`
+	RequestID string `json:"requestId"`
+	ProjectID string `json:"projectId"`
+	ProfileID string `json:"profileId"`
+	Brief     string `json:"brief"`
 }
 
 func deriveWorkerName(brief, fallback string) string {
@@ -124,46 +121,43 @@ func deriveWorkerName(brief, fallback string) string {
 	return "worker"
 }
 
-// resolveWorkerEffort applies the effective effort precedence:
-// explicit Worker request > Profile effort > Model catalog defaultEffort.
-// An empty result means every source was blank, so only then may the provider
-// runtime apply its own default. A non-empty result is validated against the
-// selected Model's configurable efforts before it is snapshotted.
-func resolveWorkerEffort(requested *string, profileEffort string, mc config.ModelConfig) (string, bool) {
-	effort := ""
-	if requested != nil {
-		effort = strings.TrimSpace(*requested)
+func (s *Node) handleListWorkers(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit := 100
+	if v := strings.TrimSpace(q.Get("limit")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 200 {
+			writeError(w, 400, "invalid_request", "limit must be 1-200")
+			return
+		}
+		limit = n
 	}
-	if effort == "" {
-		effort = strings.TrimSpace(profileEffort)
-	}
-	if effort == "" {
-		effort = strings.TrimSpace(mc.DefaultEffort)
-	}
-	if effort == "" {
-		return "", true
-	}
-	if len(mc.Efforts) == 0 {
-		return "", false
-	}
-	for _, allowed := range mc.Efforts {
-		if allowed == effort {
-			return effort, true
+	activeOnly := false
+	if v := strings.TrimSpace(q.Get("active")); v != "" {
+		switch strings.ToLower(v) {
+		case "1", "true":
+			activeOnly = true
+		case "0", "false":
+			activeOnly = false
+		default:
+			writeError(w, 400, "invalid_request", "active must be true or false")
+			return
 		}
 	}
-	return "", false
-}
-
-func (s *Node) handleListWorkers(w http.ResponseWriter, r *http.Request) {
-	workers, err := s.st.ListWorkers()
+	after := strings.TrimSpace(q.Get("after"))
+	summaries, next, err := s.st.ListWorkerSummaries(activeOnly, after, limit)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, 400, "invalid_request", "invalid after cursor")
+		return
+	}
 	if err != nil {
 		writeError(w, 500, "internal_error", "failed to list workers")
 		return
 	}
-	if workers == nil {
-		workers = []model.Worker{}
+	if summaries == nil {
+		summaries = []model.WorkerSummary{}
 	}
-	writeJSON(w, 200, map[string]any{"workers": workers})
+	writeJSON(w, 200, map[string]any{"workers": summaries, "nextCursor": next})
 }
 
 func (s *Node) handleGetWorker(w http.ResponseWriter, r *http.Request, id string) {
@@ -176,13 +170,12 @@ func (s *Node) handleGetWorker(w http.ResponseWriter, r *http.Request, id string
 		writeError(w, 500, "internal_error", "failed to load worker")
 		return
 	}
-	model.NormalizeWorker(&rec.Worker)
-	writeJSON(w, 200, rec.Worker)
+	writeJSON(w, 200, rec.Summary(time.Now().UTC()))
 }
 
 func (s *Node) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 	var req createWorkerRequest
-	if err := decodeBody(r, &req, s.maxRequestBytes()); err != nil {
+	if err := decodeStrict(r, &req, s.maxRequestBytes()); err != nil {
 		status, code, msg := decodeErrorStatus(err)
 		writeError(w, status, code, msg)
 		return
@@ -210,11 +203,9 @@ func (s *Node) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 
 	s.createMu.Lock()
 	defer s.createMu.Unlock()
-
 	if s.replayExistingIdempotent(w, "worker.create", req.RequestID, req) {
 		return
 	}
-
 	project, err := s.st.GetProject(req.ProjectID)
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, 404, "project_not_found", "project not found")
@@ -224,109 +215,75 @@ func (s *Node) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "internal_error", "failed to load project")
 		return
 	}
-	profile, err := s.st.GetProfile(req.ProfileID)
-	if errors.Is(err, store.ErrNotFound) {
+	profileDef, ok := config.LookupAgent(req.ProfileID)
+	if !ok {
 		writeError(w, 404, "profile_not_found", "profile not found")
 		return
 	}
-	if err != nil {
-		writeError(w, 500, "internal_error", "failed to load profile")
+	spec, ok := provider.Lookup(profileDef.Provider, profileDef.ModelID)
+	if !ok {
+		writeError(w, 500, "internal_error", "built-in agent model is not supported")
 		return
 	}
-	if profile.Archived {
-		writeError(w, 409, "profile_archived", "profile is archived")
+	if _, ok := s.st.ProviderKey(profileDef.Provider); !ok {
+		writeError(w, 409, "provider_not_configured", "selected provider key is not configured")
 		return
 	}
-	modelAlias := profile.ModelAlias
-	if req.ModelAlias != nil && strings.TrimSpace(*req.ModelAlias) != "" {
-		modelAlias = strings.TrimSpace(*req.ModelAlias)
-	}
-	mc, err := s.st.GetModel(modelAlias)
-	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, 400, "invalid_model", "modelAlias is not in the catalog")
-		return
-	}
-	if err != nil {
-		writeError(w, 500, "internal_error", "failed to load model")
-		return
-	}
-	effort, effortOK := resolveWorkerEffort(req.Effort, profile.Effort, mc)
-	if !effortOK {
-		writeError(w, 400, "invalid_effort", "effort is not supported by the selected model")
-		return
-	}
-	projectActive, err := s.st.CountActiveWorkers(req.ProjectID)
+	active, err := s.st.CountActiveWorkers("")
 	if err != nil {
 		writeError(w, 500, "internal_error", "failed to count active workers")
 		return
 	}
-	if projectActive >= project.MaxWorkers {
-		writeError(w, 409, "worker_limit_reached", "project active worker limit reached")
-		return
-	}
-	globalActive, err := s.st.CountActiveWorkers("")
-	if err != nil {
-		writeError(w, 500, "internal_error", "failed to count active workers")
-		return
-	}
-	if globalActive >= s.limits().MaxActiveWorkers {
+	if active >= s.limits().MaxActiveWorkers {
 		writeError(w, 409, "worker_limit_reached", "global active worker limit reached")
 		return
 	}
-
-	// Idempotency check happens after validation and under createMu so duplicate
-	// concurrent creates serialize and replay the stored response.
-	if !s.beginIdempotent(w, "worker.create", req.RequestID, req) {
+	if !s.beginIdempotent(w, "worker.create", req.RequestID, req, "") {
 		return
 	}
-
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	workerID := idgen.UUID()
-	contextWindow := 0
-	if spec, ok := provider.Lookup(mc.Provider, mc.ModelID); ok {
-		contextWindow = spec.ContextWindow
-	}
 	rec := model.WorkerRecord{
 		Worker: model.Worker{
-			ID:              workerID,
-			ProjectID:       req.ProjectID,
-			ProfileID:       profile.ID,
-			ProfileRevision: profile.Revision,
-			Name:            deriveWorkerName(req.Brief, profile.Name),
-			ModelAlias:      modelAlias,
-			ModelName:       mc.Name,
-			Effort:          effort,
+			ID:              idgen.UUID(),
+			ProjectID:       project.ID,
+			ProfileID:       profileDef.ID,
+			ProfileRevision: profileDef.Revision,
+			Name:            deriveWorkerName(req.Brief, profileDef.Name),
+			ModelAlias:      profileDef.ModelAlias,
+			ModelName:       profileDef.ModelName,
+			Effort:          profileDef.Effort,
 			Brief:           req.Brief,
 			Status:          "queued",
-			CurrentActivity: "",
 			Turn:            0,
 			CreatedAt:       now,
 			UpdatedAt:       now,
-			ContextWindow:   contextWindow,
-			Result:          "",
-			Error:           "",
+			ContextWindow:   spec.ContextWindow,
 			ChangedPaths:    []string{},
 			TestEvidence:    []string{},
 		},
-		ProfilePrompt: profile.Prompt,
+		ProjectName:   project.Name(),
+		ProjectRoot:   project.Root,
+		ProfileName:   profileDef.Name,
+		ProfilePrompt: profileDef.Prompt,
 		SessionID:     idgen.UUID(),
-		Provider:      mc.Provider,
-		ModelID:       mc.ModelID,
+		Provider:      profileDef.Provider,
+		ModelID:       profileDef.ModelID,
 	}
-	response, err := json.Marshal(rec.Worker)
+	response, err := json.Marshal(rec.Summary(time.Now().UTC()))
 	if err != nil {
 		_ = s.st.DeleteIdempotency(req.RequestID)
 		writeError(w, 500, "internal_error", "failed to encode worker")
 		return
 	}
-	if _, err := s.st.CreateWorkerIdempotent(&rec, req.RequestID, 201, response); err != nil {
+	if err := s.st.CreateWorkerIdempotent(&rec, req.RequestID, 201, response); err != nil {
 		_ = s.st.DeleteIdempotency(req.RequestID)
+		s.log("error", "worker", "create task failed")
 		writeError(w, 500, "internal_error", "failed to create worker")
 		return
 	}
 	s.supervisor.Start(rec.ID)
 	writeRawJSON(w, 201, response)
-	s.log("info", "worker", fmt.Sprintf("%s created project=%s profile=%s model=%s effort=%s", rec.ID, rec.ProjectID, rec.ProfileID, rec.ModelAlias, rec.Effort))
+	s.log("info", "worker", fmt.Sprintf("%s created project=%s profile=%s", rec.ID, rec.ProjectID, rec.ProfileID))
 }
 
 type steerRequest struct {
@@ -338,7 +295,7 @@ type abortRequest struct {
 	RequestID string `json:"requestId"`
 }
 
-func (s *Node) validateMutationRequestID(id string) (string, bool) {
+func validateMutationRequestID(id string) (string, bool) {
 	id = strings.TrimSpace(id)
 	if id == "" || utf8.RuneCountInString(id) > 200 {
 		return "", false
@@ -346,20 +303,21 @@ func (s *Node) validateMutationRequestID(id string) (string, bool) {
 	return id, true
 }
 
-func (s *Node) handleSteerWorker(w http.ResponseWriter, r *http.Request, id string, dev model.Device) {
+func (s *Node) handleSteerWorker(w http.ResponseWriter, r *http.Request, id string) {
 	var req steerRequest
-	if err := decodeBody(r, &req, s.maxRequestBytes()); err != nil {
+	if err := decodeStrict(r, &req, s.maxRequestBytes()); err != nil {
 		status, code, msg := decodeErrorStatus(err)
 		writeError(w, status, code, msg)
 		return
 	}
-	rid, ok := s.validateMutationRequestID(req.RequestID)
+	rid, ok := validateMutationRequestID(req.RequestID)
 	if !ok {
 		writeError(w, 400, "invalid_request", "requestId is required (max 200 characters)")
 		return
 	}
 	req.RequestID = rid
-	if strings.TrimSpace(req.Message) == "" {
+	req.Message = strings.TrimSpace(req.Message)
+	if req.Message == "" {
 		writeError(w, 400, "invalid_request", "message is required")
 		return
 	}
@@ -367,61 +325,61 @@ func (s *Node) handleSteerWorker(w http.ResponseWriter, r *http.Request, id stri
 		writeError(w, 413, "message_too_large", "message exceeds size limit")
 		return
 	}
-	if !s.beginIdempotent(w, "worker.steer:"+id, req.RequestID, req) {
+	if _, err := s.st.GetWorker(id); errors.Is(err, store.ErrNotFound) {
+		writeError(w, 404, "worker_not_found", "worker not found")
+		return
+	} else if err != nil {
+		writeError(w, 500, "internal_error", "failed to load worker")
 		return
 	}
-	rec, err := s.st.GetWorker(id)
-	if errors.Is(err, store.ErrNotFound) {
-		s.finishIdempotentError(w, req.RequestID, 404, "worker_not_found", "worker not found")
+	action := "worker.steer:" + id
+	if !s.beginIdempotent(w, action, req.RequestID, req, id) {
 		return
 	}
-	if err != nil {
-		s.finishIdempotentError(w, req.RequestID, 500, "internal_error", "failed to load worker")
-		return
-	}
-	_ = rec
 	_, response, err := s.supervisor.SteerIdempotent(context.Background(), id, req.RequestID, req.Message)
 	if err != nil {
 		status, code, msg := workerErrorInfo(err)
-		s.finishIdempotentError(w, req.RequestID, status, code, msg)
+		s.finishIdempotentError(w, id, req.RequestID, status, code, msg)
 		return
 	}
 	writeRawJSON(w, 200, response)
 }
 
-func (s *Node) handleAbortWorker(w http.ResponseWriter, r *http.Request, id string, dev model.Device) {
+func (s *Node) handleAbortWorker(w http.ResponseWriter, r *http.Request, id string) {
 	var req abortRequest
-	if err := decodeBody(r, &req, s.maxRequestBytes()); err != nil {
+	if err := decodeStrict(r, &req, s.maxRequestBytes()); err != nil {
 		status, code, msg := decodeErrorStatus(err)
 		writeError(w, status, code, msg)
 		return
 	}
-	rid, ok := s.validateMutationRequestID(req.RequestID)
+	rid, ok := validateMutationRequestID(req.RequestID)
 	if !ok {
 		writeError(w, 400, "invalid_request", "requestId is required (max 200 characters)")
 		return
 	}
 	req.RequestID = rid
-	if !s.beginIdempotent(w, "worker.abort:"+id, req.RequestID, req) {
+	if _, err := s.st.GetWorker(id); errors.Is(err, store.ErrNotFound) {
+		writeError(w, 404, "worker_not_found", "worker not found")
+		return
+	} else if err != nil {
+		writeError(w, 500, "internal_error", "failed to load worker")
+		return
+	}
+	action := "worker.abort:" + id
+	if !s.beginIdempotent(w, action, req.RequestID, req, id) {
+		return
+	}
+	if _, err := s.supervisor.Abort(context.Background(), id); err != nil {
+		status, code, msg := workerErrorInfo(err)
+		s.finishIdempotentError(w, id, req.RequestID, status, code, msg)
 		return
 	}
 	rec, err := s.st.GetWorker(id)
-	if errors.Is(err, store.ErrNotFound) {
-		s.finishIdempotentError(w, req.RequestID, 404, "worker_not_found", "worker not found")
-		return
-	}
 	if err != nil {
-		s.finishIdempotentError(w, req.RequestID, 500, "internal_error", "failed to load worker")
+		s.finishIdempotentError(w, id, req.RequestID, 500, "internal_error", "failed to load worker")
 		return
 	}
-	_ = rec
-	worker, err := s.supervisor.Abort(context.Background(), id)
-	if err != nil {
-		status, code, msg := workerErrorInfo(err)
-		s.finishIdempotentError(w, req.RequestID, status, code, msg)
-		return
-	}
-	s.finishIdempotent(w, req.RequestID, 200, worker)
+	s.finishIdempotent(w, id, req.RequestID, 200, rec.Summary(time.Now().UTC()))
 }
 
 func workerErrorInfo(err error) (int, string, string) {
@@ -430,6 +388,8 @@ func workerErrorInfo(err error) (int, string, string) {
 		return 409, "worker_not_running", "worker is not running"
 	case errors.Is(err, store.ErrNotFound):
 		return 404, "worker_not_found", "worker not found"
+	case errors.Is(err, store.ErrRequestConflict):
+		return 409, "request_id_conflict", "requestId was already used for a different request"
 	default:
 		return 500, "internal_error", "worker operation failed"
 	}

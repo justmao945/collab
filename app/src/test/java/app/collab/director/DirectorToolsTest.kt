@@ -12,15 +12,17 @@ import app.collab.InlineTestRunner
 import app.collab.data.ChatStore
 import app.collab.data.SettingsStore
 import app.collab.data.TodoStore
+import app.collab.data.WorkerSummaryStore
 import app.collab.model.AgentSettings
-import app.collab.model.ChildProfile
 import app.collab.model.ModelCompletion
 import app.collab.model.ModelDelta
 import app.collab.model.ModelToolCall
+import app.collab.model.NodeAgent
 import app.collab.model.PairedNode
 import app.collab.model.ProjectInfo
 import app.collab.model.ToolSpec
-import app.collab.model.WorkerSnapshot
+import app.collab.model.WorkerCreateRequest
+import app.collab.model.WorkerSummary
 import app.collab.net.DirectorGateway
 import app.collab.provider.ProviderCatalog
 import app.collab.storage.JvmAesGcmCipher
@@ -52,6 +54,7 @@ class DirectorToolsTest {
     private lateinit var timelineDao: FakeTimelineDao
     private lateinit var nodeData: FakeNodeDataStore
     private lateinit var nodeGateway: FakeNodeGateway
+    private lateinit var workers: WorkerSummaryStore
     private lateinit var kimiGateway: FakeKimiGateway
     private lateinit var chatStore: ChatStore
     private lateinit var settingsStore: SettingsStore
@@ -67,6 +70,7 @@ class DirectorToolsTest {
         timelineDao = FakeTimelineDao()
         nodeData = FakeNodeDataStore(
             paired = PairedNode(
+                nodeId = "node-1",
                 origin = "http://collab.example:7443",
                 nodeName = "Test",
                 deviceId = "device-1",
@@ -89,10 +93,12 @@ class DirectorToolsTest {
             SecretBox(JvmAesGcmCipher(keyGen.generateKey())),
         )
         cancelConfirmation = TaskCancelConfirmationCoordinator()
+        workers = WorkerSummaryStore()
         tools = DirectorTools(
             todos = TodoStore(todoDao, clock = { now }),
             settings = settingsStore,
             cache = nodeData,
+            workers = workers,
             gateway = nodeGateway,
             directorGateway = kimiGateway,
             chat = chatStore,
@@ -105,7 +111,7 @@ class DirectorToolsTest {
     fun allowlistSpecsContainOnlyNativeSafeToolsAndRejectUnknownTools() = runTest {
         val names = tools.specs().map { it.name }
         assertEquals(tools.toolNames, names.toSet())
-        assertEquals(11, names.size)
+        assertEquals(10, names.size)
         assertEquals(
             setOf(
                 "todo",
@@ -116,12 +122,12 @@ class DirectorToolsTest {
                 "worker_profile_list",
                 "delegate_task",
                 "task_status",
-                "task_result",
                 "task_steer",
                 "task_cancel",
             ),
             names.toSet(),
         )
+        assertFalse("task_result was removed with output contract", "task_result" in names)
         for (forbidden in listOf(
             "bash", "shell", "eval", "exec", "read_file", "write_file", "device", "camera",
             "document_list", "document_read", "document_write", "document_edit",
@@ -270,27 +276,51 @@ class DirectorToolsTest {
 
     @Test
     fun nodeToolsValidateArgumentsAndDelegateTaskReusesPersistentRequestId() = runTest {
-        nodeGateway.projects = listOf(ProjectInfo("p1", "App"))
-        nodeGateway.profiles = listOf(
-            ChildProfile(id = "prof-1", name = "Builder", modelAlias = "kimi"),
-        )
-        nodeGateway.workers = listOf(
-            WorkerSnapshot(
-                id = "w1",
-                projectId = "p1",
-                profileId = "prof-1",
+        nodeGateway.projects = listOf(ProjectInfo("p1", "App", "/work", 2))
+        nodeGateway.agents = listOf(
+            NodeAgent(
+                id = "prof-1",
                 name = "Builder",
-                brief = "Build the app",
-                status = "idle",
-                result = "All green",
-                changedPaths = listOf("a.kt"),
-                testEvidence = listOf("unit"),
+                description = "Writes code",
+                provider = "kimi",
+                modelAlias = "kimi",
+                modelName = "Kimi",
+                modelId = "k3",
+                effort = "high",
+                revision = 4,
             ),
         )
+        val idleWorker = WorkerSummary(
+            id = "w1",
+            name = "Builder",
+            projectId = "p1",
+            projectName = "App",
+            profileId = "prof-1",
+            profileName = "Builder",
+            modelAlias = "kimi",
+            modelName = "Kimi",
+            effort = "high",
+            status = "idle",
+            turn = 2,
+            elapsedMs = 3000,
+            usage = app.collab.model.WorkerUsage(
+                contextTokens = 1000,
+                contextWindow = 100000,
+                requests = 2,
+                inputTokens = 800,
+                outputTokens = 100,
+            ),
+            counts = app.collab.model.WorkerCounts(changedFiles = 2, testEvidence = 1),
+        )
+        nodeGateway.workers = listOf(idleWorker)
+        workers.replaceAuthoritative(listOf(idleWorker))
 
         val projects = tools.execute(ModelToolCall("p1", "project_list", "{}"), "assistant:1")
-        assertEquals("App", parseObject(projects)["projects"]!!.jsonArray[0].jsonObject["name"]!!.jsonPrimitive.content)
-        assertEquals(listOf(ProjectInfo("p1", "App")), nodeData.projects)
+        val projectJson = parseObject(projects)["projects"]!!.jsonArray[0].jsonObject
+        assertEquals("App", projectJson["name"]!!.jsonPrimitive.content)
+        assertEquals("/work", projectJson["root"]!!.jsonPrimitive.content)
+        assertEquals(2, projectJson["activeWorkers"]!!.jsonPrimitive.intOrNull)
+        assertEquals(listOf(ProjectInfo("p1", "App", "/work", 2)), nodeData.projects)
 
         val read = tools.execute(
             ModelToolCall(
@@ -304,13 +334,15 @@ class DirectorToolsTest {
         assertEquals("readProject:p1:README.md:5:2000", nodeGateway.calls.last())
 
         val profiles = tools.execute(ModelToolCall("p3", "worker_profile_list", "{}"), "assistant:1")
-        assertEquals(1, parseObject(profiles)["profiles"]!!.jsonArray.size)
-        assertEquals("Builder", nodeData.profiles.single().name)
+        val profileJson = parseObject(profiles)["profiles"]!!.jsonArray.single().jsonObject
+        assertEquals("Builder", profileJson["name"]!!.jsonPrimitive.content)
+        assertEquals("k3", profileJson["modelId"]!!.jsonPrimitive.content)
+        assertEquals("prof-1", nodeData.agents.single().id)
 
         val delegateCall = ModelToolCall(
             "call_delegate",
             "delegate_task",
-            """{"projectId":"p1","profileId":"prof-1","modelAlias":"kimi","effort":"high","brief":"Build the app"}""",
+            """{"projectId":"p1","profileId":"prof-1","brief":"Build the app"}""",
         )
         val missingProject = tools.execute(
             ModelToolCall(
@@ -338,25 +370,32 @@ class DirectorToolsTest {
         assertEquals(firstWorker["id"], secondWorker["id"])
         val createCalls = nodeGateway.calls.filter { it.startsWith("createWorker:") }
         assertEquals(2, createCalls.size)
-        val firstRequestId = firstWorker["id"]!!.jsonPrimitive.content
-        assertNotNull(firstRequestId)
         val requestIdFromCall = createCalls[0].split(":")[1]
         val requestIdFromSecondCall = createCalls[1].split(":")[1]
         assertEquals("Retrying the same tool call must reuse the persisted requestId", requestIdFromCall, requestIdFromSecondCall)
-        assertEquals(requestIdFromCall, requestIdFromSecondCall)
-        assertEquals(1, nodeData.workers.count { it.id == firstWorker["id"]!!.jsonPrimitive.content })
+        val createRequest = nodeGateway.workerCreateRequests.last()
+        assertEquals(WorkerCreateRequest(requestIdFromCall, "p1", "prof-1", "Build the app"), createRequest)
+        val delegated = workers.get(firstWorker["id"]!!.jsonPrimitive.content)
+        assertNotNull(delegated)
+        assertTrue(
+            "create/mutation must track its active worker id",
+            nodeData.trackedActiveWorkers?.workerIds?.contains(firstWorker["id"]!!.jsonPrimitive.content) == true,
+        )
+        assertEquals(1, workers.snapshot().count { it.id == firstWorker["id"]!!.jsonPrimitive.content })
         val card = timelineDao.getById(ChatStore.workerCardId(firstWorker["id"]!!.jsonPrimitive.content))
         assertNotNull("delegate_task creates a quiet task card", card)
         assertEquals("task", card!!.role)
+        assertEquals("", card.content)
 
         val status = tools.execute(ModelToolCall("t1", "task_status", """{"workerId":"w1"}"""), "assistant:1")
-        assertEquals("w1", parseObject(status)["id"]!!.jsonPrimitive.content)
-        val result = tools.execute(ModelToolCall("t2", "task_result", """{"workerId":"w1"}"""), "assistant:1")
-        val resultObj = parseObject(result)
-        assertEquals("All green", resultObj["result"]!!.jsonPrimitive.content)
-        assertEquals("a.kt", resultObj["changedPaths"]!!.jsonArray[0].jsonPrimitive.content)
-        assertEquals("unit", resultObj["testEvidence"]!!.jsonArray[0].jsonPrimitive.content)
-        assertEquals("", resultObj["error"]!!.jsonPrimitive.content)
+        val statusObj = parseObject(status)
+        assertEquals("w1", statusObj["id"]!!.jsonPrimitive.content)
+        assertEquals("idle", statusObj["status"]!!.jsonPrimitive.content)
+        assertEquals(2, statusObj["counts"]!!.jsonObject["changedFiles"]!!.jsonPrimitive.intOrNull)
+        assertFalse("summary-only response has no result", statusObj.containsKey("result"))
+        assertFalse("summary-only response has no brief", statusObj.containsKey("brief"))
+        val removedResult = tools.execute(ModelToolCall("t2", "task_result", """{"workerId":"w1"}"""), "assistant:1")
+        assertEquals("unknown_tool", errorCode(removedResult))
 
         val steerCall = ModelToolCall("t3", "task_steer", """{"workerId":"w1","message":"Focus on tests"}""")
         tools.execute(steerCall, "assistant:prompt-1:2")
@@ -368,6 +407,8 @@ class DirectorToolsTest {
         val steerRequestIds = nodeGateway.calls.filter { it.startsWith("steerWorker:") }.map { it.split(":")[2] }
         assertEquals(steerRequestIds[0], steerRequestIds[1])
         assertTrue(steerRequestIds[0] != steerRequestIds[2])
+        // Stale mutation result never overwrites newer summary state.
+        assertEquals("idle", workers.get("w1")?.status)
 
         // Model-supplied booleans cannot bypass the confirmation dialog.
         val cancelCall = ModelToolCall("t5", "task_cancel", """{"workerId":"w1","confirm":true}""")
@@ -375,11 +416,10 @@ class DirectorToolsTest {
         val firstRequest = awaitPending(cancelConfirmation)
         assertEquals("w1", firstRequest.workerId)
         assertEquals("Builder", firstRequest.workerName)
-        assertEquals("Build the app", firstRequest.workerBrief)
         assertTrue("abort must not run before confirmation", nodeGateway.calls.none { it.startsWith("abortWorker:") })
         assertTrue(cancelConfirmation.confirm(firstRequest.id))
-        // Cache returned is authoritative (never overwritten by a mutation HTTP snapshot).
         assertEquals("w1", parseObject(firstCancel.await())["id"]!!.jsonPrimitive.content)
+        assertEquals("idle", workers.get("w1")?.status)
 
         val secondCancel = async { tools.execute(cancelCall, "assistant:prompt-1:3") }
         val secondRequest = awaitPending(cancelConfirmation)
@@ -389,7 +429,6 @@ class DirectorToolsTest {
         assertEquals(2, cancelCalls.size)
         assertEquals(cancelCalls[0].split(":")[2], cancelCalls[1].split(":")[2])
 
-        // Declining returns a tool result with no abort side effect.
         val declineCountBefore = nodeGateway.calls.count { it.startsWith("abortWorker:") }
         val declinedJob = async {
             tools.execute(
@@ -403,7 +442,6 @@ class DirectorToolsTest {
         assertEquals(declineCountBefore, nodeGateway.calls.count { it.startsWith("abortWorker:") })
         assertEquals(null, cancelConfirmation.pending.value)
 
-        // Cancelling the waiting tool coroutine leaves no abort side effect and clears the dialog.
         val cancelScopeCall = launch {
             runCatching {
                 tools.execute(ModelToolCall("t7", "task_cancel", """{"workerId":"w1"}"""), "assistant:prompt-1:3")
@@ -418,33 +456,24 @@ class DirectorToolsTest {
     }
 
     @Test
-    fun staleMutationResponsesNeverOverwriteNewerCachedWorkerAndTriggerCatchUp() = runTest {
-        val idle = WorkerSnapshot(
+    fun staleMutationResponsesNeverOverwriteNewerSummaryAndTriggerCatchUp() = runTest {
+        val idle = WorkerSummary(
             id = "w1",
+            name = "Builder",
             projectId = "p1",
             profileId = "prof-1",
-            name = "Builder",
-            brief = "Build it",
             status = "idle",
             turn = 1,
             createdAt = 1000,
             updatedAt = 2000,
-            result = "All green",
+            elapsedMs = 3000,
+            counts = app.collab.model.WorkerCounts(changedFiles = 1, testEvidence = 1),
         )
-        nodeData.workers += idle
+        workers.replaceAuthoritative(listOf(idle))
+        var catchUps = 0
+        workers.requestCatchUpCallback = { catchUps++ }
         nodeGateway.workers = listOf(idle)
-        // Delayed/idempotent mutation response replays a stale queued snapshot for the same worker.
-        val staleQueued = WorkerSnapshot(
-            id = "w1",
-            projectId = "p1",
-            profileId = "prof-1",
-            name = "Builder",
-            brief = "Build it",
-            status = "queued",
-            turn = 0,
-            createdAt = 1000,
-            updatedAt = 1000,
-        )
+        val staleQueued = idle.copy(status = "queued", turn = 0, updatedAt = 1000, elapsedMs = 0)
         nodeGateway.createWorkerHandler = { staleQueued }
         nodeGateway.steerHandler = { _, _, _ -> staleQueued }
         nodeGateway.abortHandler = { _, _ -> staleQueued }
@@ -459,17 +488,17 @@ class DirectorToolsTest {
             "assistant:1",
         )
         assertEquals("idle", parseObject(delegate)["status"]!!.jsonPrimitive.content)
-        assertEquals("idle", nodeData.getWorker("w1")?.status)
-        assertEquals("All green", nodeData.getWorker("w1")?.result)
-        assertTrue(nodeData.catchUpRequests >= 1)
+        assertEquals("idle", workers.get("w1")?.status)
+        assertEquals(1, workers.get("w1")?.turn)
+        assertTrue(catchUps >= 1)
 
-        val beforeCatchUp = nodeData.catchUpRequests
+        val beforeCatchUp = catchUps
         val steer = tools.execute(
             ModelToolCall("t_steer", "task_steer", """{"workerId":"w1","message":"Focus"}"""),
             "assistant:1",
         )
         assertEquals("idle", parseObject(steer)["status"]!!.jsonPrimitive.content)
-        assertEquals("idle", nodeData.getWorker("w1")?.status)
+        assertEquals("idle", workers.get("w1")?.status)
 
         val cancelJob = async {
             tools.execute(
@@ -481,8 +510,8 @@ class DirectorToolsTest {
         assertTrue(cancelConfirmation.confirm(pending.id))
         val cancelled = cancelJob.await()
         assertEquals("idle", parseObject(cancelled)["status"]!!.jsonPrimitive.content)
-        assertEquals("idle", nodeData.getWorker("w1")?.status)
-        assertTrue(nodeData.catchUpRequests > beforeCatchUp)
+        assertEquals("idle", workers.get("w1")?.status)
+        assertTrue(catchUps > beforeCatchUp)
     }
 
     private suspend fun awaitPending(
@@ -513,52 +542,10 @@ class DirectorToolsTest {
     }
 
     private fun parseObject(raw: String): JsonObject =
-        app.collab.net.SyncPayloadParser.json.parseToJsonElement(raw) as JsonObject
+        app.collab.net.NodeJson.parseToJsonElement(raw) as JsonObject
 
     private fun errorCode(raw: String): String {
         val obj = parseObject(raw)
         return obj["error"]!!.jsonObject["code"]!!.jsonPrimitive.content
     }
-}
-
-private class FakeKimiGateway : DirectorGateway {
-    val searchCalls = mutableListOf<Triple<String, Int, Boolean>>()
-    val fetchCalls = mutableListOf<String>()
-    var lastKey: String? = null
-    var lastProviderId: String? = null
-    var searchResult = """{"search_results":[{"title":"Compose"}]}"""
-    var fetchResult = """{"url":"https://example.com/page","content":"page-content"}"""
-
-    override suspend fun streamChat(
-        providerId: String,
-        modelId: String,
-        apiKey: String,
-        sessionId: String,
-        messages: JsonArray,
-        tools: List<ToolSpec>,
-        reasoningEffort: String,
-        onDelta: (ModelDelta) -> Unit,
-    ): ModelCompletion = throw UnsupportedOperationException("Not used by tool tests")
-
-    override suspend fun webSearch(
-        providerId: String,
-        apiKey: String,
-        query: String,
-        count: Int,
-        needContent: Boolean,
-    ): String {
-        lastProviderId = providerId
-        lastKey = apiKey
-        searchCalls += Triple(query, count, needContent)
-        return searchResult
-    }
-
-    override suspend fun fetch(providerId: String, apiKey: String, url: String): String {
-        lastProviderId = providerId
-        lastKey = apiKey
-        fetchCalls += url
-        return fetchResult
-    }
-
-    override suspend fun testApiKey(providerId: String, apiKey: String, sessionId: String) = Unit
 }

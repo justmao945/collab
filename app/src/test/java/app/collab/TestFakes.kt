@@ -2,6 +2,7 @@ package app.collab
 
 import app.collab.data.IdempotencyStore
 import app.collab.data.NodeDataStore
+import app.collab.data.TrackedActiveWorkers
 import app.collab.db.ContextCheckpointEntity
 import app.collab.db.ContextDao
 import app.collab.db.ContextEventEntity
@@ -22,27 +23,16 @@ import app.collab.db.TimelineMessageEntity
 import app.collab.db.TodoDao
 import app.collab.db.TodoEntity
 import app.collab.db.TransactionRunner
-import app.collab.model.ChildProfile
-import app.collab.model.ModelInfo
-import app.collab.model.ModelWriteRequest
-import app.collab.model.NodeDevice
-import app.collab.model.NodeLogEntry
-import app.collab.model.NodeModel
+import app.collab.model.NodeAgent
+import app.collab.model.NodeInfo
 import app.collab.model.NodeProvider
-import app.collab.model.NodeSettings
-import app.collab.model.NodeSettingsWriteRequest
 import app.collab.model.PairedNode
-import app.collab.model.ProfileWriteRequest
-import app.collab.model.ProjectDetail
 import app.collab.model.ProjectInfo
-import app.collab.model.ProjectWriteRequest
 import app.collab.model.WorkerCreateRequest
-import app.collab.model.WorkerSnapshot
-import app.collab.net.EventSocketHandle
-import app.collab.net.EventSocketListener
+import app.collab.model.WorkerSummary
 import app.collab.net.NodeConnection
-import app.collab.net.NodeException
 import app.collab.net.NodeGateway
+import app.collab.net.WorkerPage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
@@ -226,11 +216,14 @@ class FakeNodeDataStore(
 ) : NodeDataStore {
     var paired: PairedNode? = paired
     val projects = mutableListOf<ProjectInfo>()
-    val profiles = mutableListOf<ChildProfile>()
-    val workers = mutableListOf<WorkerSnapshot>()
+    val agents = mutableListOf<NodeAgent>()
     val requestKeys = mutableListOf<Pair<String, String>>()
-    var catchUpRequests = 0
-        private set
+    var trackedActiveWorkers: TrackedActiveWorkers? = null
+
+    override suspend fun getTrackedActiveWorkers(): TrackedActiveWorkers? = trackedActiveWorkers
+    override suspend fun setTrackedActiveWorkers(value: TrackedActiveWorkers?) {
+        trackedActiveWorkers = value
+    }
 
     override suspend fun getPaired(): PairedNode? = paired
     override suspend fun requestIdForKey(key: String, kind: String): String {
@@ -241,169 +234,85 @@ class FakeNodeDataStore(
         this.projects.clear()
         this.projects += projects
     }
-    override suspend fun replaceProfiles(profiles: List<ChildProfile>) {
-        this.profiles.clear()
-        this.profiles += profiles
-    }
-    override suspend fun upsertWorker(worker: WorkerSnapshot) {
-        val index = workers.indexOfFirst { it.id == worker.id }
-        if (index >= 0) {
-            workers[index] = worker
-        } else {
-            workers += worker
-        }
-    }
-    override suspend fun getWorker(id: String): WorkerSnapshot? = workers.firstOrNull { it.id == id }
-    override suspend fun insertWorkerIfAbsent(worker: WorkerSnapshot): Boolean {
-        if (workers.any { it.id == worker.id }) return false
-        workers += worker
-        return true
-    }
-    override fun requestCatchUp() {
-        catchUpRequests++
+    override suspend fun replaceAgents(agents: List<NodeAgent>) {
+        this.agents.clear()
+        this.agents += agents
     }
 }
 
 class FakeNodeGateway : NodeGateway {
     val calls = mutableListOf<String>()
+    var nodeInfo: NodeInfo = NodeInfo(
+        nodeId = "node-1",
+        nodeName = "Node One",
+        version = "0.1.0",
+        startedAt = "2026-01-01T00:00:00Z",
+    )
+    var getNodeHandler: (NodeConnection) -> NodeInfo = { nodeInfo }
     var projects: List<ProjectInfo> = emptyList()
-    var models: List<ModelInfo> = emptyList()
-    var projectDetails: List<ProjectDetail> = emptyList()
-    var nodeModels: List<NodeModel> = emptyList()
-    var nodeSettings: NodeSettings = NodeSettings(revision = 1)
+    var agents: List<NodeAgent> = emptyList()
     var providers: List<NodeProvider> = emptyList()
-    var devices: List<NodeDevice> = emptyList()
-    var logs: List<NodeLogEntry> = emptyList()
-    var profiles: List<ChildProfile> = emptyList()
-    var workers: List<WorkerSnapshot> = emptyList()
+    var workers: List<WorkerSummary> = emptyList()
+    var workerPages: List<WorkerPage>? = null
     var readProjectResult: JsonObject = JsonObject(emptyMap())
-    var createWorkerHandler: (WorkerCreateRequest) -> WorkerSnapshot = { request ->
-        WorkerSnapshot(
+    var pairHandler: (app.collab.net.QrPayload, String) -> NodeConnection = { qr, deviceName ->
+        NodeConnection(
+            nodeId = qr.nodeId,
+            origin = qr.origin,
+            nodeName = qr.name,
+            deviceId = "device-1",
+            token = "token-1",
+        )
+    }
+    val workerCreateRequests = mutableListOf<WorkerCreateRequest>()
+    var createWorkerHandler: (WorkerCreateRequest) -> WorkerSummary = { request ->
+        WorkerSummary(
             id = "worker-${request.requestId.take(8)}",
             projectId = request.projectId,
             profileId = request.profileId,
             name = "Worker",
-            modelAlias = request.modelAlias.orEmpty(),
-            modelName = "Model",
-            effort = request.effort.orEmpty(),
-            brief = request.brief,
             status = "queued",
             createdAt = 1000,
             updatedAt = 1000,
         )
     }
-    var steerHandler: (String, String, String) -> WorkerSnapshot = { workerId, requestId, message ->
-        WorkerSnapshot(
+    var steerHandler: (String, String, String) -> WorkerSummary = { workerId, _, message ->
+        WorkerSummary(
             id = workerId,
             status = "running",
             currentActivity = message,
             updatedAt = 2000,
         )
     }
-    var abortHandler: (String, String) -> WorkerSnapshot = { workerId, _ ->
-        WorkerSnapshot(id = workerId, status = "cancelled", updatedAt = 3000)
-    }
-    var updateProfileHandler: (String, ProfileWriteRequest) -> ChildProfile = { id, draft ->
-        ChildProfile(
-            id = id,
-            slug = draft.slug.orEmpty(),
-            name = draft.name,
-            intendedUse = draft.intendedUse,
-            prompt = draft.prompt,
-            modelAlias = draft.modelAlias,
-            effort = draft.effort,
-            revision = (draft.revision ?: 0) + 1,
-        )
-    }
-    var createProfileHandler: (ProfileWriteRequest) -> ChildProfile = { draft ->
-        ChildProfile(
-            id = "profile-new",
-            slug = draft.slug ?: "new-profile",
-            name = draft.name,
-            intendedUse = draft.intendedUse,
-            prompt = draft.prompt,
-            modelAlias = draft.modelAlias,
-            effort = draft.effort,
-            revision = 1,
-        )
-    }
-    var archiveHandler: (String, Int) -> ChildProfile = { id, revision ->
-        ChildProfile(id = id, archived = true, revision = revision + 1)
+    var abortHandler: (String, String) -> WorkerSummary = { workerId, _ ->
+        WorkerSummary(id = workerId, status = "cancelled", updatedAt = 3000)
     }
 
     override suspend fun pair(qr: app.collab.net.QrPayload, deviceName: String): NodeConnection {
-        calls += "pair:${qr.origin}:$deviceName"
-        return NodeConnection(qr.origin, qr.name ?: "node", "device-1", "token-1")
+        calls += "pair:${qr.nodeId}:${qr.origin}:$deviceName"
+        return pairHandler(qr, deviceName)
     }
+
+    override suspend fun getNode(connection: NodeConnection): NodeInfo {
+        calls += "getNode:${connection.nodeId}:${connection.origin}"
+        return getNodeHandler(connection)
+    }
+
     override suspend fun getProjects(connection: NodeConnection): List<ProjectInfo> {
         calls += "getProjects"
         return projects
     }
-    override suspend fun getProjectDetails(connection: NodeConnection): List<ProjectDetail> {
-        calls += "getProjectDetails"
-        return projectDetails
+
+    override suspend fun getAgents(connection: NodeConnection): List<NodeAgent> {
+        calls += "getAgents"
+        return agents
     }
-    override suspend fun getProjectDetail(connection: NodeConnection, id: String): ProjectDetail {
-        calls += "getProjectDetail:$id"
-        return projectDetails.firstOrNull { it.id == id }
-            ?: throw NodeException(404, "project_not_found", "project not found")
+
+    override suspend fun getProviders(connection: NodeConnection): List<NodeProvider> {
+        calls += "getProviders"
+        return providers
     }
-    override suspend fun createProject(
-        connection: NodeConnection,
-        draft: ProjectWriteRequest,
-    ): ProjectDetail {
-        calls += "createProject:${draft.id}"
-        val created = ProjectDetail(
-            id = draft.id.orEmpty(),
-            name = draft.name,
-            root = draft.root,
-            maxWorkers = draft.maxWorkers,
-            revision = 1,
-        )
-        projectDetails = projectDetails + created
-        projects = projects + ProjectInfo(created.id, created.name)
-        return created
-    }
-    override suspend fun updateProject(
-        connection: NodeConnection,
-        id: String,
-        draft: ProjectWriteRequest,
-    ): ProjectDetail {
-        calls += "updateProject:$id:${draft.revision}"
-        val existing = projectDetails.firstOrNull { it.id == id }
-            ?: throw NodeException(404, "project_not_found", "project not found")
-        val updated = existing.copy(
-            name = draft.name,
-            root = draft.root,
-            maxWorkers = draft.maxWorkers,
-            revision = existing.revision + 1,
-        )
-        projectDetails = projectDetails.map { if (it.id == id) updated else it }
-        projects = projects.map { if (it.id == id) ProjectInfo(id, updated.name) else it }
-        return updated
-    }
-    override suspend fun deleteProject(connection: NodeConnection, id: String, revision: Int) {
-        calls += "deleteProject:$id:$revision"
-        projectDetails = projectDetails.filterNot { it.id == id }
-        projects = projects.filterNot { it.id == id }
-    }
-    override suspend fun getNodeSettings(connection: NodeConnection): NodeSettings {
-        calls += "getNodeSettings"
-        return nodeSettings
-    }
-    override suspend fun updateNodeSettings(
-        connection: NodeConnection,
-        request: NodeSettingsWriteRequest,
-    ): NodeSettings {
-        calls += "updateNodeSettings:${request.revision}"
-        nodeSettings = nodeSettings.copy(
-            nodeName = request.nodeName,
-            publicOrigin = request.publicOrigin,
-            limits = request.limits,
-            revision = request.revision + 1,
-        )
-        return nodeSettings
-    }
+
     override suspend fun readProject(
         connection: NodeConnection,
         projectId: String,
@@ -414,168 +323,54 @@ class FakeNodeGateway : NodeGateway {
         calls += "readProject:$projectId:$path:$offset:$limit"
         return readProjectResult
     }
-    override suspend fun getModels(connection: NodeConnection): List<ModelInfo> {
-        calls += "getModels"
-        return models
-    }
-    override suspend fun getModelDetails(connection: NodeConnection): List<NodeModel> {
-        calls += "getModelDetails"
-        return nodeModels
-    }
-    override suspend fun getModelDetail(connection: NodeConnection, alias: String): NodeModel {
-        calls += "getModelDetail:$alias"
-        return nodeModels.firstOrNull { it.alias == alias }
-            ?: throw NodeException(404, "model_not_found", "model not found")
-    }
-    override suspend fun createModel(
+
+    override suspend fun getWorkers(
         connection: NodeConnection,
-        draft: ModelWriteRequest,
-    ): NodeModel {
-        calls += "createModel:${draft.alias}"
-        val created = NodeModel(
-            alias = draft.alias.orEmpty(),
-            name = draft.name,
-            provider = draft.provider,
-            modelId = draft.modelId,
-            efforts = draft.efforts,
-            defaultEffort = draft.defaultEffort,
-            revision = 1,
-        )
-        nodeModels = nodeModels + created
-        return created
+        activeOnly: Boolean,
+        after: String?,
+        limit: Int,
+    ): WorkerPage {
+        calls += "getWorkers:$activeOnly:$after:$limit"
+        val pages = workerPages
+        if (pages != null) {
+            val index = after?.toIntOrNull() ?: 0
+            val page = pages.getOrElse(index) { WorkerPage(emptyList(), "") }
+            val next = if (index + 1 < pages.size) (index + 1).toString() else ""
+            return WorkerPage(page.workers, next)
+        }
+        return WorkerPage(workers, "")
     }
-    override suspend fun updateModel(
-        connection: NodeConnection,
-        alias: String,
-        draft: ModelWriteRequest,
-    ): NodeModel {
-        calls += "updateModel:$alias:${draft.revision}"
-        val existing = nodeModels.firstOrNull { it.alias == alias }
-            ?: throw NodeException(404, "model_not_found", "model not found")
-        val updated = existing.copy(
-            name = draft.name,
-            provider = draft.provider,
-            modelId = draft.modelId,
-            efforts = draft.efforts,
-            defaultEffort = draft.defaultEffort,
-            revision = existing.revision + 1,
-        )
-        nodeModels = nodeModels.map { if (it.alias == alias) updated else it }
-        return updated
-    }
-    override suspend fun deleteModel(connection: NodeConnection, alias: String, revision: Int) {
-        calls += "deleteModel:$alias:$revision"
-        nodeModels = nodeModels.filterNot { it.alias == alias }
-    }
-    override suspend fun getProfiles(connection: NodeConnection): List<ChildProfile> {
-        calls += "getProfiles"
-        return profiles
-    }
-    override suspend fun createProfile(
-        connection: NodeConnection,
-        draft: ProfileWriteRequest,
-    ): ChildProfile {
-        calls += "createProfile:${draft.name}"
-        return createProfileHandler(draft)
-    }
-    override suspend fun updateProfile(
-        connection: NodeConnection,
-        id: String,
-        draft: ProfileWriteRequest,
-    ): ChildProfile {
-        calls += "updateProfile:$id:${draft.revision}"
-        return updateProfileHandler(id, draft)
-    }
-    override suspend fun archiveProfile(
-        connection: NodeConnection,
-        id: String,
-        revision: Int,
-    ): ChildProfile {
-        calls += "archiveProfile:$id:$revision"
-        return archiveHandler(id, revision)
-    }
-    override suspend fun getProviders(connection: NodeConnection): List<NodeProvider> {
-        calls += "getProviders"
-        return providers
-    }
-    override suspend fun setProviderKey(
-        connection: NodeConnection,
-        id: String,
-        apiKey: String,
-    ): NodeProvider {
-        calls += "setProviderKey:$id"
-        val existing = providers.firstOrNull { it.id == id }
-            ?: NodeProvider(id = id, name = id, configured = false)
-        val updated = existing.copy(configured = true)
-        providers = providers.filterNot { it.id == id } + updated
-        return updated
-    }
-    override suspend fun clearProviderKey(connection: NodeConnection, id: String): NodeProvider {
-        calls += "clearProviderKey:$id"
-        val existing = providers.firstOrNull { it.id == id }
-            ?: NodeProvider(id = id, name = id, configured = false)
-        val updated = existing.copy(configured = false)
-        providers = providers.filterNot { it.id == id } + updated
-        return updated
-    }
-    override suspend fun getDevices(connection: NodeConnection): List<NodeDevice> {
-        calls += "getDevices"
-        return devices
-    }
-    override suspend fun getLogs(connection: NodeConnection, limit: Int): List<NodeLogEntry> {
-        calls += "getLogs:$limit"
-        return logs
-    }
-    override suspend fun getWorkers(connection: NodeConnection): List<WorkerSnapshot> {
-        calls += "getWorkers"
-        return workers
-    }
-    override suspend fun getWorker(connection: NodeConnection, id: String): WorkerSnapshot {
+
+    override suspend fun getWorker(connection: NodeConnection, id: String): WorkerSummary {
         calls += "getWorker:$id"
-        return workers.firstOrNull { it.id == id } ?: WorkerSnapshot(id = id)
+        return workers.firstOrNull { it.id == id } ?: WorkerSummary(id = id)
     }
+
     override suspend fun createWorker(
         connection: NodeConnection,
         request: WorkerCreateRequest,
-    ): WorkerSnapshot {
+    ): WorkerSummary {
         calls += "createWorker:${request.requestId}:${request.projectId}:${request.profileId}"
+        workerCreateRequests += request
         return createWorkerHandler(request)
     }
+
     override suspend fun steerWorker(
         connection: NodeConnection,
         workerId: String,
         requestId: String,
         message: String,
-    ): WorkerSnapshot {
+    ): WorkerSummary {
         calls += "steerWorker:$workerId:$requestId:$message"
         return steerHandler(workerId, requestId, message)
     }
+
     override suspend fun abortWorker(
         connection: NodeConnection,
         workerId: String,
         requestId: String,
-    ): WorkerSnapshot {
+    ): WorkerSummary {
         calls += "abortWorker:$workerId:$requestId"
         return abortHandler(workerId, requestId)
-    }
-    override suspend fun getEvents(
-        connection: NodeConnection,
-        afterSeq: Long,
-        epoch: String?,
-        limit: Int,
-    ): JsonObject {
-        calls += "getEvents:$afterSeq:$epoch:$limit"
-        return JsonObject(emptyMap())
-    }
-    override fun openEventsSocket(
-        connection: NodeConnection,
-        afterSeq: Long,
-        epoch: String?,
-        listener: EventSocketListener,
-    ): EventSocketHandle {
-        calls += "openEventsSocket:$afterSeq:$epoch"
-        return object : EventSocketHandle {
-            override fun close() = Unit
-        }
     }
 }

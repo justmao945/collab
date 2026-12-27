@@ -113,6 +113,7 @@ fun CollabApp(viewModel: CollabViewModel) {
                     )
                     AppRoute.Settings -> SettingsRootScreen(state = state, viewModel = viewModel)
                     AppRoute.Agents -> AgentsSettingsScreen(state = state, viewModel = viewModel)
+                    AppRoute.ChildAgents -> ChildAgentsScreen(state = state, viewModel = viewModel)
                     AppRoute.LargeModels -> LargeModelsScreen(state = state, viewModel = viewModel)
                     is AppRoute.ProviderDetail -> ProviderDetailScreen(
                         providerId = route.providerId,
@@ -121,29 +122,7 @@ fun CollabApp(viewModel: CollabViewModel) {
                     )
                     AppRoute.Agent -> AgentSettingsScreen(state = state, viewModel = viewModel)
                     AppRoute.AgentModel -> AgentModelPickerScreen(state = state, viewModel = viewModel)
-                    AppRoute.ChildAgents -> ChildAgentsScreen(state = state, viewModel = viewModel)
-                    is AppRoute.ChildProfileEdit -> ChildProfileEditScreen(
-                        profileId = route.profileId,
-                        state = state,
-                        viewModel = viewModel,
-                    )
                     AppRoute.Node -> NodeSettingsScreen(state = state, viewModel = viewModel)
-                    AppRoute.NodeProjects -> NodeProjectsScreen(state = state, viewModel = viewModel)
-                    is AppRoute.NodeProjectEdit -> NodeProjectEditScreen(
-                        projectId = route.projectId,
-                        state = state,
-                        viewModel = viewModel,
-                    )
-                    AppRoute.NodeModels -> NodeModelsScreen(state = state, viewModel = viewModel)
-                    is AppRoute.NodeModelEdit -> NodeModelEditScreen(
-                        alias = route.alias,
-                        state = state,
-                        viewModel = viewModel,
-                    )
-                    AppRoute.NodeProviders -> NodeProvidersScreen(state = state, viewModel = viewModel)
-                    AppRoute.NodeConfig -> NodeConfigScreen(state = state, viewModel = viewModel)
-                    AppRoute.NodeDevices -> NodeDevicesScreen(state = state, viewModel = viewModel)
-                    AppRoute.NodeLogs -> NodeLogsScreen(state = state, viewModel = viewModel)
                     AppRoute.PairScanner -> PairScannerScreen(state = state, viewModel = viewModel)
                 }
             }

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -9,15 +8,14 @@ import (
 	"strings"
 	"time"
 
-	"collab/node/internal/api"
 	"collab/node/internal/config"
-	"collab/node/internal/control"
+	"collab/node/internal/store"
 )
 
 func runQR(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("qr", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	dataDir := fs.String("dataDir", config.DefaultDataDir(), "persistent data directory of the running Node (default $XDG_DATA_HOME/collab or ~/.local/share/collab)")
+	dataDir := fs.String("dataDir", config.DefaultDataDir(), "data directory containing config.json (default $XDG_DATA_HOME/collab or ~/.local/share/collab)")
 	fs.Usage = func() {
 		fmt.Fprintln(fs.Output(), "Usage: collab-node qr [-dataDir DIR]")
 		fs.PrintDefaults()
@@ -38,31 +36,26 @@ func runQR(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "collab-node qr: %v\n", err)
 		return 1
 	}
-	pairing, err := control.NewClient(dir).CreatePairing(context.Background())
+	pairing, err := store.GeneratePairing(dir)
 	if err != nil {
 		fmt.Fprintf(stderr, "collab-node qr: %v\n", err)
 		return 1
 	}
-	printPairingOutput(stdout, api.TerminalPairing{
-		Code:      pairing.Code,
-		ExpiresAt: pairing.ExpiresAt,
-		Payload:   pairing.Payload,
-		QR:        pairing.QR,
-	})
+	printPairingOutput(stdout, pairing)
 	return 0
 }
 
-func printPairingOutput(out io.Writer, pairing api.TerminalPairing) {
+func printPairingOutput(out io.Writer, pairing store.PairingOutput) {
 	expiresIn := time.Until(pairing.ExpiresAt).Round(time.Second)
 	if expiresIn < 0 {
 		expiresIn = 0
 	}
-	_, _ = fmt.Fprintln(out)
-	_, _ = fmt.Fprintln(out, "Scan this QR with the Collab Android app on the same LAN.")
-	_, _ = fmt.Fprintf(out, "Pairing QR expires %s (in %s).\n\n", pairing.ExpiresAt.Local().Format("2006-01-02 15:04:05 MST"), expiresIn)
-	_, _ = fmt.Fprint(out, pairing.QR)
+	fmt.Fprintln(out)
+	fmt.Fprintln(out, "Scan this QR with the Collab Android app on the same LAN.")
+	fmt.Fprintf(out, "Pairing QR expires %s (in %s).\n\n", pairing.ExpiresAt.Local().Format("2006-01-02 15:04:05 MST"), expiresIn)
+	fmt.Fprint(out, pairing.QR)
 	if !strings.HasSuffix(pairing.QR, "\n") {
-		_, _ = fmt.Fprintln(out)
+		fmt.Fprintln(out)
 	}
-	_, _ = fmt.Fprintln(out)
+	fmt.Fprintln(out)
 }

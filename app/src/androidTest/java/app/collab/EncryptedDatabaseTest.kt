@@ -2,15 +2,18 @@ package app.collab
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.collab.data.DocumentConflictException
+import app.collab.data.TrackedActiveWorkers
+import app.collab.db.PairedNodeEntity
 import app.collab.db.TimelineMessageEntity
+import app.collab.db.WorkerEntity
 import app.collab.director.ContextRepair
 import app.collab.model.ModelMessage
 import app.collab.model.ModelToolCall
-import app.collab.model.ModelInfo
+import app.collab.model.NodeAgent
 import app.collab.model.ProjectInfo
-import app.collab.model.WorkerSnapshot
-import app.collab.model.ChildProfile
+import app.collab.model.WorkerSummary
 import java.io.File
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -38,13 +41,44 @@ class EncryptedDatabaseTest {
         unrelatedFile?.delete()
     }
 
+    private fun legacyWorker(id: String = "worker-legacy") = WorkerEntity(
+        id = id,
+        projectId = "p1",
+        profileId = "prof-1",
+        profileRevision = 3,
+        name = "Builder",
+        modelAlias = "kimi",
+        modelName = "Kimi K2",
+        effort = "high",
+        brief = "Legacy secret brief",
+        status = "idle",
+        currentActivity = "",
+        turn = 1,
+        createdAt = 1000,
+        updatedAt = 2000,
+        result = "Legacy secret output",
+        error = "",
+        changedPathsJson = "[]",
+        testEvidenceJson = "[]",
+    )
+
     @Test
-    fun databaseIsSqlCipherEncryptedPersistsAcrossReopenAndEnforcesDocumentVersions() {
+    fun databaseIsSqlCipherEncryptedPersistsV7DataAndDropsLegacyRemoteWorkerRows() {
         assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), FakeUiKimiGateway()) })
         val stores = app.container.stores!!
         val dbFile = app.getDatabasePath("collab.db")
         assertTrue(dbFile.isFile)
-
+        val agent = NodeAgent(
+            id = "task",
+            name = "Task",
+            description = "Implementation agent",
+            provider = "kimi-code",
+            modelAlias = "k3.1-pro",
+            modelName = "Kimi K3.1 Pro",
+            modelId = "k3.1-pro",
+            effort = "high",
+            revision = 3,
+        )
         var docId = ""
         runBlocking {
             stores.database.timelineDao().upsert(
@@ -67,84 +101,22 @@ class EncryptedDatabaseTest {
             assertTrue(conflict is DocumentConflictException)
             assertEquals(listOf(2, 1), stores.documents.versions(doc.id).map { it.version })
             stores.settings.saveApiKey("super-secret-kimi-api-key")
-            stores.cache.replaceProjects(listOf(ProjectInfo("p1", "Project One")))
-            stores.cache.replaceModels(
-                listOf(ModelInfo("kimi", "Kimi K2", "kimi", "k2", listOf("low", "high"), "high")),
-            )
-            stores.cache.replaceProfiles(
-                listOf(
-                    ChildProfile(
-                        id = "prof-1",
-                        slug = "builder",
-                        name = "Builder",
-                        intendedUse = "Code",
-                        prompt = "Prompt",
-                        modelAlias = "kimi",
-                        effort = "high",
-                        revision = 3,
-                    ),
-                ),
-            )
-            stores.cache.replaceWorkers(
-                listOf(
-                    WorkerSnapshot(
-                        id = "worker-1",
-                        projectId = "p1",
-                        profileId = "prof-1",
-                        name = "Builder",
-                        modelAlias = "kimi",
-                        modelName = "Kimi K2",
-                        effort = "high",
-                        brief = "Secret worker brief",
-                        status = "idle",
-                        result = "Finished",
-                        createdAt = 1000,
-                        updatedAt = 2000,
-                        changedPaths = listOf("a.kt"),
-                        testEvidence = listOf("unit"),
-                    ),
-                ),
-            )
             stores.cache.savePaired(CollabTestSupport.pairedNode())
+            stores.cache.replaceProjects(listOf(ProjectInfo("p1", "Project One")))
+            stores.cache.replaceAgents(listOf(agent))
+            val paired = CollabTestSupport.pairedNode()
+            stores.cache.setTrackedActiveWorkers(
+                TrackedActiveWorkers(paired.nodeId, paired.deviceId, setOf("active-w1")),
+            )
+            // Legacy v7 worker row exists before the app upgrade/open; open clears it.
+            stores.database.workerDao().upsert(legacyWorker())
         }
-        // Keep the fake Agent Node's authoritative snapshot aligned with what was seeded so the
-        // post-reopen background sync cannot replace the cached snapshots with empty lists.
+        // Keep the fake Node aligned so a later foreground sync cannot hide cache persistence checks.
         (app.container.nodeGateway as FakeUiNodeGateway).apply {
             projects = listOf(ProjectInfo("p1", "Project One"))
-            models = listOf(ModelInfo("kimi", "Kimi K2", "kimi", "k2", listOf("low", "high"), "high"))
-            profiles = listOf(
-                ChildProfile(
-                    id = "prof-1",
-                    slug = "builder",
-                    name = "Builder",
-                    intendedUse = "Code",
-                    prompt = "Prompt",
-                    modelAlias = "kimi",
-                    effort = "high",
-                    revision = 3,
-                ),
-            )
-            workers = listOf(
-                WorkerSnapshot(
-                    id = "worker-1",
-                    projectId = "p1",
-                    profileId = "prof-1",
-                    name = "Builder",
-                    modelAlias = "kimi",
-                    modelName = "Kimi K2",
-                    effort = "high",
-                    brief = "Secret worker brief",
-                    status = "idle",
-                    result = "Finished",
-                    createdAt = 1000,
-                    updatedAt = 2000,
-                    changedPaths = listOf("a.kt"),
-                    testEvidence = listOf("unit"),
-                ),
-            )
+            agents = listOf(agent)
         }
 
-        // Raw SQLCipher files must never contain SQLite plaintext headers or stored plaintext.
         val rawFiles = listOf(
             dbFile,
             File(dbFile.path + "-wal"),
@@ -162,7 +134,8 @@ class EncryptedDatabaseTest {
                 "Secret timeline history",
                 "super-secret-kimi-api-key",
                 "Secret todo item",
-                "Secret worker brief",
+                "Legacy secret brief",
+                "Legacy secret output",
                 "Version two content",
             )) {
                 assertFalse(
@@ -173,22 +146,20 @@ class EncryptedDatabaseTest {
         }
         val passphraseFile = File(app.filesDir, "collab_db_passphrase.enc")
         assertTrue(passphraseFile.isFile)
-        val passphraseBytes = passphraseFile.readBytes()
-        assertFalse(String(passphraseBytes, Charsets.ISO_8859_1).contains("SQLite"))
+        assertFalse(String(passphraseFile.readBytes(), Charsets.ISO_8859_1).contains("SQLite"))
 
-        // One current encrypted schema is explicit and exported (Room version 7).
+        // Room schema stays at version 7; no destructive migration/reset happened.
         app.container.database!!.openHelper.readableDatabase.query("PRAGMA user_version").use { cursor ->
             assertTrue(cursor.moveToFirst())
             assertEquals(7, cursor.getInt(0))
         }
 
-        // Close and reopen with the Keystore-wrapped passphrase; all encrypted data persists.
         runBlocking { app.container.closeForTests() }
         assertTrue(runBlocking { app.container.open() })
         val reopened = app.container.stores!!
         runBlocking {
-            val timeline = reopened.database.timelineDao().getById("msg-1")
-            assertEquals("Secret timeline history", timeline?.content)
+            // Local chat/documents/todos/key and paired identity survive encryption reopen.
+            assertEquals("Secret timeline history", reopened.database.timelineDao().getById("msg-1")?.content)
             assertEquals(listOf("Secret todo item"), reopened.todos.list().map { it.text })
             val doc = reopened.documents.get(docId)
             assertEquals("Version two content", doc?.content)
@@ -196,26 +167,25 @@ class EncryptedDatabaseTest {
             assertEquals(listOf(2, 1), reopened.documents.versions(docId).map { it.version })
             assertEquals("super-secret-kimi-api-key", reopened.settings.readApiKey())
             assertTrue(reopened.settings.hasApiKey())
-            assertEquals("Project One", reopened.cache.getProjects().single().name)
-            assertEquals("Kimi K2", reopened.cache.getModels().single().name)
-            assertEquals("Builder", reopened.cache.getProfiles().single().name)
-            val worker = reopened.cache.getWorker("worker-1")!!
-            assertEquals("Secret worker brief", worker.brief)
-            assertEquals("Finished", worker.result)
-            assertEquals(listOf("a.kt"), worker.changedPaths)
             assertEquals(CollabTestSupport.pairedNode(), reopened.cache.getPaired())
+            assertEquals("Project One", reopened.cache.getProjects().single().name)
+            assertEquals("task", reopened.cache.getAgents().single().id)
+            assertEquals(
+                "active-id tracker survives process restart and legacy cache cleanup",
+                TrackedActiveWorkers(
+                    CollabTestSupport.TEST_NODE_ID,
+                    CollabTestSupport.TEST_DEVICE_ID,
+                    setOf("active-w1"),
+                ),
+                reopened.cache.getTrackedActiveWorkers(),
+            )
+            assertTrue("legacy persisted Worker rows are cleared on open", reopened.database.workerDao().getAll().isEmpty())
+            assertTrue("WorkerSummary is never persisted into worker_cache", reopened.workers.snapshot().isEmpty())
         }
 
-        // Context checkpoint + tail survive process death and repair incomplete tool calls.
         runBlocking {
             val context = reopened.context
-            context.append(
-                ModelMessage(
-                    localId = "u1",
-                    role = "user",
-                    content = "Continue the task",
-                ),
-            )
+            context.append(ModelMessage(localId = "u1", role = "user", content = "Continue the task"))
             context.append(
                 ModelMessage(
                     localId = "a1",
@@ -243,96 +213,89 @@ class EncryptedDatabaseTest {
             val repaired = reopenedAfterCrash.context.loadRepairedAndPersist()
             assertEquals(4, repaired.messages.size)
             assertEquals("call_2", repaired.messages.last().toolCallId)
-            assertEquals(
-                ContextRepair.CANCELLED_TOOL_RESULT,
-                repaired.messages.last().content,
-            )
+            assertEquals(ContextRepair.CANCELLED_TOOL_RESULT, repaired.messages.last().content)
             reopenedAfterCrash.context.clear()
             assertTrue(reopenedAfterCrash.context.load().messages.isEmpty())
-            // Explicit context reset keeps visible timeline untouched.
-            assertEquals(
-                "Secret timeline history",
-                reopenedAfterCrash.database.timelineDao().getById("msg-1")?.content,
-            )
+            assertEquals("Secret timeline history", reopenedAfterCrash.database.timelineDao().getById("msg-1")?.content)
             assertNotNull(reopenedAfterCrash.cache.getPaired())
         }
     }
 
     @Test
-    fun workerListOrdinalPersistsSameMillisecondOrderAcrossEventsAndRestart() {
-        assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), FakeUiKimiGateway()) })
+    fun workerSummariesAreInMemoryOnlyAndLegacyPairingRequiresExplicitRepair() = runBlocking {
+        assertTrue(app.container.resetForTests(FakeUiNodeGateway(), FakeUiKimiGateway()))
         val stores = app.container.stores!!
-        val first = WorkerSnapshot(
-            id = "w-z",
-            projectId = "p1",
-            profileId = "prof-1",
-            name = "First",
-            status = "queued",
-            turn = 0,
-            createdAt = 1000,
-            updatedAt = 1000,
+        val paired = CollabTestSupport.pairedNode()
+        stores.cache.savePaired(paired)
+        stores.cache.setTrackedActiveWorkers(
+            TrackedActiveWorkers(paired.nodeId, paired.deviceId, setOf("w-tracked")),
         )
-        val second = WorkerSnapshot(
-            id = "w-a",
-            projectId = "p1",
-            profileId = "prof-1",
-            name = "Second",
-            status = "queued",
-            turn = 0,
-            // Same epoch millisecond as first, but later nanosecond creation.
-            createdAt = 1000,
-            updatedAt = 1000,
+        // Origin-only update preserves tracked active ids; identity change and unpair clear them.
+        stores.cache.savePaired(paired.copy(origin = "http://10.0.2.9:7443"))
+        assertEquals(
+            TrackedActiveWorkers(paired.nodeId, paired.deviceId, setOf("w-tracked")),
+            stores.cache.getTrackedActiveWorkers(),
         )
+        stores.cache.savePaired(paired.copy(origin = "http://10.0.2.9:7443", deviceId = "device-new"))
+        assertNull(
+            "node/device change must clear the active-id tracker",
+            stores.cache.getTrackedActiveWorkers(),
+        )
+        stores.cache.setTrackedActiveWorkers(
+            TrackedActiveWorkers(paired.nodeId, "device-new", setOf("w-tracked")),
+        )
+        stores.cache.clearPaired()
+        assertNull("local unpair must clear the active-id tracker", stores.cache.getTrackedActiveWorkers())
+        stores.cache.savePaired(paired)
+        stores.database.timelineDao().upsert(
+            TimelineMessageEntity(id = "local-chat", role = "user", content = "Keep local chat", createdAt = 1, status = "complete"),
+        )
+        val first = WorkerSummary(id = "w-z", name = "First", status = "queued", createdAt = 1000)
+        val second = WorkerSummary(id = "w-a", name = "Second", status = "running", createdAt = 1000)
+        stores.workers.replaceAuthoritative(listOf(first, second))
+        assertEquals(listOf("w-z", "w-a"), stores.workers.snapshot().map { it.id })
+        stores.workers.mergeMutation(WorkerSummary(id = "w-new", status = "queued"))
+        assertEquals(listOf("w-z", "w-a", "w-new"), stores.workers.snapshot().map { it.id })
+        stores.workers.replaceAuthoritative(listOf(second, first))
+        assertTrue(stores.database.workerDao().getAll().isEmpty())
+
+        // Reopen with legacy pre-nodeId paired_node row: hidden until explicit re-pair, local DB preserved.
+        app.container.closeForTests()
+        assertTrue(app.container.open())
+        val legacyDb = app.container.database!!
         runBlocking {
-            // Authoritative snapshot order is [w-z, w-a], which differs from id order.
-            stores.cache.replaceWorkers(listOf(first, second))
-            assertEquals(listOf("w-z", "w-a"), stores.cache.getWorkers().map { it.id })
-            assertEquals(
-                listOf("w-z", "w-a"),
-                stores.database.workerDao().getAll().map { it.id },
-            )
-
-            // In-place status update preserves position.
-            stores.cache.upsertWorker(second.copy(status = "running", updatedAt = 2000))
-            assertEquals(listOf("w-z", "w-a"), stores.cache.getWorkers().map { it.id })
-
-            // Mutation response inserts only when absent; stale queued replay cannot overwrite.
-            assertTrue(
-                stores.cache.insertWorkerIfAbsent(
-                    second.copy(id = "w-new", createdAt = 500, updatedAt = 500),
+            legacyDb.pairedNodeDao().put(
+                PairedNodeEntity(
+                    origin = CollabTestSupport.TEST_ORIGIN,
+                    nodeName = "Legacy Node",
+                    deviceId = CollabTestSupport.TEST_DEVICE_ID,
+                    token = CollabTestSupport.TEST_TOKEN,
+                    pairedAt = 100,
                 ),
             )
-            assertFalse(
-                stores.cache.insertWorkerIfAbsent(
-                    second.copy(status = "queued", updatedAt = 1500),
-                ),
-            )
-            assertEquals("running", stores.cache.getWorker("w-a")?.status)
-            // New worker appended even though its timestamp is earlier.
-            assertEquals(listOf("w-z", "w-a", "w-new"), stores.cache.getWorkers().map { it.id })
-
-            // Next authoritative snapshot replaces both content and ordinal order.
-            stores.cache.replaceWorkers(
-                listOf(
-                    second.copy(id = "w-new"),
-                    first,
-                    second.copy(status = "idle", updatedAt = 3000),
-                ),
-            )
-            assertEquals(listOf("w-new", "w-z", "w-a"), stores.cache.getWorkers().map { it.id })
+            legacyDb.settingsDao().delete("paired_node_id")
+            // Legacy remote cache rows must not reappear as live data for a legacy pairing.
+            app.container.stores!!.cache.replaceProjects(listOf(ProjectInfo("legacy", "Legacy Project")))
         }
+        app.container.closeForTests()
+        assertTrue(app.container.open())
+        val reopened = app.container.stores!!
+        assertNull("legacy pairing without nodeId is not usable", reopened.cache.getPaired())
+        assertTrue(reopened.cache.observeLegacyPairing().first())
+        assertTrue(reopened.cache.getProjects().isEmpty())
+        assertEquals(
+            "Keep local chat",
+            reopened.database.timelineDao().getById("local-chat")?.content,
+        )
+        assertTrue("in-memory summaries reset on process reopen", reopened.workers.snapshot().isEmpty())
 
-        runBlocking { app.container.closeForTests() }
-        assertTrue(runBlocking { app.container.open() })
-        runBlocking {
-            val reopened = app.container.stores!!.cache
-            assertEquals(listOf("w-new", "w-z", "w-a"), reopened.getWorkers().map { it.id })
-            assertEquals(
-                listOf("w-new", "w-z", "w-a"),
-                app.container.stores!!.database.workerDao().getAll().map { it.id },
-            )
-            assertEquals("idle", reopened.getWorker("w-a")?.status)
-        }
+        // Explicit new pairing clears old remote caches through savePaired while local chat stays.
+        reopened.cache.savePaired(CollabTestSupport.pairedNode())
+        assertEquals(CollabTestSupport.pairedNode(), reopened.cache.getPaired())
+        assertFalse(reopened.cache.observeLegacyPairing().first())
+        assertTrue(reopened.cache.getProjects().isEmpty())
+        assertEquals("Keep local chat", reopened.database.timelineDao().getById("local-chat")?.content)
+        assertTrue(reopened.database.workerDao().getAll().isEmpty())
     }
 
     @Test
@@ -343,13 +306,7 @@ class EncryptedDatabaseTest {
         runBlocking {
             val stores = app.container.stores!!
             stores.database.timelineDao().upsert(
-                TimelineMessageEntity(
-                    id = "m1",
-                    role = "user",
-                    content = "Will be reset",
-                    createdAt = 1,
-                    status = "complete",
-                ),
+                TimelineMessageEntity(id = "m1", role = "user", content = "Will be reset", createdAt = 1, status = "complete"),
             )
             stores.todos.add("Reset me")
             stores.documents.create("Doc", "Reset doc")
@@ -359,8 +316,6 @@ class EncryptedDatabaseTest {
         assertTrue(passphraseFile.isFile)
 
         unrelatedFile = File(app.filesDir, "unrelated_keep.txt").apply { writeText("keep me") }
-
-        // Corrupt the Keystore-wrapped passphrase envelope.
         val tampered = passphraseFile.readBytes().copyOf()
         tampered[tampered.lastIndex] = (tampered[tampered.lastIndex].toInt() xor 0x01).toByte()
         passphraseFile.writeBytes(tampered)
@@ -372,7 +327,6 @@ class EncryptedDatabaseTest {
         assertTrue("Failed open must not delete the encrypted database", dbFile.isFile)
         assertEquals(tampered.toList(), passphraseFile.readBytes().toList())
 
-        // Explicit reset recreates fresh native collab data only.
         assertTrue(runBlocking { app.container.resetLocalData() })
         val freshStores = app.container.stores
         assertNotNull(freshStores)
@@ -399,7 +353,6 @@ class EncryptedDatabaseTest {
         assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), FakeUiKimiGateway()) })
         val dbFile = app.getDatabasePath("collab.db")
         runBlocking { app.container.closeForTests() }
-        // Replace the encrypted database with an unencrypted SQLite header file.
         dbFile.writeBytes("SQLite format 3\u0000".toByteArray(Charsets.ISO_8859_1) + ByteArray(4096))
         assertFalse("Plaintext database must not open", runBlocking { app.container.open() })
         assertNotNull(app.container.lastOpenError)

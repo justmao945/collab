@@ -1,231 +1,158 @@
 package store
 
 import (
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"time"
 
 	"collab/node/internal/model"
 )
 
-// AcceptWorkerSteer atomically records an accepted steer and its event. The
-// Worker must still be running, which closes the race with terminal updates.
+func (s *Store) appendSteerOpsLocked(st *taskState, steer model.WorkerSteer, idem *taskIdempotency) error {
+	steers := append(append([]model.WorkerSteer{}, st.steers...), steer)
+	ops := []taskOp{{Op: "steers.put", Steers: &steers}}
+	if idem != nil {
+		ops = append(ops, taskOp{Op: "idempotency.put", Idempotency: idem})
+	}
+	return s.commitTaskOpsLocked(st, ops, false)
+}
+
+// AcceptWorkerSteer records an accepted steer while the Worker is running.
 func (s *Store) AcceptWorkerSteer(requestID, workerID, message string) (model.WorkerSteer, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tx, err := s.db.Begin()
-	if err != nil {
-		return model.WorkerSteer{}, err
+	st := s.tasks[workerID]
+	if st == nil {
+		return model.WorkerSteer{}, ErrNotFound
 	}
-	defer tx.Rollback()
-	var status string
-	if err := tx.QueryRow(`SELECT status FROM workers WHERE id = ?`, workerID).Scan(&status); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return model.WorkerSteer{}, ErrNotFound
-		}
-		return model.WorkerSteer{}, err
-	}
-	if status != "running" {
+	if st.rec.Status != "running" {
 		return model.WorkerSteer{}, ErrNotRunning
 	}
-	st := model.WorkerSteer{
-		RequestID:  requestID,
-		WorkerID:   workerID,
-		Message:    message,
+	for _, existing := range st.steers {
+		if existing.RequestID == requestID {
+			return existing, nil
+		}
+	}
+	steer := model.WorkerSteer{
+		RequestID: requestID, WorkerID: workerID, Message: message,
 		AcceptedAt: nowUTC(),
 	}
-	if _, err := tx.Exec(`INSERT INTO worker_steers(request_id, worker_id, message, accepted_at, applied_at) VALUES(?,?,?,?,'')`,
-		st.RequestID, st.WorkerID, st.Message, st.AcceptedAt); err != nil {
+	if err := s.appendSteerOpsLocked(st, steer, nil); err != nil {
 		return model.WorkerSteer{}, err
 	}
-	ev, err := s.appendEventTx(tx, "worker.steer_accepted", workerID, map[string]string{
-		"requestId": requestID, "message": message,
-	})
-	if err != nil {
-		return model.WorkerSteer{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return model.WorkerSteer{}, err
-	}
-	s.emit(ev)
-	return st, nil
+	return steer, nil
 }
 
-// AcceptWorkerSteerIdempotent records acceptance, its event, the current
-// Worker response, and idempotency completion in one transaction.
+// AcceptWorkerSteerIdempotent atomically persists the accepted steer and its
+// completed WorkerSummary response in the owning task file.
 func (s *Store) AcceptWorkerSteerIdempotent(requestID, workerID, message string) (model.Worker, []byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tx, err := s.db.Begin()
-	if err != nil {
-		return model.Worker{}, nil, err
-	}
-	defer tx.Rollback()
-	rec, err := scanWorker(tx.QueryRow("SELECT "+workerCols+" FROM workers WHERE id = ?", workerID))
-	if errors.Is(err, sql.ErrNoRows) {
+	st := s.tasks[workerID]
+	if st == nil {
 		return model.Worker{}, nil, ErrNotFound
 	}
-	if err != nil {
-		return model.Worker{}, nil, err
-	}
-	if rec.Status != "running" {
+	if st.rec.Status != "running" {
 		return model.Worker{}, nil, ErrNotRunning
 	}
-	st := model.WorkerSteer{
-		RequestID:  requestID,
-		WorkerID:   workerID,
-		Message:    message,
+	pending, ok := s.pending[requestID]
+	if !ok {
+		return model.Worker{}, nil, ErrRequestConflict
+	}
+	if pending.workerID != "" && pending.workerID != workerID {
+		return model.Worker{}, nil, ErrRequestConflict
+	}
+	steer := model.WorkerSteer{
+		RequestID: requestID, WorkerID: workerID, Message: message,
 		AcceptedAt: nowUTC(),
 	}
-	if _, err := tx.Exec(`INSERT INTO worker_steers(request_id, worker_id, message, accepted_at, applied_at) VALUES(?,?,?,?,'')`,
-		st.RequestID, st.WorkerID, st.Message, st.AcceptedAt); err != nil {
-		return model.Worker{}, nil, err
-	}
-	ev, err := s.appendEventTx(tx, "worker.steer_accepted", workerID, map[string]string{
-		"requestId": requestID, "message": message,
-	})
+	response, err := json.Marshal(st.rec.Summary(time.Now().UTC()))
 	if err != nil {
 		return model.Worker{}, nil, err
 	}
-	model.NormalizeWorker(&rec.Worker)
-	response, err := json.Marshal(rec.Worker)
-	if err != nil {
+	idem := taskIdempotency{
+		RequestID: requestID, Action: pending.rec.Action, RequestHash: pending.rec.RequestHash,
+		StatusCode: 200, Response: string(response), CreatedAt: steer.AcceptedAt,
+	}
+	if err := s.appendSteerOpsLocked(st, steer, &idem); err != nil {
 		return model.Worker{}, nil, err
 	}
-	if err := completeIdempotencyTx(tx, requestID, 200, response); err != nil {
-		return model.Worker{}, nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return model.Worker{}, nil, err
-	}
-	s.emit(ev)
-	return rec.Worker, response, nil
+	delete(s.pending, requestID)
+	return copyWorker(st.rec.Worker), response, nil
 }
 
-// ApplyWorkerSteersWithContext atomically marks all pending steers applied in
-// acceptance order, appends their user messages to the durable context, and
-// emits worker.steer_applied events. It never applies to a non-running Worker.
-func (s *Store) ApplyWorkerSteersWithContext(workerID string) ([]model.WorkerSteer, []model.Event, []model.ContextMessage, error) {
+// ApplyWorkerSteersWithContext atomically marks pending steers applied in
+// acceptance order and appends their user messages to durable context.
+func (s *Store) ApplyWorkerSteersWithContext(workerID string) ([]model.WorkerSteer, []model.ContextMessage, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tx, err := s.db.Begin()
-	if err != nil {
-		return nil, nil, nil, err
+	st := s.tasks[workerID]
+	if st == nil {
+		return nil, nil, ErrNotFound
 	}
-	defer tx.Rollback()
-	status, err := workerStatusTx(tx, workerID)
-	if err != nil {
-		return nil, nil, nil, err
+	if st.rec.Status != "running" {
+		return nil, nil, ErrNotRunning
 	}
-	if status != "running" {
-		return nil, nil, nil, ErrNotRunning
+	if st.context == nil {
+		return nil, nil, fmt.Errorf("%w: missing context header", ErrContextState)
 	}
-	var awaiting int
-	err = tx.QueryRow(`SELECT awaiting_model FROM worker_contexts WHERE worker_id = ?`, workerID).Scan(&awaiting)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil, nil, fmt.Errorf("%w: missing context header", ErrContextState)
-	}
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	if awaiting != 0 {
-		return nil, nil, nil, fmt.Errorf("%w: steer apply while awaiting model", ErrContextState)
-	}
-	rows, err := tx.Query(`SELECT request_id, worker_id, message, accepted_at, applied_at FROM worker_steers
-		WHERE worker_id = ? AND applied_at = '' ORDER BY rowid ASC`, workerID)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	pending := make([]model.WorkerSteer, 0)
-	for rows.Next() {
-		var st model.WorkerSteer
-		if err := rows.Scan(&st.RequestID, &st.WorkerID, &st.Message, &st.AcceptedAt, &st.AppliedAt); err != nil {
-			rows.Close()
-			return nil, nil, nil, err
-		}
-		pending = append(pending, st)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, nil, nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, nil, nil, err
-	}
-	if len(pending) == 0 {
-		return nil, nil, nil, nil
+	if st.context.AwaitingModel {
+		return nil, nil, fmt.Errorf("%w: steer apply while awaiting model", ErrContextState)
 	}
 	now := nowUTC()
-	steers := make([]model.WorkerSteer, 0, len(pending))
-	events := make([]model.Event, 0, len(pending))
-	messages := make([]model.ContextMessage, 0, len(pending))
-	for _, st := range pending {
-		st.AppliedAt = now
-		if _, err := tx.Exec(`UPDATE worker_steers SET applied_at = ? WHERE request_id = ?`, now, st.RequestID); err != nil {
-			return nil, nil, nil, err
+	newCtx := copyContext(st.context)
+	newSteers := append([]model.WorkerSteer{}, st.steers...)
+	applied := []model.WorkerSteer{}
+	messages := []model.ContextMessage{}
+	for i := range newSteers {
+		if newSteers[i].AppliedAt != "" {
+			continue
 		}
-		msg := model.ContextMessage{Role: "user", Content: st.Message}
-		if _, err := appendWorkerMessageTx(tx, workerID, msg, now); err != nil {
-			return nil, nil, nil, err
+		newSteers[i].AppliedAt = now
+		applied = append(applied, newSteers[i])
+		msg := model.ContextMessage{Role: "user", Content: newSteers[i].Message}
+		if _, err := appendMessageChecked(newCtx, msg); err != nil {
+			return nil, nil, err
 		}
-		ev, err := s.appendEventTx(tx, "worker.steer_applied", workerID, map[string]string{
-			"requestId": st.RequestID, "message": st.Message,
-		})
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		steers = append(steers, st)
 		messages = append(messages, msg)
-		events = append(events, ev)
 	}
-	if _, err := tx.Exec(`UPDATE worker_contexts SET updated_at = ? WHERE worker_id = ?`, now, workerID); err != nil {
-		return nil, nil, nil, err
+	if len(applied) == 0 {
+		return nil, nil, nil
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, nil, nil, err
+	ops := []taskOp{
+		{Op: "steers.put", Steers: &newSteers},
+		{Op: "context.messages_append", Messages: &messages},
 	}
-	for _, ev := range events {
-		s.emit(ev)
+	if err := s.commitTaskOpsLocked(st, ops, false); err != nil {
+		return nil, nil, err
 	}
-	return steers, events, messages, nil
+	return applied, messages, nil
 }
 
-// ListWorkerSteers returns steers for a worker in acceptance order.
+// ListWorkerSteers returns accepted steers in acceptance order.
 func (s *Store) ListWorkerSteers(workerID string) ([]model.WorkerSteer, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.db.Query("SELECT request_id, worker_id, message, accepted_at, applied_at FROM worker_steers WHERE worker_id = ? ORDER BY rowid ASC", workerID)
-	if err != nil {
-		return nil, err
+	st := s.tasks[workerID]
+	if st == nil {
+		return nil, ErrNotFound
 	}
-	defer rows.Close()
-	out := []model.WorkerSteer{}
-	for rows.Next() {
-		var st model.WorkerSteer
-		if err := rows.Scan(&st.RequestID, &st.WorkerID, &st.Message, &st.AcceptedAt, &st.AppliedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, st)
-	}
-	return out, rows.Err()
+	return append([]model.WorkerSteer{}, st.steers...), nil
 }
 
-// ListPendingSteers returns accepted but not yet applied steers for a worker.
+// ListPendingSteers returns accepted but unapplied steers in acceptance order.
 func (s *Store) ListPendingSteers(workerID string) ([]model.WorkerSteer, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.db.Query("SELECT request_id, worker_id, message, accepted_at, applied_at FROM worker_steers WHERE worker_id = ? AND applied_at = '' ORDER BY rowid ASC", workerID)
-	if err != nil {
-		return nil, err
+	st := s.tasks[workerID]
+	if st == nil {
+		return nil, ErrNotFound
 	}
-	defer rows.Close()
 	out := []model.WorkerSteer{}
-	for rows.Next() {
-		var st model.WorkerSteer
-		if err := rows.Scan(&st.RequestID, &st.WorkerID, &st.Message, &st.AcceptedAt, &st.AppliedAt); err != nil {
-			return nil, err
+	for _, stv := range st.steers {
+		if stv.AppliedAt == "" {
+			out = append(out, stv)
 		}
-		out = append(out, st)
 	}
-	return out, rows.Err()
+	return out, nil
 }

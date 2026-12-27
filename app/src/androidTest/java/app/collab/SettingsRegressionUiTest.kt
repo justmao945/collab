@@ -1,5 +1,6 @@
 package app.collab
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
@@ -19,15 +20,12 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import app.collab.data.SyncCursor
 import app.collab.model.AgentSettings
-import app.collab.model.ChildProfile
 import app.collab.model.DEFAULT_AGENT_PROMPT
-import app.collab.model.ModelInfo
+import app.collab.model.NodeAgent
 import app.collab.model.ProjectInfo
-import app.collab.model.WorkerSnapshot
+import app.collab.model.WorkerSummary
 import app.collab.provider.ProviderCatalog
-import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -46,42 +44,33 @@ class SettingsRegressionUiTest {
     private lateinit var viewModel: CollabViewModel
     private var scenario: ActivityScenario<MainActivity>? = null
 
-    private val model = ModelInfo(
-        alias = "kimi",
-        name = "Kimi K2",
-        provider = "kimi",
-        modelId = "k2",
-        efforts = listOf("low", "high"),
-        defaultEffort = "high",
-    )
-    private val project = ProjectInfo(id = "proj", name = "Collab App")
-    private val profile = ChildProfile(
+    private val agent = NodeAgent(
         id = "p1",
-        slug = "builder",
         name = "Builder",
-        intendedUse = "Implementation",
-        prompt = "Write code carefully",
+        description = "Implementation",
+        provider = "kimi",
         modelAlias = "kimi",
+        modelName = "Kimi K2",
+        modelId = "k2",
         effort = "low",
         revision = 2,
-        archived = false,
     )
-    private val worker = WorkerSnapshot(
+    private val project = ProjectInfo(id = "proj", name = "Collab App", root = "/work", activeWorkers = 1)
+    private val worker = WorkerSummary(
         id = "w1",
-        projectId = "proj",
-        profileId = "p1",
-        profileRevision = 2,
         name = "Builder",
+        projectId = "proj",
+        projectName = "Collab App",
+        profileId = "p1",
+        profileName = "Builder",
         modelAlias = "kimi",
         modelName = "Kimi K2",
         effort = "high",
-        brief = "Fix bug",
         status = "running",
         currentActivity = "Editing files",
         turn = 3,
         createdAt = 1000,
         updatedAt = 2000,
-        result = "Partial result",
     )
 
     @Before
@@ -106,7 +95,11 @@ class SettingsRegressionUiTest {
         waitForTag("settings_screen")
         composeRule.onNodeWithTag("settings_large_models").performClick()
         waitForTag("large_models_screen")
-        composeRule.onNodeWithTag("provider_row_kimi").performClick()
+        assertTrue(
+            "Models is providers-only; Chat settings live under Agents",
+            composeRule.onAllNodesWithTag("agent_row_director").fetchSemanticsNodes().isEmpty(),
+        )
+        composeRule.onNodeWithTag("provider_row_kimi").performScrollTo().performClick()
         waitForTag("provider_detail_screen")
         waitForTag("kimi_key_input")
         composeRule.onNodeWithTag("kimi_save_button").assertIsNotEnabled()
@@ -139,79 +132,57 @@ class SettingsRegressionUiTest {
     }
 
     @Test
-    fun profileRevisionConflictRefreshesRevisionAndRetriesSave() {
+    fun builtInChildAgentsAreReadOnlyFromNode() {
         val gateway = FakeUiNodeGateway().apply {
             projects = listOf(project)
-            models = listOf(model)
-            profiles = listOf(profile)
+            agents = listOf(agent)
         }
         assertTrue(runBlocking { app.container.resetForTests(gateway, FakeUiKimiGateway()) })
-        runBlocking {
-            val stores = app.container.stores!!
-            stores.cache.replaceSnapshot(
-                projects = listOf(project),
-                models = listOf(model),
-                profiles = listOf(profile),
-                workers = emptyList(),
-                cursor = SyncCursor(epoch = "e-ui", lastSeq = 0, headSeq = 0),
-            )
-            stores.cache.savePaired(CollabTestSupport.pairedNode())
-        }
-        launchAndWait { it.profiles.isNotEmpty() && it.pairedNode != null }
+        runBlocking { app.container.stores!!.cache.savePaired(CollabTestSupport.pairedNode()) }
+        launchAndWait { it.agents.any { agent -> agent.id == "p1" } && it.pairedNode != null }
 
         openFunctions()
         composeRule.onNodeWithTag("function_item_settings").performClick()
         waitForTag("settings_screen")
         composeRule.onNodeWithTag("settings_agent").performClick()
         waitForTag("settings_agents_screen")
+        composeRule.onNodeWithTag("agent_row_director").assertIsDisplayed()
         composeRule.onNodeWithTag("agent_row_children").performClick()
         waitForTag("settings_child_agents_screen")
-        waitForTag("profile_row_p1")
-        composeRule.onNodeWithTag("profile_row_p1").performClick()
-        waitForTag("child_profile_edit_screen")
-        waitForInput("profile_name_input", "Builder")
-
-        gateway.profileConflictsRemaining = 1
-        composeRule.onNodeWithTag("profile_effort_field").performScrollTo().performClick()
-        waitForTag("profile_effort_field:option:high")
-        composeRule.onNodeWithTag("profile_effort_field:option:high").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("profile_save_button").performScrollTo()
-        composeRule.onNodeWithTag("profile_save_button").performClick()
-        CollabTestSupport.waitFor("conflicting save attempt") { gateway.profileWrites.size == 1 }
-        waitForText("Revision 3")
-
-        composeRule.onNodeWithTag("profile_save_button").performScrollTo()
-        composeRule.onNodeWithTag("profile_save_button").performClick()
-        CollabTestSupport.waitFor("retried save") { gateway.profileWrites.size == 2 }
-        waitForTag("settings_child_agents_screen")
-        val writes = gateway.profileWrites.toList()
-        assertEquals(2, writes[0].revision)
-        assertEquals("fresh revision from conflict sync", 3, writes[1].revision)
-        assertEquals("high", writes[1].effort)
-        assertEquals(4, gateway.profiles.first { it.id == "p1" }.revision)
+        waitForTag("child_agent_row_p1")
+        composeRule.onNodeWithText("Builder").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Kimi K2", substring = true).fetchSemanticsNodes().isNotEmpty()
+        assertTrue(
+            "read-only built-in agents have no create control",
+            composeRule.onAllNodesWithTag("child_agents_new").fetchSemanticsNodes().isEmpty(),
+        )
+        val beforeRefresh = gateway.calls.count { it == "getAgents" }
+        composeRule.onNodeWithTag("child_agents_refresh").performClick()
+        CollabTestSupport.waitFor("manual refresh fetches agents") {
+            gateway.calls.count { it == "getAgents" } > beforeRefresh
+        }
+        assertTrue(
+            "read-only agent rows have no click action",
+            composeRule.onNodeWithTag("child_agent_row_p1")
+                .fetchSemanticsNode().config.getOrNull(SemanticsActions.OnClick) == null,
+        )
+        assertTrue(
+            "read-only agent rows never open an editor",
+            composeRule.onAllNodesWithTag("child_profile_edit_screen").fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithTag("profile_save_button").fetchSemanticsNodes().isEmpty(),
+        )
+        assertTrue("no profile write API calls", gateway.calls.none { it.contains("Profile") })
     }
 
     @Test
     fun workerSteerAndAgentEffortSurviveActivityRecreation() {
         val gateway = FakeUiNodeGateway().apply {
             projects = listOf(project)
-            models = listOf(model)
-            profiles = listOf(profile)
+            agents = listOf(agent)
             workers = listOf(worker)
         }
         assertTrue(runBlocking { app.container.resetForTests(gateway, FakeUiKimiGateway()) })
-        runBlocking {
-            val stores = app.container.stores!!
-            stores.cache.replaceSnapshot(
-                projects = listOf(project),
-                models = listOf(model),
-                profiles = listOf(profile),
-                workers = listOf(worker),
-                cursor = SyncCursor(epoch = "e-ui", lastSeq = 0, headSeq = 0),
-            )
-            stores.cache.savePaired(CollabTestSupport.pairedNode())
-        }
+        runBlocking { app.container.stores!!.cache.savePaired(CollabTestSupport.pairedNode()) }
         launchAndWait { it.workers.isNotEmpty() }
 
         runOnMain { viewModel.navigate(AppRoute.WorkerDetail("w1")) }
@@ -226,8 +197,6 @@ class SettingsRegressionUiTest {
         runOnMain { viewModel.navigate(AppRoute.Agent) }
         waitForTag("settings_agent_screen")
         waitForTag("agent_prompt_toggle")
-        // The Chat prompt is the built-in read-only text: there is no editable field, even
-        // after expanding the full prompt.
         composeRule.onNodeWithTag("agent_prompt_toggle").performScrollTo().performClick()
         composeRule.waitForIdle()
         waitForTag("agent_prompt_text")
@@ -261,52 +230,34 @@ class SettingsRegressionUiTest {
         waitForTag("settings_screen")
         composeRule.onNodeWithTag("settings_agent").performClick()
         waitForTag("settings_agents_screen")
-        waitForText("Synced from Agent Node")
-        waitForText("No profiles · pair an Agent Node")
-        waitForText("Not paired")
-        waitForText("Not signed in")
-        assertTrue(
-            "Agent card footer strip must be removed",
-            composeRule.onAllNodesWithTag("agent_sign_in_row").fetchSemanticsNodes().isEmpty() &&
-                composeRule.onAllNodesWithTag("agent_children_sync_now")
-                    .fetchSemanticsNodes().isEmpty() &&
-                composeRule.onAllNodesWithText("Not signed in — this agent cannot run", substring = true)
-                    .fetchSemanticsNodes().isEmpty(),
-        )
-        composeRule.onNodeWithTag("agent_row_director").performClick()
-        waitForTag("settings_agent_screen")
-        composeRule.onNodeWithTag("agent_model_sign_in").assertIsDisplayed()
-        composeRule.onNodeWithTag("top_bar_back").performClick()
-        waitForTag("settings_agents_screen")
+        composeRule.onNodeWithTag("agent_row_director").assertIsDisplayed()
         composeRule.onNodeWithTag("agent_row_children").performClick()
         waitForTag("settings_child_agents_screen")
-        waitForText("Pair an Agent Node to load and edit child agent profiles synced from it.")
-        composeRule.onNodeWithTag("child_agents_new").assertIsNotEnabled()
+        waitForText("Pair an Agent Node to load its built-in child agents.")
+        waitForText("Pair with the QR code shown by collab-node on your computer.", substring = true)
+        waitForText("Not paired")
+        assertTrue(
+            "read-only unpaired child list has no create control",
+            composeRule.onAllNodesWithTag("child_agents_new").fetchSemanticsNodes().isEmpty(),
+        )
         composeRule.onNodeWithTag("child_agents_refresh").assertIsEnabled()
         assertTrue(
             "Unpaired child agents must not show chat provider sign-in state",
             composeRule.onAllNodesWithText("Signed in", substring = true)
                 .fetchSemanticsNodes().isEmpty(),
         )
+        composeRule.onNodeWithTag("top_bar_back").performClick()
+        waitForTag("settings_agents_screen")
+        composeRule.onNodeWithTag("agent_row_director").performClick()
+        waitForTag("settings_agent_screen")
+        composeRule.onNodeWithTag("agent_model_sign_in").assertIsDisplayed()
     }
 
     @Test
     fun contextThresholdRowStacksLabelAboveInputAndAutoSaves() {
-        val gateway = FakeUiNodeGateway().apply {
-            projects = listOf(project)
-            models = listOf(model)
-            profiles = listOf(profile)
-        }
-        assertTrue(runBlocking { app.container.resetForTests(gateway, FakeUiKimiGateway()) })
+        assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), FakeUiKimiGateway()) })
         runBlocking {
             val stores = app.container.stores!!
-            stores.cache.replaceSnapshot(
-                projects = listOf(project),
-                models = listOf(model),
-                profiles = listOf(profile),
-                workers = emptyList(),
-                cursor = SyncCursor(epoch = "e-ui", lastSeq = 0, headSeq = 0),
-            )
             stores.cache.savePaired(CollabTestSupport.pairedNode())
             stores.settings.saveAgentSettings(
                 AgentSettings(effort = "high", contextThresholdPercent = 50),
@@ -378,14 +329,18 @@ class SettingsRegressionUiTest {
         composeRule.waitForIdle()
     }
 
+    private fun openFunctions() {
+        composeRule.onNodeWithTag("composer_functions_button").performClick()
+        waitForTag("function_sheet")
+    }
+
     private fun closeScenario() {
         runCatching { scenario?.close() }
         scenario = null
     }
 
-    private fun openFunctions() {
-        composeRule.onNodeWithTag("composer_functions_button").performClick()
-        waitForTag("function_sheet")
+    private fun runOnMain(block: () -> Unit) {
+        scenario?.onActivity { block() } ?: block()
     }
 
     private fun waitForTag(tag: String) {
@@ -395,9 +350,9 @@ class SettingsRegressionUiTest {
         composeRule.waitForIdle()
     }
 
-    private fun waitForText(text: String) {
+    private fun waitForText(text: String, substring: Boolean = false) {
         composeRule.waitUntil(10_000) {
-            composeRule.onAllNodesWithText(text, substring = true, useUnmergedTree = true)
+            composeRule.onAllNodesWithText(text, substring = substring, useUnmergedTree = true)
                 .fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.waitForIdle()
@@ -415,9 +370,5 @@ class SettingsRegressionUiTest {
         return node.config.getOrNull(SemanticsProperties.EditableText)?.text
             ?: node.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
             ?: ""
-    }
-
-    private fun runOnMain(block: () -> Unit) {
-        scenario?.onActivity { block() } ?: block()
     }
 }

@@ -5,6 +5,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.TextView
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertContentDescriptionEquals
@@ -30,16 +31,14 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import app.collab.data.SyncCursor
-import app.collab.model.ChildProfile
 import app.collab.model.DEFAULT_AGENT_PROMPT
 import app.collab.model.ModelCompletion
 import app.collab.model.ModelDelta
-import app.collab.model.ModelInfo
-import app.collab.model.ProfileWriteRequest
+import app.collab.model.NodeAgent
 import app.collab.model.ProjectInfo
 import app.collab.model.ToolSpec
-import app.collab.model.WorkerSnapshot
+import app.collab.model.WorkerCounts
+import app.collab.model.WorkerSummary
 import app.collab.net.DirectorGateway
 import app.collab.provider.ProviderCatalog
 import java.util.concurrent.atomic.AtomicInteger
@@ -67,42 +66,36 @@ class PolishRegressionUiTest {
     private val density: Float
         get() = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
 
-    private val model = ModelInfo(
-        alias = "kimi",
-        name = "Kimi K2",
-        provider = "kimi",
-        modelId = "k2",
-        efforts = listOf("low", "high"),
-        defaultEffort = "high",
-    )
-    private val project = ProjectInfo(id = "proj", name = "Collab App")
-    private val profile = ChildProfile(
+    private val agent = NodeAgent(
         id = "p1",
-        slug = "builder",
         name = "Builder",
-        intendedUse = "Implementation",
-        prompt = "Write code carefully",
+        description = "Implementation",
+        provider = "kimi",
         modelAlias = "kimi",
+        modelName = "Kimi K2",
+        modelId = "k2",
         effort = "low",
         revision = 2,
-        archived = false,
     )
-    private val worker = WorkerSnapshot(
+    private val project = ProjectInfo(id = "proj", name = "Collab App", root = "/work", activeWorkers = 1)
+    private val worker = WorkerSummary(
         id = "w1",
-        projectId = "proj",
-        profileId = "p1",
-        profileRevision = 2,
         name = "Builder",
+        projectId = "proj",
+        projectName = "Collab App",
+        profileId = "p1",
+        profileName = "Builder",
+        profileRevision = 2,
         modelAlias = "kimi",
         modelName = "Kimi K2",
         effort = "high",
-        brief = "Fix bug",
         status = "running",
         currentActivity = "Editing files",
         turn = 3,
         createdAt = 1000,
         updatedAt = 2000,
-        result = "Partial result",
+        elapsedMs = 3000,
+        counts = WorkerCounts(changedFiles = 1, testEvidence = 1),
     )
 
     @Before
@@ -206,24 +199,16 @@ class PolishRegressionUiTest {
     fun functionGridGeometryAndChildAgentsBackReturnsToAgents() {
         val gateway = FakeUiNodeGateway().apply {
             projects = listOf(project)
-            models = listOf(model)
-            profiles = listOf(profile)
+            agents = listOf(agent)
             workers = listOf(worker)
         }
         assertTrue(runBlocking { app.container.resetForTests(gateway, FakeUiKimiGateway()) })
         runBlocking {
             val stores = app.container.stores!!
-            stores.cache.replaceSnapshot(
-                projects = listOf(project),
-                models = listOf(model),
-                profiles = listOf(profile),
-                workers = listOf(worker),
-                cursor = SyncCursor(epoch = "e-ui", lastSeq = 0, headSeq = 0),
-            )
             stores.cache.savePaired(CollabTestSupport.pairedNode())
             stores.todos.add("Ship release")
         }
-        launchAndWait { it.workers.isNotEmpty() && it.todo.isNotEmpty() }
+        launchAndWait { it.workers.isNotEmpty() && it.todo.isNotEmpty() && it.agents.isNotEmpty() }
 
         openFunctions()
         val tasksBounds = composeRule.onNodeWithTag("function_item_tasks").fetchSemanticsNode().boundsInRoot
@@ -281,24 +266,25 @@ class PolishRegressionUiTest {
         waitForTag("settings_agents_screen")
         composeRule.onNodeWithTag("agent_row_children").performClick()
         waitForTag("settings_child_agents_screen")
-        waitForText("Synced from Test Node")
+        waitForTag("child_agent_row_p1")
         assertTrue(
             "Child agents must not show chat provider sign-in state",
             composeRule.onAllNodesWithText("Signed in", substring = true)
                 .fetchSemanticsNodes().isEmpty(),
         )
+        assertTrue(
+            "Built-in child agent rows have no click action",
+            composeRule.onNodeWithTag("child_agent_row_p1")
+                .fetchSemanticsNode().config.getOrNull(SemanticsActions.OnClick) == null,
+        )
+        assertTrue(
+            "Built-in child agents are read-only with no editor route",
+            composeRule.onAllNodesWithTag("child_profile_edit_screen").fetchSemanticsNodes().isEmpty(),
+        )
         composeRule.onNodeWithTag("top_bar_back").performClick()
         waitForTag("settings_agents_screen")
-        composeRule.onNodeWithTag("agent_row_children").performClick()
-        waitForTag("settings_child_agents_screen")
-        waitForTag("profile_row_p1")
-        composeRule.onNodeWithTag("profile_row_p1").performClick()
-        waitForTag("child_profile_edit_screen")
-        waitForText("Revision 2")
         composeRule.onNodeWithTag("top_bar_back").performClick()
-        waitForTag("settings_child_agents_screen")
-        composeRule.onNodeWithTag("top_bar_back").performClick()
-        waitForTag("settings_agents_screen")
+        waitForTag("settings_screen")
     }
 
     private class InterruptingKimiGateway : DirectorGateway {

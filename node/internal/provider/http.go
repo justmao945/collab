@@ -44,9 +44,9 @@ func New(keys map[string]string, base *http.Client) *Client {
 	return newClient(base, copiedKeys, nil)
 }
 
-// NewWithKeyLookup constructs a client that resolves the provider key for
-// every model round, so saved or cleared local credentials take effect without
-// a restart. A nil key with nil error means the provider is not configured.
+// NewWithKeyLookup constructs a client backed by an in-memory provider-key
+// lookup loaded once from the Node desktop config at startup. A nil key with
+// nil error means the provider is not configured.
 func NewWithKeyLookup(lookup func(providerID string) (string, error), base *http.Client) *Client {
 	return newClient(base, nil, lookup)
 }
@@ -123,7 +123,7 @@ func (c *Client) doStream(ctx context.Context, req Request, spec Spec, effort st
 		return Result{}, fmt.Errorf("%w: %w", ErrCredentialsUnavailable, err)
 	}
 	if key == "" {
-		return Result{}, fmt.Errorf("%w: configure an API key in Node Config on the mobile app", ErrNotConfigured)
+		return Result{}, fmt.Errorf("%w: edit the selected provider key in Node config.json and restart Node", ErrNotConfigured)
 	}
 	bodyMap, err := buildChatBody(spec, req, effort)
 	if err != nil {

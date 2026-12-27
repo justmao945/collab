@@ -11,7 +11,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import app.collab.model.WorkerSnapshot
+import app.collab.model.WorkerSummary
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -30,7 +30,7 @@ class WorkerRetryUiTest {
     private lateinit var app: CollabApplication
     private var scenario: ActivityScenario<MainActivity>? = null
 
-    private val worker = WorkerSnapshot(
+    private val worker = WorkerSummary(
         id = "w1",
         projectId = "proj",
         profileId = "p1",
@@ -39,7 +39,6 @@ class WorkerRetryUiTest {
         modelAlias = "kimi",
         modelName = "Kimi K2",
         effort = "high",
-        brief = "Fix bug",
         status = "running",
         currentActivity = "Editing files",
         turn = 1,
@@ -67,7 +66,6 @@ class WorkerRetryUiTest {
         }
         assertTrue(runBlocking { app.container.resetForTests(gateway, FakeUiKimiGateway()) })
         runBlocking {
-            app.container.stores!!.cache.replaceWorkers(listOf(worker))
             app.container.stores!!.cache.savePaired(CollabTestSupport.pairedNode())
         }
         val launched = ActivityScenario.launch(MainActivity::class.java)
@@ -78,6 +76,7 @@ class WorkerRetryUiTest {
         }
         val viewModel = requireNotNull(viewModelRef.get())
         CollabTestSupport.waitFor("ui loaded") { !viewModel.uiState.value.loading }
+        CollabTestSupport.waitFor("worker loaded") { viewModel.uiState.value.workers.any { it.id == "w1" } }
         launched.onActivity { activity ->
             ViewModelProvider(activity)[CollabViewModel::class.java].navigate(AppRoute.WorkerDetail("w1"))
         }

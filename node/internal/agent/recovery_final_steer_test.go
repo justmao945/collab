@@ -129,15 +129,6 @@ func TestRecoveryFinalAssistantFinalizesWithoutProviderOrSteerStartsNextRound(t 
 		if err != nil || len(steers) != 1 || steers[0].AppliedAt == "" {
 			t.Fatalf("steer after recovery = %+v err=%v", steers, err)
 		}
-		appliedEvents := 0
-		for _, typ := range env.eventTypes() {
-			if typ == "worker.steer_applied" {
-				appliedEvents++
-			}
-		}
-		if appliedEvents != 1 {
-			t.Fatalf("steer_applied events = %d, want 1", appliedEvents)
-		}
 	})
 }
 
@@ -186,7 +177,7 @@ func TestRecoveryQueuedStartsAndTerminalNeverRevive(t *testing.T) {
 	env := newAgentEnv(t, streamer, "queued after restart", config.DefaultLimits())
 	for _, tc := range []struct{ id, status string }{
 		{"w-idle", "idle"}, {"w-failed", "failed"}, {"w-interrupted", "interrupted"},
-		{"w-cancelled", "cancelled"}, {"w-dead", "dead"},
+		{"w-cancelled", "cancelled"},
 	} {
 		addWorker(t, env, tc.id, tc.status, "terminal")
 	}
@@ -205,7 +196,7 @@ func TestRecoveryQueuedStartsAndTerminalNeverRevive(t *testing.T) {
 	}
 	for _, tc := range []struct{ id, status string }{
 		{"w-idle", "idle"}, {"w-failed", "failed"}, {"w-interrupted", "interrupted"},
-		{"w-cancelled", "cancelled"}, {"w-dead", "dead"},
+		{"w-cancelled", "cancelled"},
 	} {
 		rec, err := env.st.GetWorker(tc.id)
 		if err != nil || rec.Status != tc.status {
@@ -229,7 +220,7 @@ func TestRecoveryMissingContextInterruptsWithoutSynthesis(t *testing.T) {
 		t.Fatal(err)
 	}
 	base.Status = "cancelled"
-	if _, err := env.st.UpdateWorker(&base); err != nil {
+	if err := env.st.UpdateWorker(&base); err != nil {
 		t.Fatal(err)
 	}
 	addWorker(t, env, "w-missing", "running", "missing context")
@@ -323,15 +314,6 @@ func TestRecoverySteerApplyOrderIsPreservedAtomically(t *testing.T) {
 	}
 	if firstIdx < 0 || secondIdx < 0 || firstIdx >= secondIdx {
 		t.Fatalf("steer message order = first %d second %d msgs=%+v", firstIdx, secondIdx, msgs)
-	}
-	applied := 0
-	for _, typ := range env.eventTypes() {
-		if typ == "worker.steer_applied" {
-			applied++
-		}
-	}
-	if applied != 2 {
-		t.Fatalf("steer_applied events = %d, want 2", applied)
 	}
 }
 

@@ -50,19 +50,8 @@ class LocalizationUiTest {
     }
 
     @Test
-    fun simplifiedChineseResourcesCoverChatAndFunctionSheet() {
-        val sdk = InstrumentationRegistry.getInstrumentation().targetContext
-            .applicationInfo
-            .targetSdkVersion
-        assumeTrue("Per-app locale switching requires Android 13+", sdk >= 33)
-        CollabTestSupport.shell(
-            "cmd locale set-app-locales ${CollabTestSupport.PACKAGE_NAME} --locales zh-CN",
-        )
-        CollabTestSupport.waitFor("zh-CN app locale applied") {
-            CollabTestSupport.shell(
-                "cmd locale get-app-locales ${CollabTestSupport.PACKAGE_NAME}",
-            ).contains("zh-CN")
-        }
+    fun simplifiedChineseResourcesCoverChatFunctionSheetAndReadOnlyAgents() {
+        enableChinese()
         assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), FakeUiKimiGateway()) })
 
         val launched = ActivityScenario.launch(MainActivity::class.java)
@@ -86,35 +75,38 @@ class LocalizationUiTest {
         composeRule.onAllNodesWithText("文档").assertCountEquals(0)
         composeRule.onNodeWithText("设置").assertIsDisplayed()
         composeRule.onNodeWithTag("function_item_settings").performClick()
-        composeRule.waitUntil(10_000) {
-            composeRule.onAllNodesWithTag("settings_screen").fetchSemanticsNodes().isNotEmpty()
-        }
+        waitForTag("settings_screen")
         composeRule.onNodeWithText("智能体节点").assertIsDisplayed()
+
+        // Settings -> Agents holds the Chat card and the read-only built-in child agent card.
         composeRule.onNodeWithTag("settings_agent").performClick()
         waitForTag("settings_agents_screen")
         composeRule.onNodeWithText("聊天").assertIsDisplayed()
-        composeRule.onNodeWithText("从智能体节点同步").assertIsDisplayed()
+        composeRule.onNodeWithText("日常对话、任务协调与子智能体调度").assertIsDisplayed()
+        composeRule.onNodeWithText("来自智能体节点（只读）").assertIsDisplayed()
+        composeRule.onNodeWithTag("agent_row_children").performClick()
+        waitForTag("settings_child_agents_screen")
+        composeRule.onNodeWithText("配对智能体节点后可加载其内置子智能体。").assertIsDisplayed()
+        composeRule.onNodeWithTag("top_bar_back").performClick()
+        waitForTag("settings_agents_screen")
+        composeRule.onNodeWithTag("top_bar_back").performClick()
+        waitForTag("settings_screen")
+
+        // Models is providers-only again; no duplicate Chat card there.
+        composeRule.onNodeWithTag("settings_large_models").performClick()
+        waitForTag("large_models_screen")
+        assertTrue(
+            composeRule.onAllNodesWithTag("agent_row_director").fetchSemanticsNodes().isEmpty(),
+        )
     }
 
     @Test
-    fun simplifiedChineseCoversAgentNodeConfigurationSubpages() {
-        val sdk = InstrumentationRegistry.getInstrumentation().targetContext
-            .applicationInfo
-            .targetSdkVersion
-        assumeTrue("Per-app locale switching requires Android 13+", sdk >= 33)
-        CollabTestSupport.shell(
-            "cmd locale set-app-locales ${CollabTestSupport.PACKAGE_NAME} --locales zh-CN",
-        )
-        CollabTestSupport.waitFor("zh-CN app locale applied") {
-            CollabTestSupport.shell(
-                "cmd locale get-app-locales ${CollabTestSupport.PACKAGE_NAME}",
-            ).contains("zh-CN")
-        }
+    fun simplifiedChineseCoversReadOnlyAgentNodeScreen() {
+        enableChinese()
         assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), FakeUiKimiGateway()) })
         runBlocking {
             app.container.stores!!.cache.savePaired(CollabTestSupport.pairedNode())
         }
-
         val launched = ActivityScenario.launch(MainActivity::class.java)
         scenario = launched
         val ref = java.util.concurrent.atomic.AtomicReference<CollabViewModel>()
@@ -133,48 +125,43 @@ class LocalizationUiTest {
         waitForTag("settings_screen")
         composeRule.onNodeWithTag("settings_node").performScrollTo().performClick()
         waitForTag("settings_node_screen")
-        composeRule.onNodeWithTag("node_projects_row").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("node_models_row").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("node_providers_row").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("node_config_row").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("node_logs_row").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("node_sync_state").assertIsDisplayed()
+        composeRule.onNodeWithText("立即同步").assertIsDisplayed()
+        composeRule.onNodeWithTag("node_rescan_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("node_unpair_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("取消本机配对").assertIsDisplayed()
+        composeRule.onAllNodesWithText("此应用为只读", substring = true)
+            .fetchSemanticsNodes().isNotEmpty()
+        composeRule.onAllNodesWithText("只读缓存", substring = true)
+            .fetchSemanticsNodes().isNotEmpty()
 
-        composeRule.onNodeWithTag("node_projects_row").performScrollTo().performClick()
-        waitForTag("node_projects_screen")
-        waitForText("还没有项目。")
-        composeRule.onNodeWithText("项目").assertIsDisplayed()
-        composeRule.onNodeWithTag("top_bar_back").performClick()
-        waitForTag("settings_node_screen")
+        // Removed Node config subpages must not be reachable or referenced.
+        assertTrue(
+            listOf(
+                "node_projects_row", "node_models_row", "node_providers_row",
+                "node_config_row", "node_devices_row", "node_logs_row",
+            ).all { tag -> composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty() },
+        )
+    }
 
-        composeRule.onNodeWithTag("node_config_row").performScrollTo().performClick()
-        waitForTag("node_config_screen")
-        waitForTag("node_config_node_name")
-        composeRule.onNodeWithText("高级限制").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("运行时详情").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("node_config_runtime_version").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("node_config_advanced_toggle").performScrollTo().performClick()
-        waitForTag("node_config_advanced")
-        waitForText("最大活跃子智能体数")
-        composeRule.onNodeWithTag("top_bar_back").performClick()
-        waitForTag("settings_node_screen")
-
-        composeRule.onNodeWithTag("node_logs_row").performScrollTo().performClick()
-        waitForTag("node_logs_screen")
-        waitForText("还没有日志。")
-        composeRule.onNodeWithText("日志").assertIsDisplayed()
+    private fun enableChinese() {
+        val sdk = InstrumentationRegistry.getInstrumentation().targetContext
+            .applicationInfo
+            .targetSdkVersion
+        assumeTrue("Per-app locale switching requires Android 13+", sdk >= 33)
+        CollabTestSupport.shell(
+            "cmd locale set-app-locales ${CollabTestSupport.PACKAGE_NAME} --locales zh-CN",
+        )
+        CollabTestSupport.waitFor("zh-CN app locale applied") {
+            CollabTestSupport.shell(
+                "cmd locale get-app-locales ${CollabTestSupport.PACKAGE_NAME}",
+            ).contains("zh-CN")
+        }
     }
 
     private fun waitForTag(tag: String) {
         composeRule.waitUntil(10_000) {
             composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.waitForIdle()
-    }
-
-    private fun waitForText(text: String) {
-        composeRule.waitUntil(10_000) {
-            composeRule.onAllNodesWithText(text, substring = true, useUnmergedTree = true)
-                .fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.waitForIdle()
     }

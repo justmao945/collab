@@ -19,7 +19,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.collab.db.TimelineMessageEntity
 import app.collab.model.ProjectInfo
-import app.collab.model.WorkerSnapshot
+import app.collab.model.WorkerSummary
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -158,29 +158,28 @@ class ChatUiTest {
     @Test
     fun runningTaskBadgeAppearsOnlyWhenRunningWorkersExist() {
         val node = FakeUiNodeGateway()
+        node.workers = listOf(
+            WorkerSummary(
+                id = "w-running",
+                name = "Runner",
+                status = "running",
+                createdAt = 1,
+                updatedAt = 1,
+            ),
+            WorkerSummary(
+                id = "w-queued",
+                name = "Queued",
+                status = "queued",
+                createdAt = 2,
+                updatedAt = 2,
+            ),
+        )
         reset(node)
-        runBlocking {
-            val cache = app.container.stores!!.cache
-            cache.upsertWorker(
-                WorkerSnapshot(
-                    id = "w-running",
-                    name = "Runner",
-                    status = "running",
-                    createdAt = 1,
-                    updatedAt = 1,
-                ),
-            )
-            cache.upsertWorker(
-                WorkerSnapshot(
-                    id = "w-queued",
-                    name = "Queued",
-                    status = "queued",
-                    createdAt = 2,
-                    updatedAt = 2,
-                ),
-            )
-        }
+        runBlocking { app.container.stores!!.cache.savePaired(CollabTestSupport.pairedNode()) }
         launchAndWait()
+        CollabTestSupport.waitFor("workers synced") {
+            app.container.stores!!.workers.snapshot().size == 2
+        }
         openFunctions()
 
         composeRule.onNodeWithTag("function_badge_tasks", useUnmergedTree = true).assertExists()

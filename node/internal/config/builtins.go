@@ -1,19 +1,28 @@
 package config
 
-// BuiltinSeedVersion is the meta key used to run one-time built-in seeding.
-// Once set, user edits, archives, or deletions are never overwritten or
-// recreated on later starts.
-const BuiltinSeedVersion = "builtin_defaults_v1"
+// ModelDef is one fixed allowlisted model catalog entry.
+type ModelDef struct {
+	Alias         string
+	Name          string
+	Provider      string
+	ModelID       string
+	Efforts       []string
+	DefaultEffort string
+}
 
-// BuiltinProfile describes one seeded Profile template.
-type BuiltinProfile struct {
+// AgentDef is one fixed built-in Agent. Prompts are code-owned and never
+// exposed through the read-only /v1/agents catalog.
+type AgentDef struct {
 	ID          string
-	Slug        string
 	Name        string
+	ModelAlias  string
+	ModelName   string
+	Provider    string
+	ModelID     string
+	Effort      string
+	Revision    int
 	IntendedUse string
 	Prompt      string
-	ModelAlias  string
-	Effort      string
 }
 
 const (
@@ -22,41 +31,37 @@ const (
 	designerPrompt = `You are a UI/UX designer and frontend implementation worker. Start from the user's goal and information hierarchy. Design simple, native-feeling interfaces with clear primary actions and minimal unnecessary navigation or complexity. Cover concrete empty, loading, error, and offline states. Support accessibility, clear focus, readable contrast, and 48dp touch targets. Respect system dark/light themes and Chinese/English text where applicable. Implement within the assigned project scope, verify the actual rendered surface, and report exact changes, checks, and results. Do not commit or push unless the user explicitly requests it. Never expose secrets, credentials, or private data.`
 )
 
-// BuiltinModels returns the default SQLite model catalog entries. The native
-// provider registry executes opencode-go/deepseek-v4.1-flash and
-// kimi-code/k3.1-pro with efforts low, high, and max; both catalog entries
-// default to max effort.
-func BuiltinModels() []ModelConfig {
-	return []ModelConfig{
-		{
-			Alias: "deepseek-v4.1-flash", Name: "DeepSeek V4.1 Flash",
-			Provider: "opencode-go", ModelID: "deepseek-v4.1-flash",
-			Efforts: []string{"low", "high", "max"}, DefaultEffort: "max",
-		},
-		{
-			Alias: "k3.1-pro", Name: "Kimi K3.1 Pro",
-			Provider: "kimi-code", ModelID: "k3.1-pro",
-			Efforts: []string{"low", "high", "max"}, DefaultEffort: "max",
-		},
+var (
+	builtinModels = []ModelDef{
+		{Alias: "deepseek-v4.1-flash", Name: "DeepSeek V4.1 Flash", Provider: "opencode-go", ModelID: "deepseek-v4.1-flash", Efforts: []string{"low", "high", "max"}, DefaultEffort: "max"},
+		{Alias: "k3.1-pro", Name: "Kimi K3.1 Pro", Provider: "kimi-code", ModelID: "k3.1-pro", Efforts: []string{"low", "high", "max"}, DefaultEffort: "max"},
 	}
+	builtinAgents = []AgentDef{
+		{ID: "task", Name: "General Worker", ModelAlias: "deepseek-v4.1-flash", ModelName: "DeepSeek V4.1 Flash", Provider: "opencode-go", ModelID: "deepseek-v4.1-flash", Effort: "max", Revision: 1, IntendedUse: "General coding, debugging, refactoring, tests, and docs", Prompt: taskPrompt},
+		{ID: "designer", Name: "Designer", ModelAlias: "k3.1-pro", ModelName: "Kimi K3.1 Pro", Provider: "kimi-code", ModelID: "k3.1-pro", Effort: "max", Revision: 1, IntendedUse: "UI/UX, visual and interaction design and implementation", Prompt: designerPrompt},
+	}
+)
+
+// BuiltinModels returns a copy of the fixed allowlisted model catalog.
+func BuiltinModels() []ModelDef {
+	out := make([]ModelDef, len(builtinModels))
+	for i, m := range builtinModels {
+		out[i] = m
+		out[i].Efforts = append([]string(nil), m.Efforts...)
+	}
+	return out
 }
 
-// BuiltinProfiles returns the default Worker configuration templates.
-func BuiltinProfiles() []BuiltinProfile {
-	return []BuiltinProfile{
-		{
-			ID: "task", Slug: "task", Name: "General Worker",
-			IntendedUse: "General coding, debugging, refactoring, tests, and docs",
-			Prompt:      taskPrompt,
-			ModelAlias:  "deepseek-v4.1-flash",
-			Effort:      "max",
-		},
-		{
-			ID: "designer", Slug: "designer", Name: "Designer",
-			IntendedUse: "UI/UX, visual and interaction design and implementation",
-			Prompt:      designerPrompt,
-			ModelAlias:  "k3.1-pro",
-			Effort:      "max",
-		},
+// BuiltinAgents returns a copy of the fixed built-in Agent catalog.
+func BuiltinAgents() []AgentDef {
+	return append([]AgentDef(nil), builtinAgents...)
+}
+
+func LookupAgent(id string) (AgentDef, bool) {
+	for _, a := range builtinAgents {
+		if a.ID == id {
+			return a, true
+		}
 	}
+	return AgentDef{}, false
 }

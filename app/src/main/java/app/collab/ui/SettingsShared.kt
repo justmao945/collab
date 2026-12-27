@@ -148,7 +148,7 @@ internal fun AgentListCard(
     modelLine: String,
     meta: String,
     ready: Boolean,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
     testTag: String,
     modifier: Modifier = Modifier,
     readyLabel: String = stringResource(R.string.provider_api_key_saved_state),
@@ -160,7 +160,13 @@ internal fun AgentListCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(role = Role.Button, onClick = onClick)
+                .then(
+                    if (onClick != null) {
+                        Modifier.clickable(role = Role.Button, onClick = onClick)
+                    } else {
+                        Modifier
+                    },
+                )
                 .testTag(testTag)
                 .padding(start = 14.dp, end = 12.dp, top = 13.dp, bottom = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -247,12 +253,14 @@ internal fun AgentListCard(
                     )
                 }
             }
-            Icon(
-                painter = painterResource(R.drawable.ic_chevron_right),
-                contentDescription = null,
-                tint = LocalCollabColors.current.chevron,
-                modifier = Modifier.size(18.dp),
-            )
+            if (onClick != null) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_chevron_right),
+                    contentDescription = null,
+                    tint = LocalCollabColors.current.chevron,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
     }
 }
@@ -266,7 +274,6 @@ internal val directorToolSpecs: List<Pair<String, Int>> = listOf(
     "worker_profile_list" to R.string.agent_tool_worker_profile_list,
     "delegate_task" to R.string.agent_tool_delegate_task,
     "task_status" to R.string.agent_tool_task_status,
-    "task_result" to R.string.agent_tool_task_result,
     "task_steer" to R.string.agent_tool_task_steer,
     "task_cancel" to R.string.agent_tool_task_cancel,
 )

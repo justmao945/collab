@@ -8,11 +8,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -22,8 +17,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.collab.R
 import app.collab.model.WorkerMetrics
-import app.collab.model.WorkerSnapshot
-import kotlinx.coroutines.delay
+import app.collab.model.WorkerSummary
 
 private data class WorkerMetricCell(
     val label: String,
@@ -32,25 +26,23 @@ private data class WorkerMetricCell(
     val wide: Boolean = false,
 )
 
-/** Craft-style metric grid: real usage first (Context/Speed/Tokens/Cache/Requests), then job data. */
+/** Metric grid backed only by real WorkerSummary usage/counts/timestamps; missing values stay "—". */
 @Composable
 internal fun WorkerMetricGrid(
-    worker: WorkerSnapshot,
+    worker: WorkerSummary,
     projectName: String,
     profileName: String,
 ) {
-    val running = worker.status == "running"
-    val now = rememberElapsedNow(running)
     val cells = listOf(
         WorkerMetricCell(
             label = stringResource(R.string.worker_metric_context),
-            value = WorkerMetrics.contextText(worker.usage, worker.contextWindow),
+            value = WorkerMetrics.contextText(worker.usage),
             tag = "worker_detail_context",
             wide = true,
         ),
         WorkerMetricCell(
             label = stringResource(R.string.worker_metric_elapsed),
-            value = WorkerMetrics.elapsedText(worker.startedAt, worker.finishedAt, running, now),
+            value = WorkerMetrics.elapsedText(worker.elapsedMs),
             tag = "worker_detail_elapsed",
         ),
         WorkerMetricCell(
@@ -74,25 +66,19 @@ internal fun WorkerMetricGrid(
             tag = "worker_detail_requests",
         ),
         WorkerMetricCell(
-            label = stringResource(R.string.worker_metric_web_requests),
-            value = WorkerMetrics.UNAVAILABLE,
-            tag = "worker_detail_web_requests",
-        ),
-        WorkerMetricCell(
-            label = stringResource(R.string.worker_metric_cost),
-            value = WorkerMetrics.UNAVAILABLE,
-            tag = "worker_detail_cost",
-            wide = true,
-        ),
-        WorkerMetricCell(
             label = stringResource(R.string.worker_field_turn),
             value = worker.turn.toString(),
             tag = "worker_detail_turn",
         ),
         WorkerMetricCell(
-            label = stringResource(R.string.worker_metric_changed_paths),
-            value = worker.changedPaths.size.toString(),
+            label = stringResource(R.string.worker_metric_changed_files),
+            value = worker.counts.changedFiles.toString(),
             tag = "worker_detail_changed_count",
+        ),
+        WorkerMetricCell(
+            label = stringResource(R.string.worker_metric_test_evidence),
+            value = worker.counts.testEvidence.toString(),
+            tag = "worker_detail_tests_count",
         ),
         WorkerMetricCell(
             label = stringResource(R.string.worker_field_project),
@@ -103,11 +89,6 @@ internal fun WorkerMetricGrid(
             label = stringResource(R.string.worker_field_profile),
             value = profileName,
             tag = "worker_detail_profile",
-        ),
-        WorkerMetricCell(
-            label = stringResource(R.string.worker_metric_test_evidence),
-            value = worker.testEvidence.size.toString(),
-            tag = "worker_detail_tests_count",
         ),
         WorkerMetricCell(
             label = stringResource(R.string.worker_metric_updated),
@@ -129,9 +110,7 @@ internal fun WorkerMetricGrid(
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     WorkerMetricItem(first, Modifier.weight(1f))
-                    if (second != null) {
-                        WorkerMetricItem(second, Modifier.weight(1f))
-                    }
+                    if (second != null) WorkerMetricItem(second, Modifier.weight(1f))
                 }
                 index += if (second != null) 2 else 1
             }
@@ -165,17 +144,4 @@ private fun WorkerMetricItem(cell: WorkerMetricCell, modifier: Modifier) {
         )
         Hairline(Modifier.padding(top = 7.dp))
     }
-}
-
-@Composable
-private fun rememberElapsedNow(active: Boolean): Long {
-    var now by remember(active) { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(active) {
-        if (!active) return@LaunchedEffect
-        while (true) {
-            now = System.currentTimeMillis()
-            delay(1_000L)
-        }
-    }
-    return now
 }

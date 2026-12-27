@@ -1,7 +1,6 @@
 package app.collab
 
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
@@ -14,15 +13,15 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import app.collab.model.ChildProfile
-import app.collab.model.ModelInfo
+import app.collab.model.NodeAgent
 import app.collab.model.ProjectInfo
-import app.collab.model.WorkerSnapshot
+import app.collab.model.WorkerCounts
+import app.collab.model.WorkerSummary
+import app.collab.model.WorkerUsage
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -40,45 +39,45 @@ class TasksWorkerUiTest {
     private lateinit var app: CollabApplication
     private var scenario: ActivityScenario<MainActivity>? = null
 
-    private val model = ModelInfo(
-        alias = "kimi",
-        name = "Kimi K2",
-        provider = "kimi",
-        modelId = "k2",
-        efforts = listOf("low", "high", "max"),
-        defaultEffort = "high",
-    )
-    private val profile = ChildProfile(
+    private val agent = NodeAgent(
         id = "p1",
-        slug = "builder",
         name = "Builder",
-        intendedUse = "Implementation",
-        prompt = "Write code carefully",
+        description = "Implementation",
+        provider = "kimi",
         modelAlias = "kimi",
+        modelName = "Kimi K2",
+        modelId = "k2",
         effort = "low",
         revision = 2,
-        archived = false,
     )
-    private val project = ProjectInfo(id = "proj", name = "Collab App")
-    private val worker = WorkerSnapshot(
+    private val project = ProjectInfo(id = "proj", name = "Collab App", root = "/work", activeWorkers = 1)
+    private val worker = WorkerSummary(
         id = "w1",
-        projectId = "proj",
-        profileId = "p1",
-        profileRevision = 2,
         name = "Builder",
+        projectId = "proj",
+        projectName = "Collab App",
+        profileId = "p1",
+        profileName = "Builder",
+        profileRevision = 2,
         modelAlias = "kimi",
         modelName = "Kimi K2",
         effort = "high",
-        brief = "Fix bug",
         status = "running",
         currentActivity = "Editing files",
         turn = 3,
         createdAt = 1000,
         updatedAt = 2000,
-        result = "Partial result",
-        error = "",
-        changedPaths = listOf("app/Main.kt"),
-        testEvidence = listOf("unit"),
+        elapsedMs = 3000,
+        usage = WorkerUsage(
+            contextTokens = 1200,
+            contextWindow = 100000,
+            inputTokens = 900,
+            outputTokens = 120,
+            cachedInputTokens = 300,
+            requests = 2,
+            outputTokensPerSecond = 15.5,
+        ),
+        counts = WorkerCounts(changedFiles = 1, testEvidence = 1),
     )
 
     @Before
@@ -95,27 +94,25 @@ class TasksWorkerUiTest {
     }
 
     @Test
-    fun tasksShowTodoAndWorkersWithSeparateSteerAndAbortAndProfileEditing() {
+    fun tasksShowSummaryWorkersAndReadOnlyBuiltInAgents() {
         val gateway = FakeUiNodeGateway().apply {
             projects = listOf(project)
-            models = listOf(model)
-            profiles = listOf(profile)
+            agents = listOf(agent)
             workers = listOf(worker)
         }
         assertTrue(runBlocking { app.container.resetForTests(gateway, FakeUiKimiGateway()) })
         runBlocking {
             val stores = app.container.stores!!
-            stores.cache.replaceModels(listOf(model))
-            stores.cache.replaceProfiles(listOf(profile))
-            stores.cache.replaceProjects(listOf(project))
-            stores.cache.replaceWorkers(listOf(worker))
             stores.todos.add("Ship release")
             stores.cache.savePaired(CollabTestSupport.pairedNode())
         }
 
         val launched = ActivityScenario.launch(MainActivity::class.java)
         scenario = launched
-        waitForLoaded(launched)
+        val viewModel = waitForLoaded(launched)
+        CollabTestSupport.waitFor("worker summary loaded") {
+            viewModel.uiState.value.workers.any { it.id == "w1" }
+        }
         composeRule.onNodeWithTag("composer_functions_button").performClick()
         waitForTag("function_sheet")
         composeRule.onNodeWithTag("function_item_tasks").performClick()
@@ -133,35 +130,15 @@ class TasksWorkerUiTest {
         composeRule.onNodeWithText("Active").assertIsDisplayed()
         composeRule.onNodeWithText("Builder").assertIsDisplayed()
         assertTrue(
-            "Craft-style task cards stay compact and move model/project/result to detail",
+            "compact task cards move model/project/output to read-only detail",
             composeRule.onAllNodesWithText("Model: Kimi K2 · high").fetchSemanticsNodes().isEmpty() &&
                 composeRule.onAllNodesWithText("Project: Collab App").fetchSemanticsNodes().isEmpty() &&
-                composeRule.onAllNodesWithText("Result: Partial result").fetchSemanticsNodes().isEmpty(),
+                composeRule.onAllNodesWithText("Partial result").fetchSemanticsNodes().isEmpty(),
         )
-        assertTrue(
-            "manual todo input must be removed",
-            composeRule.onAllNodesWithTag("todo_add_input").fetchSemanticsNodes().isEmpty(),
-        )
-        assertTrue(
-            "manual todo button must be removed",
-            composeRule.onAllNodesWithTag("todo_add_button").fetchSemanticsNodes().isEmpty(),
-        )
-        // Cards are compact: one status header, one-line result, no profile/activity duplicate, no steer composer.
-        assertTrue(
-            "duplicate status line must be removed from cards",
-            composeRule.onAllNodesWithText("State: Running").fetchSemanticsNodes().isEmpty(),
-        )
-        assertTrue(
-            "card shows exactly one activity/result summary line",
-            composeRule.onAllNodesWithText("Activity: Editing files").fetchSemanticsNodes().isEmpty(),
-        )
-        assertTrue(
-            composeRule.onAllNodesWithTag("worker_card_steer_input_w1").fetchSemanticsNodes().isEmpty(),
-        )
-        assertTrue(
-            composeRule.onAllNodesWithTag("worker_card_steer_send_w1").fetchSemanticsNodes().isEmpty(),
-        )
-        assertTrue(composeRule.onAllNodesWithText("Builder").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(composeRule.onAllNodesWithTag("todo_add_input").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithTag("todo_add_button").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithTag("worker_card_steer_input_w1").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithTag("worker_card_steer_send_w1").fetchSemanticsNodes().isEmpty())
 
         composeRule.onNodeWithTag("worker_card_open_w1").performClick()
         waitForTag("worker_detail_screen")
@@ -178,19 +155,33 @@ class TasksWorkerUiTest {
         composeRule.onNodeWithTag("worker_detail_project").assertIsDisplayed()
             .assertTextContains("Collab App")
         composeRule.onNodeWithTag("worker_detail_list")
-            .performScrollToNode(hasTestTag("worker_detail_result"))
-        composeRule.onNodeWithTag("worker_detail_result").assertIsDisplayed()
-            .assertTextContains("Partial result")
+            .performScrollToNode(hasTestTag("worker_detail_changed_count"))
+        composeRule.onNodeWithTag("worker_detail_changed_count").assertIsDisplayed()
+            .assertTextContains("1")
         composeRule.onNodeWithTag("worker_detail_list")
-            .performScrollToNode(hasTestTag("worker_detail_changed_paths"))
-        composeRule.onNodeWithTag("worker_detail_changed_paths").assertExists()
-        composeRule.onNodeWithTag("worker_detail_list")
-            .performScrollToNode(hasTestTag("worker_detail_test_evidence"))
-        composeRule.onNodeWithTag("worker_detail_test_evidence").assertExists()
+            .performScrollToNode(hasTestTag("worker_detail_tests_count"))
+        composeRule.onNodeWithTag("worker_detail_tests_count").assertIsDisplayed()
+            .assertTextContains("1")
+        assertTrue(
+            "output panels are removed from WorkerDetail",
+            composeRule.onAllNodesWithTag("worker_detail_result").fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithTag("worker_detail_changed_paths").fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithTag("worker_detail_test_evidence").fetchSemanticsNodes().isEmpty(),
+        )
         assertTrue(gateway.steerCalls.isEmpty())
         assertTrue(gateway.abortCalls.isEmpty())
 
-        // Abort is a separate overflow action, not conflated with steering.
+        // Active workers can be steered while running.
+        composeRule.onNodeWithTag("worker_detail_steer_input").performTextInput("Please add tests")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("worker_detail_steer_send").performClick()
+        CollabTestSupport.waitFor("worker steer request") { gateway.steerCalls.size == 1 }
+        assertEquals("w1", gateway.steerCalls.single().first)
+        assertEquals("Please add tests", gateway.steerCalls.single().third)
+        assertTrue("steer requestId", gateway.steerCalls.single().second.isNotBlank())
+        assertTrue("steer must not abort", gateway.abortCalls.isEmpty())
+
+        // Abort is a separate overflow action; once terminal, controls disappear.
         composeRule.onNodeWithTag("worker_overflow").performClick()
         waitForTag("worker_abort_action")
         composeRule.onNodeWithTag("worker_abort_action").performClick()
@@ -199,27 +190,19 @@ class TasksWorkerUiTest {
         CollabTestSupport.waitFor("worker abort request") { gateway.abortCalls.size == 1 }
         assertEquals("w1", gateway.abortCalls.single().first)
         assertTrue("abort requestId", gateway.abortCalls.single().second.isNotBlank())
-        assertTrue("abort must not send steer", gateway.steerCalls.isEmpty())
-
-        assertTrue(
-            "steer composer exists only in WorkerDetail",
-            composeRule.onAllNodesWithTag("worker_card_steer_input_w1").fetchSemanticsNodes().isEmpty(),
-        )
-        composeRule.onNodeWithTag("worker_detail_steer_input").performTextInput("Please add tests")
+        CollabTestSupport.waitFor("terminal worker hides controls") {
+            viewModel.uiState.value.worker("w1")?.status == "cancelled"
+        }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("worker_detail_steer_send").performClick()
-        CollabTestSupport.waitFor("worker steer request") { gateway.steerCalls.size == 1 }
-        assertEquals("w1", gateway.steerCalls.single().first)
-        assertEquals("Please add tests", gateway.steerCalls.single().third)
-        assertTrue("steer requestId", gateway.steerCalls.single().second.isNotBlank())
-        assertEquals("abort remains single call", 1, gateway.abortCalls.size)
+        assertTrue(
+            "terminal workers hide abort and steer controls",
+            composeRule.onAllNodesWithTag("worker_overflow").fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithTag("worker_detail_steer_input").fetchSemanticsNodes().isEmpty(),
+        )
 
         composeRule.onNodeWithTag("top_bar_back").performClick()
         waitForTag("tasks_screen")
-        assertTrue(
-            "Child agents entry must be removed from Tasks",
-            composeRule.onAllNodesWithTag("tasks_profiles_link").fetchSemanticsNodes().isEmpty(),
-        )
+        assertTrue(composeRule.onAllNodesWithTag("tasks_profiles_link").fetchSemanticsNodes().isEmpty())
         composeRule.onNodeWithTag("top_bar_back").performClick()
         waitForTag("chat_screen")
         composeRule.onNodeWithTag("composer_functions_button").performClick()
@@ -230,45 +213,26 @@ class TasksWorkerUiTest {
         waitForTag("settings_agents_screen")
         composeRule.onNodeWithTag("agent_row_children").performClick()
         waitForTag("settings_child_agents_screen")
-        waitForText("Synced from Test Node")
-
-        waitForTag("profile_row_p1")
+        waitForTag("child_agent_row_p1")
         assertTrue(
-            "Child agents must not show chat provider sign-in state",
+            "child agents must not show chat provider sign-in state",
             composeRule.onAllNodesWithText("Signed in", substring = true)
                 .fetchSemanticsNodes().isEmpty(),
         )
-        composeRule.onNodeWithTag("profile_row_p1").assertExists()
-        composeRule.onNodeWithText("Kimi K2 · low", substring = true).assertExists()
-        composeRule.onNodeWithTag("profile_row_p1").performClick()
-        waitForTag("child_profile_edit_screen")
-        composeRule.waitUntil(10_000) {
-            inputText("profile_name_input") == "Builder"
-        }
-        composeRule.onNodeWithTag("profile_effort_field").assertTextContains("low", substring = true)
-        composeRule.onNodeWithTag("profile_effort_field").performClick()
-        waitForTag("profile_effort_field:option:high")
-        composeRule.onNodeWithTag("profile_effort_field:option:high").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("profile_save_button").performScrollTo()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("profile_save_button")
-            .performSemanticsAction(SemanticsActions.OnClick)
-        CollabTestSupport.waitFor("profile update") { gateway.profileWrites.size == 1 }
-        val written = gateway.profileWrites.single()
-        assertEquals("Builder", written.name)
-        assertEquals("kimi", written.modelAlias)
-        assertEquals("high", written.effort)
-        assertEquals(2, written.revision)
-
-        waitForTag("settings_child_agents_screen")
-        CollabTestSupport.waitFor("updated profile row") {
-            composeRule.onAllNodesWithText("Kimi K2 · high", substring = true)
-                .fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.onNodeWithTag("child_agent_row_p1").assertExists()
+        composeRule.onAllNodesWithText("Kimi K2", substring = true).fetchSemanticsNodes().isNotEmpty()
+        assertTrue(
+            "read-only built-in agent rows have no click action",
+            composeRule.onNodeWithTag("child_agent_row_p1")
+                .fetchSemanticsNode().config.getOrNull(SemanticsActions.OnClick) == null,
+        )
+        assertTrue(
+            "read-only built-in agents never open an editor",
+            composeRule.onAllNodesWithTag("child_profile_edit_screen").fetchSemanticsNodes().isEmpty(),
+        )
     }
 
-    private fun waitForLoaded(scenario: ActivityScenario<MainActivity>) {
+    private fun waitForLoaded(scenario: ActivityScenario<MainActivity>): CollabViewModel {
         val ref = java.util.concurrent.atomic.AtomicReference<CollabViewModel>()
         scenario.onActivity { activity ->
             ref.set(ViewModelProvider(activity)[CollabViewModel::class.java])
@@ -276,6 +240,7 @@ class TasksWorkerUiTest {
         val viewModel = requireNotNull(ref.get())
         CollabTestSupport.waitFor("ui loaded") { !viewModel.uiState.value.loading }
         composeRule.waitForIdle()
+        return viewModel
     }
 
     private fun waitForText(text: String) {
@@ -291,13 +256,5 @@ class TasksWorkerUiTest {
             composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.waitForIdle()
-    }
-
-    private fun inputText(tag: String): String {
-        val nodes = composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes()
-        val node = nodes.firstOrNull() ?: return ""
-        return node.config.getOrNull(SemanticsProperties.EditableText)?.text
-            ?: node.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
-            ?: ""
     }
 }

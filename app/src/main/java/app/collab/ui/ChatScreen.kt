@@ -94,7 +94,8 @@ import app.collab.TimelineItem
 import app.collab.UiLogic
 import app.collab.data.ChatStore
 import app.collab.director.DirectorPhase
-import app.collab.model.WorkerSnapshot
+import app.collab.model.WorkerDisplay
+import app.collab.model.WorkerSummary
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 
@@ -319,7 +320,7 @@ private fun EmptyChatState(modifier: Modifier = Modifier) {
 @Composable
 private fun TimelineRow(
     item: TimelineItem,
-    worker: WorkerSnapshot?,
+    worker: WorkerSummary?,
     onOpenWorker: (String) -> Unit,
 ) {
     when (item.role) {
@@ -590,23 +591,23 @@ private fun ErrorMessage(text: String) {
 @Composable
 private fun TaskCard(
     item: TimelineItem,
-    worker: WorkerSnapshot?,
+    worker: WorkerSummary?,
     onOpenWorker: (String) -> Unit,
 ) {
     val workerId = item.refId
     val title = worker?.name?.takeIf { it.isNotBlank() }
-        ?: item.title
+        ?: item.title?.takeIf { it.isNotBlank() }
+        ?: workerId
         ?: stringResource(R.string.task_card_title)
     val status = worker?.status ?: item.status
-    val brief = worker?.brief?.takeIf { it.isNotBlank() } ?: item.content
     val activity = worker?.currentActivity?.takeIf { it.isNotBlank() }
-    val result = worker?.result?.takeIf { it.isNotBlank() }
     val error = worker?.error?.takeIf { it.isNotBlank() }
+    // Legacy persisted task rows can contain old brief/result in item.content; always ignore it.
     val summary = when {
         error != null -> stringResource(R.string.worker_error_label, error)
-        result != null -> stringResource(R.string.worker_result_label, result)
-        activity != null -> activity
-        else -> brief
+        worker != null && activity != null -> activity
+        worker != null -> "${WorkerDisplay.projectName(worker)} · ${WorkerDisplay.profileName(worker)}"
+        else -> ""
     }
     val shape = RoundedCornerShape(18.dp)
     val clickableModifier = if (workerId != null) {

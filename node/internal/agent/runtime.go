@@ -79,7 +79,7 @@ func (a *workerRuntime) setActivity(activity string) (bool, error) {
 		return false, nil
 	}
 	a.rec.CurrentActivity = activity
-	if _, err := a.sup.st.UpdateWorker(&a.rec); err != nil {
+	if err := a.sup.st.UpdateWorker(&a.rec); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -187,8 +187,8 @@ func (a *workerRuntime) abort(ctx context.Context) (model.Worker, error) {
 			if a.rec.StartedAt != "" {
 				a.rec.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
 			}
-			if _, err := a.sup.st.UpdateWorker(&a.rec); err != nil {
-				a.log("error", "force persist abort: "+err.Error())
+			if err := a.sup.st.UpdateWorker(&a.rec); err != nil {
+				a.log("error", "force persist abort failed")
 			}
 			a.finalized = true
 			a.closeDone()
@@ -246,8 +246,8 @@ func (a *workerRuntime) handleStopped() {
 		if a.rec.StartedAt != "" {
 			a.rec.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
 		}
-		if _, err := a.sup.st.UpdateWorker(&a.rec); err != nil {
-			a.log("error", "persist abort: "+err.Error())
+		if err := a.sup.st.UpdateWorker(&a.rec); err != nil {
+			a.log("error", "persist abort failed")
 		}
 		a.finalized = true
 		a.cancel()
@@ -285,13 +285,13 @@ func (a *workerRuntime) finishInterrupted(reason string) {
 	if a.rec.StartedAt != "" {
 		a.rec.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	}
-	if _, err := a.sup.st.UpdateWorker(&a.rec); err != nil {
-		a.log("error", "persist interruption: "+err.Error())
+	if err := a.sup.st.UpdateWorker(&a.rec); err != nil {
+		a.log("error", "persist interruption failed")
 	}
 	a.finalized = true
 	a.closeDone()
 	a.mu.Unlock()
-	a.log("warn", "worker interrupted: "+message)
+	a.log("warn", "worker interrupted")
 }
 
 func (a *workerRuntime) finishFailed(err error) {
@@ -313,11 +313,11 @@ func (a *workerRuntime) finishFailed(err error) {
 		a.rec.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	}
 	a.rec.Error = message
-	if _, uerr := a.sup.st.UpdateWorker(&a.rec); uerr != nil {
-		a.log("error", "persist failure: "+uerr.Error())
+	if uerr := a.sup.st.UpdateWorker(&a.rec); uerr != nil {
+		a.log("error", "persist failure failed")
 	}
 	a.finalized = true
 	a.closeDone()
 	a.mu.Unlock()
-	a.log("error", "worker failed: "+message)
+	a.log("error", "worker failed")
 }

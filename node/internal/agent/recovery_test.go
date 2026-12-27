@@ -72,7 +72,7 @@ func addWorker(t *testing.T, env *agentEnv, id, status, brief string) model.Work
 		ProfilePrompt: "Be exact.", SessionID: "session-" + id,
 		Provider: "opencode-go", ModelID: "deepseek-v4.1-flash",
 	}
-	if _, err := env.st.CreateWorker(&rec); err != nil {
+	if err := env.st.CreateWorker(&rec); err != nil {
 		t.Fatalf("create extra worker %s: %v", id, err)
 	}
 	return rec

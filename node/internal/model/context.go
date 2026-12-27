@@ -42,15 +42,15 @@ type ContextToolFunction struct {
 // CallIndex identify the call inside the latest committed assistant batch;
 // ResultOrdinal points to its tool result row once State is done.
 type WorkerToolCall struct {
-	AssistantOrdinal int
-	CallIndex        int
-	CallID           string
-	ToolName         string
-	State            string
-	ResultOrdinal    int
-	StartedAt        string
-	CompletedAt      string
-	Error            string
+	AssistantOrdinal int    `json:"assistantOrdinal"`
+	CallIndex        int    `json:"callIndex"`
+	CallID           string `json:"callId"`
+	ToolName         string `json:"toolName"`
+	State            string `json:"state"`
+	ResultOrdinal    int    `json:"resultOrdinal"`
+	StartedAt        string `json:"startedAt,omitempty"`
+	CompletedAt      string `json:"completedAt,omitempty"`
+	Error            string `json:"error,omitempty"`
 }
 
 // WorkerContext is a consistent snapshot of a Worker's internal recovery state.

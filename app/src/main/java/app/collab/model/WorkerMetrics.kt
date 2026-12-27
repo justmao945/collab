@@ -2,48 +2,42 @@ package app.collab.model
 
 import java.util.Locale
 
-/**
- * Pure Craft-compatible formatting for real Worker metrics. Missing or non-measurable values stay
- * "—" instead of fabricated estimates; no LiveOutputRate estimate is synthesized here.
- */
+/** Pure formatting for real WorkerSummary metrics; unavailable/null values stay "—". */
 object WorkerMetrics {
     const val UNAVAILABLE = "—"
     private val LOCALE = Locale.US
 
-    fun contextText(usage: WorkerUsage, contextWindow: Int): String {
-        val used = usage.context ?: return UNAVAILABLE
+    fun contextText(usage: WorkerUsage): String {
+        val used = usage.contextTokens ?: return UNAVAILABLE
         if (used <= 0) return UNAVAILABLE
         val usedText = formatTokens(used.toDouble())
-        if (contextWindow <= 0) return usedText
-        val percent = Math.round(used.toDouble() / contextWindow * 1000.0) / 10.0
-        return "$usedText / ${formatTokens(contextWindow.toDouble())} · " +
+        val window = usage.contextWindow ?: return usedText
+        if (window <= 0) return usedText
+        val percent = Math.round(used.toDouble() / window * 1000.0) / 10.0
+        return "$usedText / ${formatTokens(window.toDouble())} · " +
             String.format(LOCALE, "%.1f", percent) + "%"
     }
 
-    fun speedText(usage: WorkerUsage): String = formatRate(usage.outputRate)
+    fun speedText(usage: WorkerUsage): String = formatRate(usage.outputTokensPerSecond)
 
-    fun tokensText(usage: WorkerUsage): String =
-        if (usage.requests > 0) {
-            "${formatTokens(usage.input.toDouble())} / ${formatTokens(usage.output.toDouble())}"
-        } else {
-            UNAVAILABLE
-        }
+    fun tokensText(usage: WorkerUsage): String {
+        val input = usage.inputTokens ?: return UNAVAILABLE
+        val output = usage.outputTokens ?: return UNAVAILABLE
+        return "${formatTokens(input.toDouble())} / ${formatTokens(output.toDouble())}"
+    }
 
-    fun cacheHitText(usage: WorkerUsage): String =
-        if (usage.requests > 0 && usage.input > 0) "${Math.round(usage.cacheRate)}%" else UNAVAILABLE
+    fun cacheHitText(usage: WorkerUsage): String {
+        val input = usage.inputTokens ?: return UNAVAILABLE
+        val cached = usage.cachedInputTokens ?: return UNAVAILABLE
+        if (input <= 0) return UNAVAILABLE
+        return "${Math.round(cached.toDouble() / input * 100.0)}%"
+    }
 
     fun requestsText(usage: WorkerUsage): String =
-        if (usage.requests > 0) usage.requests.toString() else UNAVAILABLE
+        usage.requests?.toString() ?: UNAVAILABLE
 
-    fun elapsedText(startedAt: Long, finishedAt: Long, running: Boolean, now: Long): String {
-        if (startedAt <= 0L) return UNAVAILABLE
-        val end = when {
-            running -> now
-            finishedAt > 0L -> finishedAt
-            else -> return UNAVAILABLE
-        }
-        return formatElapsed(maxOf(0L, end - startedAt))
-    }
+    fun elapsedText(elapsedMs: Long): String =
+        if (elapsedMs <= 0L) UNAVAILABLE else formatElapsed(elapsedMs)
 
     fun formatRate(rate: Double?): String {
         if (rate == null || !rate.isFinite() || rate <= 0.0) return UNAVAILABLE
@@ -85,30 +79,19 @@ object WorkerMetrics {
     }
 }
 
-/**
- * Pure Worker display matching against the Node's synced caches. Snapshot fields always win; the
- * remote Node model catalog is only a fallback for blank snapshot fields, and Director models are
- * never consulted.
- */
+/** Worker display uses only frozen fields carried by WorkerSummary; never fabricates fallbacks. */
 object WorkerDisplay {
-    fun projectName(worker: WorkerSnapshot, projects: List<ProjectInfo>): String? =
-        projects.firstOrNull { it.id == worker.projectId }?.name?.takeIf { it.isNotBlank() }
+    fun projectName(worker: WorkerSummary): String =
+        worker.projectName.ifBlank { worker.projectId.ifBlank { WorkerMetrics.UNAVAILABLE } }
 
-    fun profileName(worker: WorkerSnapshot, profiles: List<ChildProfile>): String? =
-        profiles.firstOrNull { it.id == worker.profileId }?.name?.takeIf { it.isNotBlank() }
+    fun profileName(worker: WorkerSummary): String =
+        worker.profileName.ifBlank { worker.profileId.ifBlank { WorkerMetrics.UNAVAILABLE } }
 
-    fun modelEffortText(
-        worker: WorkerSnapshot,
-        models: List<ModelInfo>,
-        defaultEffortLabel: String,
-    ): String {
-        val catalog = models.firstOrNull { it.alias == worker.modelAlias }
+    fun modelEffortText(worker: WorkerSummary, defaultEffortLabel: String): String {
         val displayName = worker.modelName.takeIf { it.isNotBlank() }
-            ?: catalog?.name?.takeIf { it.isNotBlank() }
-            ?: worker.modelAlias.ifBlank { WorkerMetrics.UNAVAILABLE }
-        val effectiveEffort = worker.effort.takeIf { it.isNotBlank() }
-            ?: catalog?.defaultEffort?.takeIf { it.isNotBlank() }
-            ?: defaultEffortLabel
+            ?: worker.modelAlias.takeIf { it.isNotBlank() }
+            ?: WorkerMetrics.UNAVAILABLE
+        val effectiveEffort = worker.effort.takeIf { it.isNotBlank() } ?: defaultEffortLabel
         return "$displayName · $effectiveEffort"
     }
 }

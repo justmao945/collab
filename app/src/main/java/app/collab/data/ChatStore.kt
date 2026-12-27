@@ -7,7 +7,7 @@ import app.collab.db.PendingPromptEntity
 import app.collab.db.TimelineDao
 import app.collab.db.TimelineMessageEntity
 import app.collab.db.TransactionRunner
-import app.collab.model.WorkerSnapshot
+import app.collab.model.WorkerSummary
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -90,21 +90,19 @@ class ChatStore(
     suspend fun deleteMessage(id: String) = timelineDao.deleteById(id)
 
     /**
-     * Upserts one quiet task card for a delegated worker. The card keeps the worker's creation
-     * time so timeline order stays stable; live fields are refreshed from the worker cache in UI.
+     * Upserts one quiet task card using only WorkerSummary fields. The card stores no brief or
+     * output content; live status/activity/stats come from the in-memory summary in UI.
      */
-    suspend fun upsertWorkerCard(worker: WorkerSnapshot) {
+    suspend fun upsertWorkerCard(worker: WorkerSummary) {
         val id = workerCardId(worker.id)
         val existing = timelineDao.getById(id)
         val createdAt = existing?.createdAt ?: worker.createdAt.takeIf { it > 0 } ?: clock()
-        val title = worker.name.takeIf { it.isNotBlank() }
-            ?: worker.brief.lineSequence().firstOrNull()?.take(80)?.takeIf { it.isNotBlank() }
-            ?: worker.id
+        val title = worker.name.takeIf { it.isNotBlank() } ?: worker.id
         timelineDao.upsert(
             TimelineMessageEntity(
                 id = id,
                 role = ROLE_TASK,
-                content = worker.brief,
+                content = "",
                 createdAt = createdAt,
                 status = worker.status,
                 kind = KIND_TASK,

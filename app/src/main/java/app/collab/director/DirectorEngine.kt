@@ -11,9 +11,9 @@ import app.collab.model.ModelMessage
 import app.collab.model.ModelToolCall
 import app.collab.model.ProviderSchemaException
 import app.collab.model.ToolSpec
-import app.collab.model.WorkerSnapshot
+import app.collab.model.WorkerSummary
 import app.collab.net.DirectorGateway
-import app.collab.net.SyncPayloadParser
+import app.collab.net.NodeJson
 import app.collab.provider.ModelCatalog
 import app.collab.provider.ProviderCatalog
 import kotlinx.coroutines.CancellationException
@@ -182,12 +182,12 @@ class DirectorEngine(
         enqueue(Trigger.Prompt(promptId, triggerGeneration))
     }
 
-    suspend fun onWorkerCompletion(worker: WorkerSnapshot) {
+    suspend fun onWorkerCompletion(worker: WorkerSummary) {
         // One wake per worker execution/completion identity (turn + terminal status), never keyed on
-        // mutable update timestamps/result/error. SyncReducer also filters same-turn duplicates.
+        // mutable timestamps. The durable trigger stores summary-only JSON, never output content.
         val key = "worker_done:${worker.id}:${worker.turn}:${worker.status}"
         val payload = runCatching {
-            SyncPayloadParser.json.encodeToString(WorkerSnapshot.serializer(), worker)
+            NodeJson.encodeToString(WorkerSummary.serializer(), worker)
         }.getOrDefault("{}")
         val displayName = worker.name.takeIf { it.isNotBlank() } ?: worker.id
         // Accepting the completion persists the visible notice together with the one-shot
@@ -332,7 +332,6 @@ class DirectorEngine(
     }
 
     private suspend fun processWorkerDone(key: String, workerId: String) {
-        val trigger = chat.listUnconsumedTriggers().firstOrNull { it.key == key }
         val agentSettings = settings.getAgentSettings()
         val provider = ProviderCatalog.require(
             ModelCatalog.resolve(agentSettings.providerId, agentSettings.modelId).providerId,
@@ -353,8 +352,9 @@ class DirectorEngine(
         val userMessage = ModelMessage(
             localId = "worker_done:$key",
             role = "user",
-            content = "Worker completion event. Summarize the result for the user and continue or " +
-                "delegate follow-up work if needed. Worker data: ${trigger?.payloadJson ?: workerId}",
+            content = "Worker completion event for $workerId. Its public WorkerSummary is available " +
+                "only through task_status (status, stats and metrics); summarize visible status and " +
+                "stats, continue or delegate follow-up work if needed, and never invent output content.",
             createdAt = clock(),
         )
         appendIfAbsent(work, userMessage)

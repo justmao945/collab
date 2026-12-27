@@ -1,6 +1,5 @@
 package app.collab.ui
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,7 +23,6 @@ import app.collab.AppRoute
 import app.collab.CollabUiState
 import app.collab.CollabViewModel
 import app.collab.R
-import app.collab.UiLogic
 import app.collab.provider.ProviderCatalog
 
 @Composable
@@ -33,16 +31,12 @@ fun SettingsRootScreen(
     viewModel: CollabViewModel,
 ) {
     val paired = state.pairedNode
-    val profiles = if (paired == null) emptyList() else UiLogic.visibleProfiles(state.profiles)
-    val settings = state.agentSettings
-    val model = settings.model
-    val provider = ProviderCatalog.require(model.providerId)
-    val directorReady = state.providerKeyPresent[provider.id] == true
+    val agents = if (paired == null) emptyList() else state.agents
     val configuredProviders = ProviderCatalog.providers.count { state.providerKeyPresent[it.id] == true }
     val agentsSummary = stringResource(
-        if (directorReady) R.string.settings_agents_summary else R.string.settings_agents_summary_not_ready,
-        profiles.size,
-        model.name,
+        R.string.settings_agents_summary,
+        agents.size,
+        state.agentSettings.model.name,
     )
     val modelsSummary = stringResource(
         R.string.settings_models_summary,
@@ -115,89 +109,6 @@ fun SettingsRootScreen(
                         .padding(top = 16.dp),
                 )
             }
-        }
-    }
-}
-
-@Composable
-fun AgentsSettingsScreen(
-    state: CollabUiState,
-    viewModel: CollabViewModel,
-) {
-    val paired = state.pairedNode
-    val profiles = if (paired == null) emptyList() else UiLogic.visibleProfiles(state.profiles)
-    val settings = state.agentSettings
-    val model = settings.model
-    val provider = ProviderCatalog.require(model.providerId)
-    val directorReady = state.providerKeyPresent[provider.id] == true
-    val childModels = profiles.mapNotNull { profile ->
-        state.models.firstOrNull { it.alias == profile.modelAlias }?.let { remoteModel ->
-            remoteModel.name.ifBlank { remoteModel.alias }
-        }
-    }.distinct().take(2).joinToString(" · ")
-    val childLine = when {
-        paired == null -> stringResource(R.string.agent_child_none)
-        profiles.isEmpty() -> stringResource(R.string.child_agents_empty)
-        else -> stringResource(R.string.agent_child_count, profiles.size) +
-            if (childModels.isNotBlank()) " · $childModels" else ""
-    }
-    val childNodeName = paired?.let { it.nodeName.ifBlank { it.origin } }.orEmpty()
-    val childMeta = if (paired == null) {
-        stringResource(R.string.node_unpaired_hint)
-    } else {
-        buildList {
-            add(stringResource(R.string.child_agents_synced_from, childNodeName))
-            profiles.firstOrNull()?.intendedUse?.takeIf { it.isNotBlank() }?.let(::add)
-        }.joinToString(" · ")
-    }
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("settings_agents_screen"),
-    ) {
-        CollabBackBar(
-            title = stringResource(R.string.settings_agents_title),
-            onBack = { viewModel.back() },
-        )
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .align(Alignment.CenterHorizontally)
-                .widthIn(max = 640.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            SettingsPageHint(stringResource(R.string.settings_agents_page_hint))
-            AgentListCard(
-                title = stringResource(R.string.settings_agent_title),
-                hint = stringResource(R.string.agent_director_hint),
-                iconRes = R.drawable.ic_agent,
-                iconColor = MaterialTheme.colorScheme.primary,
-                modelLine = model.name,
-                meta = listOf(
-                    provider.name,
-                    stringResource(R.string.agent_context_window, contextWindowText(model.contextWindowTokens)),
-                    "${stringResource(R.string.agent_effort_label)} ${effortLabel(settings.effort)}",
-                ).joinToString(" · "),
-                ready = directorReady,
-                onClick = { viewModel.navigate(AppRoute.Agent) },
-                testTag = "agent_row_director",
-            )
-            AgentListCard(
-                title = stringResource(R.string.child_agents_title),
-                hint = stringResource(R.string.agent_child_hint),
-                iconRes = R.drawable.ic_children,
-                iconColor = workerStatusColor("idle"),
-                modelLine = childLine,
-                meta = childMeta,
-                ready = paired != null,
-                readyLabel = stringResource(R.string.node_paired),
-                notReadyLabel = stringResource(R.string.node_not_paired),
-                onClick = { viewModel.navigate(AppRoute.ChildAgents) },
-                testTag = "agent_row_children",
-            )
         }
     }
 }

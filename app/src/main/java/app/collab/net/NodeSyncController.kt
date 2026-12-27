@@ -1,491 +1,275 @@
 package app.collab.net
 
-import app.collab.data.NodeCacheStore
-import app.collab.data.SyncCursor
-import app.collab.model.NodeEvent
+import app.collab.data.NodeSyncCache
+import app.collab.data.TrackedActiveWorkers
+import app.collab.data.WorkerActivityTracker
+import app.collab.data.WorkerSummaryStore
+import app.collab.model.ACTIVE_WORKER_STATUSES
 import app.collab.model.NodeIdentity
+import app.collab.model.NodeInfo
 import app.collab.model.PairedNode
 import app.collab.model.RemoteNodeCachePolicy
-import app.collab.model.WorkerSnapshot
-import java.util.concurrent.atomic.AtomicBoolean
+import app.collab.model.TERMINAL_WORKER_STATUSES
+import app.collab.model.WorkerSummary
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.json.JsonObject
+
+data class SyncStatus(
+    val syncing: Boolean = false,
+    val connected: Boolean = false,
+    val lastSyncedAt: Long = 0,
+    val lastError: String? = null,
+)
 
 /**
- * Keeps the encrypted Agent Node snapshots and event cursor up to date.
- *
- * Transport: plaintext WS /v1/ws?after=&epoch= on the trusted LAN when available, with
- * GET /v1/events fallback polling.
- * Snapshots replace caches; events are deduped by seq; epoch changes and gaps clear caches and
- * trigger a fresh snapshot. Terminal worker updates wake the serialized Director once.
+ * Foreground-only Agent Node poller. Workers are in-memory summaries; no events, WebSocket, epoch,
+ * cursor or background push exist. Active work polls about every 2s, idle about every 15s; resume,
+ * pairing changes, route entry and manual sync perform an immediate full reconciliation.
  */
 class NodeSyncController(
     private val scope: CoroutineScope,
-    private val cache: NodeCacheStore,
+    private val cache: NodeSyncCache,
+    private val activityTracker: WorkerActivityTracker,
+    private val workers: WorkerSummaryStore,
     private val gateway: NodeGateway,
-    private val onWorkerTerminal: suspend (WorkerSnapshot) -> Unit,
+    private val foreground: StateFlow<Boolean>,
+    private val onWorkerTerminal: suspend (WorkerSummary) -> Unit,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val activePollMs: Long = ACTIVE_POLL_MS,
+    private val idlePollMs: Long = IDLE_POLL_MS,
 ) {
-    private val reducer = SyncReducer()
     private val mutex = Mutex()
     private val _status = MutableStateFlow(SyncStatus())
     val status: StateFlow<SyncStatus> = _status.asStateFlow()
 
+    private val _nodeInfo = MutableStateFlow<NodeInfo?>(null)
+    val nodeInfo: StateFlow<NodeInfo?> = _nodeInfo.asStateFlow()
+
+    private val watchedWorkerId = MutableStateFlow<String?>(null)
     private var syncJob: Job? = null
-    @Volatile
-    private var currentSocket: EventSocketHandle? = null
 
     fun start(pairedFlow: Flow<PairedNode?>) {
         syncJob?.cancel()
         syncJob = scope.launch {
-            pairedFlow.collectLatest { paired ->
-                closeSocket()
-                reducer.reset(SyncCacheState())
-                if (paired == null) {
-                    _status.value = SyncStatus()
-                    return@collectLatest
+            var activeIdentity: NodeIdentity? = null
+            combine(pairedFlow, foreground) { paired, active -> paired to active }
+                .distinctUntilChanged()
+                .collectLatest { (paired, active) ->
+                    if (paired == null) {
+                        activeIdentity = null
+                        workers.clear()
+                        activityTracker.setTrackedActiveWorkers(null)
+                        _nodeInfo.value = null
+                        _status.value = SyncStatus()
+                        return@collectLatest
+                    }
+                    if (!active) {
+                        _status.update { it.copy(syncing = false) }
+                        return@collectLatest
+                    }
+                    val identity = RemoteNodeCachePolicy.identity(paired)
+                    if (activeIdentity != identity) {
+                        activeIdentity = identity
+                        workers.clear()
+                        _nodeInfo.value = null
+                    }
+                    runPollLoop(paired)
                 }
-                runConnection(paired.toConnection())
-            }
         }
     }
 
     fun stop() {
         syncJob?.cancel()
         syncJob = null
-        closeSocket()
         _status.value = SyncStatus()
+        _nodeInfo.value = null
+        watchedWorkerId.value = null
     }
 
+    /** Called by ViewModel while a WorkerDetail screen is open; clears on leaving the route. */
+    fun watchWorker(workerId: String?) {
+        watchedWorkerId.value = workerId
+    }
+
+    /** Immediate full reconciliation for manual sync, route entry, create/steer/abort and resume. */
     suspend fun refreshNow(): Result<Unit> {
         val paired = cache.getPaired() ?: return Result.failure(IllegalStateException("Not paired"))
-        val result = runCatching {
-            mutex.withLock { refreshAllLocked(paired.toConnection()) }
+        val result = try {
+            mutex.withLock { refreshLocked(paired) }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
         }
-        closeSocket()
         return result
     }
 
-    /** Processes one raw WS/HTTP frame. Exposed for tests; the socket loop uses it too. */
-    suspend fun handleFrame(text: String, connection: NodeConnection): Boolean {
-        val obj = runCatching { SyncPayloadParser.json.parseToJsonElement(text) as? JsonObject }
-            .getOrNull() ?: throw SyncFormatException("Sync frame is not a JSON object.")
-        val parsed = SyncPayloadParser.parse(obj)
-        return mutex.withLock { handleParsedLocked(parsed, connection) }
-    }
-
-    private suspend fun runConnection(connection: NodeConnection) = coroutineScope {
-        var firstRefresh = true
-        while (isActive) {
-            if (firstRefresh) {
-                firstRefresh = false
-                runCatching { mutex.withLock { refreshAllLocked(connection) } }
-                    .onFailure { error ->
-                        _status.update {
-                            it.copy(
-                                syncing = false,
-                                connected = false,
-                                lastError = error.message ?: "Sync failed",
-                            )
-                        }
-                    }
-            }
-            val opened = runWebSocket(connection)
-            // Catch up or fall back to GET /v1/events polling.
-            runCatching { mutex.withLock { pollEventsLocked(connection) } }
-                .onFailure { error ->
-                    _status.update {
-                        it.copy(
-                            connected = false,
-                            usingWebSocket = false,
-                            lastError = error.message ?: "Event poll failed",
-                        )
-                    }
+    /** Refreshes one WorkerSummary detail, e.g. from an open detail screen. */
+    suspend fun refreshWorker(workerId: String): Result<Unit> {
+        val paired = cache.getPaired() ?: return Result.failure(IllegalStateException("Not paired"))
+        val connection = paired.toConnection()
+        val identity = RemoteNodeCachePolicy.identity(paired)
+        return try {
+            mutex.withLock {
+                val detail = gateway.getWorker(connection, workerId)
+                if (!RemoteNodeCachePolicy.ownsCache(cache.getPaired(), identity.nodeId, identity.deviceId)) {
+                    return@withLock
                 }
-            delay(if (opened) WEBSOCKET_RECONNECT_DELAY_MS else FALLBACK_POLL_INTERVAL_MS)
-        }
-    }
-
-    private suspend fun runWebSocket(connection: NodeConnection): Boolean = coroutineScope {
-        val cursor = cache.getSyncCursor()
-        val messages = Channel<String>(Channel.UNLIMITED)
-        val closed = CompletableDeferred<Throwable?>()
-        val opened = AtomicBoolean(false)
-        var handle: EventSocketHandle? = null
-        val listener = object : EventSocketListener {
-            override fun onOpen() {
-                opened.set(true)
-                _status.update { it.copy(connected = true, usingWebSocket = true, lastError = null) }
+                val tracked = observedTrackedActive(identity)
+                val previous = workers.get(workerId)
+                val wasActive = previous?.status in ACTIVE_WORKER_STATUSES || workerId in tracked
+                workers.upsertDetail(detail)
+                if (wasActive && detail.status in TERMINAL_WORKER_STATUSES) {
+                    // Propagate failure so the tracked active id survives for the next retry;
+                    // ChatStore's trigger key dedupes a retry after a partially completed wake.
+                    onWorkerTerminal(detail)
+                }
+                val next = tracked.toMutableSet()
+                if (detail.status in ACTIVE_WORKER_STATUSES) next.add(workerId) else next.remove(workerId)
+                activityTracker.setTrackedActiveWorkers(
+                    TrackedActiveWorkers(identity.nodeId, identity.deviceId, next),
+                )
             }
-
-            override fun onMessage(text: String) {
-                messages.trySend(text)
-                _status.update { it.copy(connected = true) }
-            }
-
-            override fun onFailure(error: Throwable) {
-                messages.close()
-                closed.complete(error)
-            }
-
-            override fun onClosed() {
-                messages.close()
-                closed.complete(null)
-            }
-        }
-        try {
-            handle = gateway.openEventsSocket(connection, cursor.lastSeq, cursor.epoch, listener)
-            currentSocket = handle
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            messages.close()
-            closed.complete(e)
-        }
-
-        val consumer = launch {
-            for (text in messages) {
-                val closeRequested = runCatching { handleFrame(text, connection) }
-                    .getOrElse { error ->
-                        if (error is CancellationException) throw error
-                        _status.update {
-                            it.copy(lastError = error.message ?: "Sync frame failed")
-                        }
-                        false
-                    }
-                if (closeRequested) {
-                    closeSocket()
-                    closed.complete(null)
-                    break
-                }
-            }
-        }
-        try {
-            val error = closed.await()
-            if (error != null) {
-                _status.update {
-                    it.copy(
-                        usingWebSocket = false,
-                        lastError = error.message ?: "WebSocket failed",
-                    )
-                }
-            }
-        } finally {
-            messages.close()
-            consumer.cancelAndJoin()
-            currentSocket = null
-            runCatching { handle?.close() }
-            if (opened.get()) {
-                _status.update { it.copy(usingWebSocket = false) }
-            }
-        }
-        opened.get()
-    }
-
-    private suspend fun handleParsedLocked(
-        parsed: ParsedSyncPayload,
-        connection: NodeConnection,
-    ): Boolean {
-        if (!ownsCaches(connection)) return true
-        return when (parsed) {
-            is ParsedSyncPayload.Snapshot -> {
-                applySnapshotLocked(parsed.snapshot, connection)
-                false
-            }
-
-            is ParsedSyncPayload.Combined -> {
-                applySnapshotLocked(parsed.snapshot, connection)
-                applyEventsLocked(parsed.events, connection, allowResync = true)
-            }
-
-            is ParsedSyncPayload.Ready -> {
-                if (parsed.reset) {
-                    resetAndRefreshLocked(connection)
-                    return true
-                }
-                val current = reducer.state
-                when {
-                    current.epoch == null -> {
-                        refreshAllLocked(connection)
-                        true
-                    }
-
-                    parsed.epoch != current.epoch -> {
-                        resetAndRefreshLocked(connection)
-                        true
-                    }
-
-                    parsed.headSeq > current.lastSeq -> {
-                        pollEventsLocked(connection)
-                    }
-
-                    else -> false
-                }
-            }
-
-            is ParsedSyncPayload.Events -> {
-                if (parsed.reset) {
-                    resetAndRefreshLocked(connection)
-                    return true
-                }
-                val currentEpoch = reducer.state.epoch
-                if (parsed.epoch != null && currentEpoch != null && parsed.epoch != currentEpoch) {
-                    resetAndRefreshLocked(connection)
-                    return true
-                }
-                applyEventsLocked(parsed.events, connection, allowResync = true)
-            }
+            Result.failure(e)
         }
     }
 
-    private suspend fun applyEventsLocked(
-        events: List<NodeEvent>,
-        connection: NodeConnection,
-        allowResync: Boolean,
-    ): Boolean {
-        if (!ownsCaches(connection)) return true
-        val identity = identityOf(connection)
-        for (event in events) {
-            when (val result = reducer.applyEvent(event)) {
-                is ApplySyncResult.EventApplied -> {
-                    val worker = result.workerChanged
-                    if (worker != null && !cache.upsertWorkerOwnedBy(identity, worker)) return true
-                    val state = result.state
-                    val cursor = SyncCursor(epoch = state.epoch, lastSeq = state.lastSeq, headSeq = state.headSeq)
-                    if (!cache.saveSyncCursorOwnedBy(identity, cursor)) return true
-                    if (result.needsRefresh) {
-                        refreshCachedListsLocked(connection)
-                    }
-                    if (result.workerTerminal && worker != null) {
-                        runCatching { onWorkerTerminal(worker) }
-                    }
-                    _status.update {
-                        it.copy(connected = true, lastSyncedAt = clock(), lastError = null)
-                    }
-                }
-
-                is ApplySyncResult.SnapshotApplied -> Unit
-                ApplySyncResult.DuplicateIgnored -> Unit
-                ApplySyncResult.GapNeedsSnapshot,
-                ApplySyncResult.EpochChangedNeedsSnapshot,
-                -> {
-                    if (!allowResync) return true
-                    resetAndRefreshLocked(connection)
-                    return true
-                }
+    private suspend fun runPollLoop(paired: PairedNode) {
+        while (currentCoroutineContext().isActive) {
+            try {
+                mutex.withLock { refreshLocked(paired) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep the previous summaries and status error; the next foreground poll retries.
             }
+            if (!currentCoroutineContext().isActive) break
+            val delayMs = if (workers.snapshot().any { it.status in ACTIVE_WORKER_STATUSES }) {
+                activePollMs
+            } else {
+                idlePollMs
+            }
+            delay(delayMs)
         }
-        return false
     }
 
-    private suspend fun applySnapshotLocked(snapshot: SyncSnapshot, connection: NodeConnection): Boolean {
-        val cursor = SyncCursor(epoch = snapshot.epoch, lastSeq = snapshot.headSeq, headSeq = snapshot.headSeq)
-        val stored = cache.replaceSnapshotOwnedBy(
-            identityOf(connection), snapshot.projects.orEmpty(), snapshot.models.orEmpty(),
-            snapshot.profiles.orEmpty(), snapshot.workers.orEmpty(), cursor,
-        )
-        if (!stored) return false
-        reducer.applySnapshot(snapshot)
-        _status.update {
-            it.copy(
-                syncing = false,
-                connected = true,
-                lastSyncedAt = clock(),
-                lastError = null,
-            )
-        }
-        return true
-    }
-
-    private suspend fun resetAndRefreshLocked(connection: NodeConnection) {
-        if (!cache.clearNodeCachesOwnedBy(identityOf(connection))) return
-        reducer.reset()
-        refreshAllLocked(connection)
-    }
-
-    private suspend fun refreshAllLocked(connection: NodeConnection, retriesLeft: Int = 1) {
+    private suspend fun refreshLocked(target: PairedNode) {
         _status.update { it.copy(syncing = true) }
         try {
-            val payload = gateway.getEvents(connection, afterSeq = 0, epoch = null, limit = 200)
-            when (val parsed = SyncPayloadParser.parse(payload)) {
-                is ParsedSyncPayload.Snapshot -> {
-                    applySnapshotLocked(parsed.snapshot, connection)
+            val connection = target.toConnection()
+            val identity = RemoteNodeCachePolicy.identity(target)
+            val info = gateway.getNode(connection)
+            if (info.nodeId != target.nodeId) {
+                throw NodeException(0, "node_identity_mismatch", "Agent Node identity changed at this address.")
+            }
+            if (!owns(identity)) {
+                _status.update { it.copy(syncing = false) }
+                return
+            }
+            _nodeInfo.value = info
+            val projects = gateway.getProjects(connection)
+            val agents = gateway.getAgents(connection)
+            var list = fetchAllWorkers(connection)
+            val watched = watchedWorkerId.value
+            if (!watched.isNullOrBlank() && list.any { it.id == watched }) {
+                val detail = try {
+                    gateway.getWorker(connection, watched)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
                 }
-
-                is ParsedSyncPayload.Combined -> {
-                    applySnapshotLocked(parsed.snapshot, connection)
-                    applyEventsLocked(parsed.events, connection, allowResync = false)
-                    if (reducer.state.epoch != parsed.snapshot.epoch) {
-                        if (retriesLeft > 0) refreshAllLocked(connection, retriesLeft - 1)
-                    }
-                }
-
-                is ParsedSyncPayload.Events -> {
-                    if (parsed.reset && retriesLeft > 0) {
-                        if (!cache.clearNodeCachesOwnedBy(identityOf(connection))) return
-                        reducer.reset()
-                        refreshAllLocked(connection, retriesLeft - 1)
-                        return
-                    }
-                    // Authoritative lists when no snapshot is bundled; cursor moves to headSeq.
-                    val existing = cache.getSyncCursor()
-                    fetchListsAndSetCursorLocked(
-                        connection = connection,
-                        epoch = parsed.epoch ?: existing.epoch ?: "",
-                        headSeq = parsed.headSeq ?: existing.headSeq,
-                    )
-                }
-
-                is ParsedSyncPayload.Ready -> {
-                    val existing = cache.getSyncCursor()
-                    fetchListsAndSetCursorLocked(
-                        connection = connection,
-                        epoch = parsed.epoch.ifBlank { existing.epoch ?: "" },
-                        headSeq = parsed.headSeq,
-                    )
+                if (detail != null) {
+                    list = list.map { if (it.id == detail.id) detail else it }
                 }
             }
+            if (!owns(identity) || !cache.replaceRemoteDataOwnedBy(identity, projects, agents)) {
+                _status.update { it.copy(syncing = false) }
+                return
+            }
+            val trackedActive = observedTrackedActive(identity)
+            val inMemoryActive = workers.snapshot()
+                .filter { it.status in ACTIVE_WORKER_STATUSES }
+                .map { it.id }
+                .toSet()
+            val activeBefore = trackedActive + inMemoryActive
+            workers.replaceAuthoritative(list)
+            val byId = list.associateBy { it.id }
+            for (workerId in activeBefore) {
+                val worker = byId[workerId] ?: continue
+                if (worker.status !in TERMINAL_WORKER_STATUSES) continue
+                // Propagate failure before persisting the new active set so the tracked id retries;
+                // ChatStore's trigger key dedupes a retry after a partially completed wake.
+                onWorkerTerminal(worker)
+            }
+            val nextActive = list
+                .filter { it.status in ACTIVE_WORKER_STATUSES }
+                .map { it.id }
+                .toSet()
+            activityTracker.setTrackedActiveWorkers(
+                TrackedActiveWorkers(identity.nodeId, identity.deviceId, nextActive),
+            )
             _status.update {
-                it.copy(
-                    syncing = false,
-                    connected = true,
-                    lastSyncedAt = clock(),
-                    lastError = null,
-                )
+                it.copy(syncing = false, connected = true, lastSyncedAt = clock(), lastError = null)
             }
         } catch (e: CancellationException) {
             _status.update { it.copy(syncing = false) }
             throw e
         } catch (e: Exception) {
             _status.update {
-                it.copy(
-                    syncing = false,
-                    lastError = e.message ?: "Sync failed",
-                )
+                it.copy(syncing = false, connected = false, lastError = e.message ?: "Sync failed")
             }
             throw e
         }
     }
 
-    private suspend fun fetchListsAndSetCursorLocked(
-        connection: NodeConnection,
-        epoch: String,
-        headSeq: Long,
-    ) {
-        val projects = gateway.getProjects(connection)
-        val models = gateway.getModels(connection)
-        val profiles = gateway.getProfiles(connection)
-        val workers = gateway.getWorkers(connection)
-        applySnapshotLocked(
-            SyncSnapshot(epoch, headSeq, projects, models, profiles, workers), connection,
-        )
-    }
-
-    private suspend fun refreshCachedListsLocked(connection: NodeConnection) {
-        val cursor = cache.getSyncCursor()
-        val projects = gateway.getProjects(connection)
-        val models = gateway.getModels(connection)
-        val profiles = gateway.getProfiles(connection)
-        val workers = gateway.getWorkers(connection)
-        val state = reducer.state.copy(
-            projects = projects,
-            models = models,
-            profiles = profiles,
-            // GET /v1/workers is authoritative immutable creation order; preserve it.
-            workers = workers,
-        )
-        val syncCursor = SyncCursor(
-            epoch = state.epoch ?: cursor.epoch,
-            lastSeq = state.lastSeq.coerceAtLeast(cursor.lastSeq),
-            headSeq = state.headSeq.coerceAtLeast(cursor.headSeq),
-        )
-        val stored = cache.replaceSnapshotOwnedBy(
-            identityOf(connection), projects, models, profiles, state.workers, syncCursor,
-        )
-        if (stored) {
-            reducer.reset(state)
+    private suspend fun fetchAllWorkers(connection: NodeConnection): List<WorkerSummary> {
+        val all = ArrayList<WorkerSummary>()
+        val seenCursors = HashSet<String>()
+        var after: String? = null
+        var pages = 0
+        while (pages < MAX_WORKER_PAGES) {
+            val page = gateway.getWorkers(connection, activeOnly = false, after = after, limit = 200)
+            all += page.workers
+            val next = page.nextCursor.trim()
+            if (next.isBlank() || next == after || !seenCursors.add(next)) return all
+            after = next
+            pages++
         }
+        throw NodeException(0, null, "Agent Node worker list exceeded polling bound.")
     }
 
-    private suspend fun pollEventsLocked(connection: NodeConnection): Boolean {
-        val cursor = cache.getSyncCursor()
-        val payload = gateway.getEvents(
-            connection = connection,
-            afterSeq = cursor.lastSeq,
-            epoch = cursor.epoch,
-            limit = 200,
-        )
-        val parsed = SyncPayloadParser.parse(payload)
-        return when (parsed) {
-            is ParsedSyncPayload.Snapshot -> {
-                applySnapshotLocked(parsed.snapshot, connection)
-                false
-            }
+    private suspend fun observedTrackedActive(identity: NodeIdentity): Set<String> =
+        activityTracker.getTrackedActiveWorkers()
+            ?.takeIf { it.nodeId == identity.nodeId && it.deviceId == identity.deviceId }
+            ?.workerIds
+            .orEmpty()
 
-            is ParsedSyncPayload.Combined -> {
-                applySnapshotLocked(parsed.snapshot, connection)
-                applyEventsLocked(parsed.events, connection, allowResync = true)
-            }
-
-            is ParsedSyncPayload.Events -> {
-                if (parsed.reset) {
-                    resetAndRefreshLocked(connection)
-                    return true
-                }
-                val currentEpoch = reducer.state.epoch
-                if (parsed.epoch != null && currentEpoch != null && parsed.epoch != currentEpoch) {
-                    resetAndRefreshLocked(connection)
-                    return true
-                }
-                if (parsed.epoch != null && currentEpoch == null) {
-                    // No local epoch yet: fetch an authoritative snapshot.
-                    resetAndRefreshLocked(connection)
-                    return true
-                }
-                if (parsed.events.isEmpty()) {
-                    _status.update {
-                        it.copy(connected = true, lastSyncedAt = clock(), lastError = null)
-                    }
-                    false
-                } else {
-                    applyEventsLocked(parsed.events, connection, allowResync = true)
-                }
-            }
-
-            is ParsedSyncPayload.Ready -> false
-        }
-    }
-
-    private suspend fun ownsCaches(connection: NodeConnection): Boolean =
-        RemoteNodeCachePolicy.ownsCache(cache.getPaired(), connection.origin, connection.deviceId)
-
-    private fun identityOf(connection: NodeConnection): NodeIdentity =
-        NodeIdentity(origin = connection.origin, deviceId = connection.deviceId)
-
-    private fun closeSocket() {
-        val socket = currentSocket
-        currentSocket = null
-        if (socket != null) {
-            runCatching { socket.close() }
-        }
-    }
+    private suspend fun owns(identity: NodeIdentity): Boolean =
+        RemoteNodeCachePolicy.ownsCache(cache.getPaired(), identity.nodeId, identity.deviceId)
 
     private fun PairedNode.toConnection() = NodeConnection(
+        nodeId = nodeId,
         origin = origin,
         nodeName = nodeName,
         deviceId = deviceId,
@@ -493,7 +277,8 @@ class NodeSyncController(
     )
 
     companion object {
-        private const val WEBSOCKET_RECONNECT_DELAY_MS = 1_000L
-        private const val FALLBACK_POLL_INTERVAL_MS = 3_000L
+        const val ACTIVE_POLL_MS = 2_000L
+        const val IDLE_POLL_MS = 15_000L
+        private const val MAX_WORKER_PAGES = 25
     }
 }

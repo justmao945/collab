@@ -1,76 +1,43 @@
 package model
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+	"time"
 
+	"collab/node/internal/redact"
+)
+
+// ProjectDetail is the read-only public Workspace shape.
 type ProjectDetail struct {
 	ID            string `json:"id"`
 	Name          string `json:"name"`
 	Root          string `json:"root"`
-	MaxWorkers    int    `json:"maxWorkers"`
 	ActiveWorkers int    `json:"activeWorkers"`
-	Revision      int    `json:"revision"`
 }
 
-type CatalogModel struct {
-	Alias         string   `json:"alias"`
-	Name          string   `json:"name"`
-	Provider      string   `json:"provider"`
-	ModelID       string   `json:"modelId"`
-	Efforts       []string `json:"efforts"`
-	DefaultEffort string   `json:"defaultEffort"`
-}
-
-type NodeModel struct {
-	CatalogModel
-	Revision int `json:"revision"`
-}
-
-type Profile struct {
-	ID          string `json:"id"`
-	Slug        string `json:"slug"`
-	Name        string `json:"name"`
-	IntendedUse string `json:"intendedUse"`
-	Prompt      string `json:"prompt"`
-	ModelAlias  string `json:"modelAlias"`
-	Effort      string `json:"effort"`
-	Revision    int    `json:"revision"`
-	Archived    bool   `json:"archived"`
-}
-
-// WorkerUsage is the public, provider-reported usage of one Worker. Context is
-// the latest reported prompt size (absent until a round reports usage), and
-// OutputRate is the measured completion rate across rounds with both provider
-// completion tokens and a positive output interval (absent when not measurable).
-type WorkerUsage struct {
-	Input      int      `json:"input"`
-	Output     int      `json:"output"`
-	Cache      int      `json:"cache"`
-	CacheRate  float64  `json:"cacheRate"`
-	Requests   int      `json:"requests"`
-	Context    *int     `json:"context,omitempty"`
-	OutputRate *float64 `json:"outputRate,omitempty"`
-}
-
-// WorkerUsageState is the persisted accumulator behind WorkerUsage. Zero
-// context and zero generation timing mean "not reported/not measurable".
+// WorkerUsageState is the node-only measured accumulator behind the public
+// summary usage metrics.
 type WorkerUsageState struct {
 	Input          int   `json:"input"`
 	Output         int   `json:"output"`
 	Cache          int   `json:"cache"`
-	Requests       int   `json:"requests"`
+	UsageRounds    int   `json:"usageRounds"`
+	ReportedRounds int   `json:"reportedRounds"`
 	Context        int   `json:"context,omitempty"`
 	MeasuredTokens int   `json:"measuredTokens,omitempty"`
 	GenerationMs   int64 `json:"generationMs,omitempty"`
 }
 
-// RecordRound adds one provider-reported round. Rounds without a usage block
-// are ignored instead of fabricating zeros. Completion tokens only contribute
-// to the measured rate when the round also has a positive generation interval;
-// tokens from an unmeasurable round still count toward totals.
+// RecordRound counts every successful provider round in UsageRounds. Token,
+// context, and timing totals use only rounds that reported usage; ReportedRounds
+// records whether any such block was seen. Returns whether usage was reported.
 func (s *WorkerUsageState) RecordRound(promptTokens, completionTokens, cacheHitTokens int, reported bool, generationMs int64) bool {
+	s.UsageRounds++
 	if !reported {
 		return false
 	}
+	s.ReportedRounds++
 	if promptTokens < 0 {
 		promptTokens = 0
 	}
@@ -83,7 +50,6 @@ func (s *WorkerUsageState) RecordRound(promptTokens, completionTokens, cacheHitT
 	s.Input += promptTokens
 	s.Output += completionTokens
 	s.Cache += cacheHitTokens
-	s.Requests++
 	s.Context = promptTokens
 	if completionTokens > 0 && generationMs > 0 {
 		s.MeasuredTokens += completionTokens
@@ -92,33 +58,9 @@ func (s *WorkerUsageState) RecordRound(promptTokens, completionTokens, cacheHitT
 	return true
 }
 
-// Snapshot derives the public usage shape from the accumulator.
-func (s WorkerUsageState) Snapshot() WorkerUsage {
-	cacheRate := 0.0
-	if s.Input > 0 {
-		cacheRate = float64(s.Cache) / float64(s.Input) * 100
-	}
-	u := WorkerUsage{
-		Input:     s.Input,
-		Output:    s.Output,
-		Cache:     s.Cache,
-		CacheRate: cacheRate,
-		Requests:  s.Requests,
-	}
-	if s.Context > 0 {
-		ctx := s.Context
-		u.Context = &ctx
-	}
-	if s.MeasuredTokens > 0 && s.GenerationMs > 0 {
-		rate := float64(s.MeasuredTokens) / (float64(s.GenerationMs) / 1000)
-		if rate > 0 {
-			u.OutputRate = &rate
-		}
-	}
-	return u
-}
-
-// Worker is the public worker/task snapshot returned by the device and Node Config API.
+// Worker is the internal full Worker state. It is never serialized to clients;
+// only WorkerSummary is public. Fields such as Brief/Result/paths/evidence stay
+// inside Node task files for recovery and desktop inspection.
 type Worker struct {
 	ID              string      `json:"id"`
 	ProjectID       string      `json:"projectId"`
@@ -144,48 +86,174 @@ type Worker struct {
 	TestEvidence    []string    `json:"testEvidence"`
 }
 
-// WorkerRecord includes node-only fields that must never be exposed to devices.
+// WorkerRecord is the node-only persisted record. Frozen names/root let
+// terminal history remain meaningful after Workspace deletion.
 type WorkerRecord struct {
 	Worker
-	ProfilePrompt string
-	SessionID     string
-	Provider      string
-	ModelID       string
-	UsageState    WorkerUsageState
+	ProjectName   string           `json:"projectName,omitempty"`
+	ProjectRoot   string           `json:"projectRoot,omitempty"`
+	ProfileName   string           `json:"profileName,omitempty"`
+	ProfilePrompt string           `json:"profilePrompt,omitempty"`
+	SessionID     string           `json:"sessionId,omitempty"`
+	Provider      string           `json:"provider,omitempty"`
+	ModelID       string           `json:"modelId,omitempty"`
+	UsageState    WorkerUsageState `json:"usageState"`
 }
 
-// SyncUsage recomputes the public usage snapshot from the persisted accumulator.
 func (r *WorkerRecord) SyncUsage() {
-	r.Worker.Usage = r.UsageState.Snapshot()
+	r.Usage = r.UsageState.Snapshot()
 }
 
-type Event struct {
-	Epoch      string          `json:"epoch"`
-	Seq        int64           `json:"seq"`
-	Type       string          `json:"type"`
-	WorkerID   string          `json:"workerId"`
-	OccurredAt string          `json:"occurredAt"`
-	Data       json.RawMessage `json:"data"`
+// WorkerUsage is the measured usage view exposed in WorkerSummary. Nil pointers
+// mean "unavailable/not reported"; values are never fabricated.
+type WorkerUsage struct {
+	Context    *int     `json:"context"`
+	OutputRate *float64 `json:"outputRate"`
+	Input      *int     `json:"input"`
+	Output     *int     `json:"output"`
+	Cache      *int     `json:"cache"`
+	CacheRate  *float64 `json:"cacheRate"`
+	Requests   *int     `json:"requests"`
 }
 
-type Snapshot struct {
-	Projects []ProjectDetail `json:"projects"`
-	Models   []NodeModel     `json:"models"`
-	Profiles []Profile       `json:"profiles"`
-	Workers  []Worker        `json:"workers"`
-	Epoch    string          `json:"epoch"`
-	HeadSeq  int64           `json:"headSeq"`
+func (s WorkerUsageState) Snapshot() WorkerUsage {
+	requests := s.UsageRounds
+	u := WorkerUsage{Requests: &requests}
+	if s.ReportedRounds > 0 {
+		input, output, cache := s.Input, s.Output, s.Cache
+		u.Input, u.Output, u.Cache = &input, &output, &cache
+		if s.Input > 0 {
+			rate := float64(s.Cache) / float64(s.Input) * 100
+			u.CacheRate = &rate
+		}
+		if s.Context > 0 {
+			context := s.Context
+			u.Context = &context
+		}
+		if s.MeasuredTokens > 0 && s.GenerationMs > 0 {
+			rate := float64(s.MeasuredTokens) / (float64(s.GenerationMs) / 1000)
+			if rate > 0 {
+				u.OutputRate = &rate
+			}
+		}
+	}
+	return u
 }
 
+// WorkerSummaryUsage is the public measured usage block. Unavailable metrics
+// are JSON null rather than fabricated zeros.
+type WorkerSummaryUsage struct {
+	ContextTokens         *int     `json:"contextTokens"`
+	ContextWindow         *int     `json:"contextWindow"`
+	InputTokens           *int     `json:"inputTokens"`
+	OutputTokens          *int     `json:"outputTokens"`
+	CachedInputTokens     *int     `json:"cachedInputTokens"`
+	Requests              *int     `json:"requests"`
+	OutputTokensPerSecond *float64 `json:"outputTokensPerSecond"`
+}
+
+// WorkerSummaryCounts are real counts only; pass/fail counts are not inferred.
+type WorkerSummaryCounts struct {
+	ChangedFiles int `json:"changedFiles"`
+	TestEvidence int `json:"testEvidence"`
+}
+
+// WorkerSummary is the only public Worker DTO (list, detail, create, steer,
+// abort). It never includes prompt/result/brief/messages/tool output/paths or
+// evidence arrays.
+type WorkerSummary struct {
+	ID              string              `json:"id"`
+	Name            string              `json:"name"`
+	ProjectID       string              `json:"projectId"`
+	ProjectName     string              `json:"projectName"`
+	ProfileID       string              `json:"profileId"`
+	ProfileName     string              `json:"profileName"`
+	ProfileRevision int                 `json:"profileRevision"`
+	ModelAlias      string              `json:"modelAlias"`
+	ModelName       string              `json:"modelName"`
+	Effort          string              `json:"effort"`
+	Status          string              `json:"status"`
+	CreatedAt       string              `json:"createdAt"`
+	UpdatedAt       string              `json:"updatedAt"`
+	StartedAt       string              `json:"startedAt,omitempty"`
+	FinishedAt      string              `json:"finishedAt,omitempty"`
+	ElapsedMs       int64               `json:"elapsedMs"`
+	Turn            int                 `json:"turn"`
+	CurrentActivity string              `json:"currentActivity,omitempty"`
+	Error           string              `json:"error"`
+	Usage           WorkerSummaryUsage  `json:"usage"`
+	Counts          WorkerSummaryCounts `json:"counts"`
+}
+
+func parseTime(v string) (time.Time, bool) {
+	if strings.TrimSpace(v) == "" {
+		return time.Time{}, false
+	}
+	t, err := time.Parse(time.RFC3339Nano, v)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t, true
+}
+
+func (r WorkerRecord) Summary(now time.Time) WorkerSummary {
+	statusActive := r.Status == "queued" || r.Status == "running"
+	s := WorkerSummary{
+		ID: r.ID, Name: r.Name,
+		ProjectID: r.ProjectID, ProjectName: r.ProjectName,
+		ProfileID: r.ProfileID, ProfileName: r.ProfileName, ProfileRevision: r.ProfileRevision,
+		ModelAlias: r.ModelAlias, ModelName: r.ModelName, Effort: r.Effort,
+		Status: r.Status, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+		StartedAt: r.StartedAt, FinishedAt: r.FinishedAt, Turn: r.Turn,
+		Counts: WorkerSummaryCounts{ChangedFiles: len(r.ChangedPaths), TestEvidence: len(r.TestEvidence)},
+		Usage:  r.summaryUsage(),
+	}
+	if statusActive {
+		s.CurrentActivity = r.CurrentActivity
+	}
+	if r.Error != "" {
+		s.Error = redact.Message(r.Error, 500)
+	}
+	if start, ok := parseTime(r.StartedAt); ok {
+		end := now
+		if t, ok := parseTime(r.FinishedAt); ok {
+			end = t
+		}
+		ms := end.Sub(start).Milliseconds()
+		if ms > 0 {
+			s.ElapsedMs = ms
+		}
+	}
+	return s
+}
+
+func (r WorkerRecord) summaryUsage() WorkerSummaryUsage {
+	var u WorkerSummaryUsage
+	if r.ContextWindow > 0 {
+		v := r.ContextWindow
+		u.ContextWindow = &v
+	}
+	snap := r.UsageState.Snapshot()
+	u.ContextTokens = snap.Context
+	u.InputTokens = snap.Input
+	u.OutputTokens = snap.Output
+	u.CachedInputTokens = snap.Cache
+	u.Requests = snap.Requests
+	u.OutputTokensPerSecond = snap.OutputRate
+	return u
+}
+
+// Device is one paired Android device record. Only token hashes are stored.
 type Device struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`
+	TokenHash  string `json:"tokenHash,omitempty"`
 	CreatedAt  string `json:"createdAt"`
 	LastSeenAt string `json:"lastSeenAt"`
 	RevokedAt  string `json:"revokedAt"`
-	Connected  bool   `json:"connected"`
 }
 
+// WorkerSteer is one accepted and optionally applied steer.
 type WorkerSteer struct {
 	RequestID  string `json:"requestId"`
 	WorkerID   string `json:"workerId"`
@@ -194,14 +262,8 @@ type WorkerSteer struct {
 	AppliedAt  string `json:"appliedAt"`
 }
 
-type LogEntry struct {
-	ID      int64  `json:"id"`
-	Ts      string `json:"ts"`
-	Level   string `json:"level"`
-	Source  string `json:"source"`
-	Message string `json:"message"`
-}
-
+// IdempotencyRecord is a completed or in-flight request record. In-flight
+// records are process-memory only; completed ones live in the task file.
 type IdempotencyRecord struct {
 	RequestID   string
 	Action      string
@@ -211,7 +273,12 @@ type IdempotencyRecord struct {
 	Completed   bool
 }
 
-// NormalizeWorker ensures array fields encode as [] rather than null.
+func (s WorkerSummary) MarshalJSON() ([]byte, error) {
+	type alias WorkerSummary
+	return json.Marshal(alias(s))
+}
+
+// NormalizeWorker ensures internal arrays encode as [] rather than null.
 func NormalizeWorker(w *Worker) {
 	if w.ChangedPaths == nil {
 		w.ChangedPaths = []string{}

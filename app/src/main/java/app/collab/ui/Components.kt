@@ -485,7 +485,7 @@ fun workerStatusColor(status: String): Color = when (status) {
     "running" -> MaterialTheme.colorScheme.primary
     "queued" -> MaterialTheme.colorScheme.tertiary
     "idle" -> LocalCollabColors.current.brandEnd
-    "failed", "dead" -> MaterialTheme.colorScheme.error
+    "failed" -> MaterialTheme.colorScheme.error
     "interrupted" -> MaterialTheme.colorScheme.tertiary
     else -> MaterialTheme.colorScheme.onSurfaceVariant
 }
@@ -499,7 +499,6 @@ fun workerStatusLabel(status: String): String {
         "failed" -> R.string.worker_status_failed
         "interrupted" -> R.string.worker_status_interrupted
         "cancelled" -> R.string.worker_status_cancelled
-        "dead" -> R.string.worker_status_dead
         else -> R.string.worker_status_unknown
     }
     return stringResource(res)

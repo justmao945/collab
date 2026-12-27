@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// MaxProviderKeyBytes bounds provider API keys accepted by the device API.
+// MaxProviderKeyBytes bounds plaintext provider API keys accepted in config.json.
 const MaxProviderKeyBytes = 8192
 
 // ProviderInfo is one fixed allowlisted provider exposed by the device API.
@@ -39,11 +39,10 @@ func LookupProvider(id string) (ProviderInfo, bool) {
 	return ProviderInfo{}, false
 }
 
-// ErrNotConfigured means the selected provider has no locally stored API key.
+// ErrNotConfigured means the selected provider has no configured API key.
 var ErrNotConfigured = errors.New("provider credentials are not configured")
 
-// ErrCredentialsUnavailable means a stored credential could not be read because
-// its local encryption key is missing, invalid, or mismatched.
+// ErrCredentialsUnavailable means the provider-key lookup failed.
 var ErrCredentialsUnavailable = errors.New("provider credentials are unavailable")
 
 // Tool describes one function tool sent to Chat Completions.

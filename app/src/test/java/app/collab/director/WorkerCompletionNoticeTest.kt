@@ -13,11 +13,12 @@ import app.collab.data.ChatStore
 import app.collab.data.ContextStore
 import app.collab.data.SettingsStore
 import app.collab.data.TodoStore
+import app.collab.data.WorkerSummaryStore
 import app.collab.model.ModelCompletion
 import app.collab.model.ModelDelta
 import app.collab.model.TokenUsage
 import app.collab.model.ToolSpec
-import app.collab.model.WorkerSnapshot
+import app.collab.model.WorkerSummary
 import app.collab.net.DirectorGateway
 import app.collab.storage.JvmAesGcmCipher
 import app.collab.storage.SecretBox
@@ -54,7 +55,7 @@ class WorkerCompletionNoticeTest {
             awaitIdle(engine)
             // Same completion identity replayed with different mutable fields is not a new notice.
             engine.onWorkerCompletion(
-                worker.copy(updatedAt = 2_500, result = "Changed result", error = "Changed error"),
+                worker.copy(updatedAt = 2_500, error = "Changed error"),
             )
             engine.onWorkerCompletion(worker)
             awaitIdle(engine)
@@ -70,7 +71,7 @@ class WorkerCompletionNoticeTest {
             assertTrue(notice.id.startsWith("ack:"))
             // Only the display name is visible: the raw completion payload never reaches the row.
             assertFalse(notice.content.contains("{"))
-            assertFalse(notice.content.contains("All tests pass"))
+            assertFalse(notice.content.contains("counts"))
             assertNull(notice.title)
 
             val summaries = timeline.filter { it.role == ChatStore.ROLE_ASSISTANT }
@@ -126,16 +127,16 @@ class WorkerCompletionNoticeTest {
     }
 }
 
-private fun worker(): WorkerSnapshot = WorkerSnapshot(
+private fun worker(): WorkerSummary = WorkerSummary(
     id = "w-complete",
     projectId = "p1",
     profileId = "prof-1",
     name = "Builder",
     status = "idle",
     turn = 0,
-    result = "All tests pass",
     createdAt = 1_000,
     updatedAt = 2_000,
+    counts = app.collab.model.WorkerCounts(changedFiles = 2, testEvidence = 1),
 )
 
 private suspend fun awaitIdle(engine: DirectorEngine) {
@@ -211,6 +212,7 @@ private class NoticeHarness {
             todos = TodoStore(FakeTodoDao(), now),
             settings = settings,
             cache = FakeNodeDataStore(paired = null),
+                workers = WorkerSummaryStore(),
             gateway = FakeNodeGateway(),
             directorGateway = kimi,
             chat = chat,

@@ -41,3 +41,22 @@ func Bounded(s string, max int) string {
 }
 
 func isRuneStart(b byte) bool { return b&0xC0 != 0x80 }
+
+var reAbsPath = regexp.MustCompile(`(^|[\s:=("'])/[^\s"'<>),;]+`)
+
+// Error returns a redacted, bounded, single-line error string with absolute
+// filesystem paths removed for diagnostic logs. It is still not intended for
+// model/tool output; callers log only operational error metadata.
+func Error(err error) string {
+	if err == nil {
+		return ""
+	}
+	return Message(err.Error(), 500)
+}
+
+// Message redacts credentials and absolute filesystem paths, normalizes to a
+// single bounded line, and is used for public safe errors and diagnostic logs.
+func Message(value string, max int) string {
+	s := Bounded(value, max)
+	return reAbsPath.ReplaceAllString(s, "${1}[path]")
+}

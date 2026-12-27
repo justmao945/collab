@@ -1,6 +1,6 @@
 // Package agent implements the in-process native Worker runtime. A Supervisor
 // owns one goroutine per active Worker; each Worker runs a single-threaded
-// model/tool loop and persists public state through the SQLite store.
+// model/tool loop and persists public state through per-task JSONL files.
 package agent
 
 import (

@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"collab/node/internal/config"
 )
 
 type readRequest struct {
@@ -42,7 +44,7 @@ type readError struct {
 
 func (e *readError) Error() string { return e.Code + ": " + e.Message }
 
-func readProjectFile(root, rel string, offset, limit int, maxBytes int64, maxLines int, maxFileBytes int64, maxDirEntries int) (any, *readError) {
+func readProjectFile(root, forbiddenDataDir, rel string, offset, limit int, maxBytes int64, maxLines int, maxFileBytes int64, maxDirEntries int) (any, *readError) {
 	if offset < 0 || limit < 0 {
 		return nil, &readError{400, "invalid_request", "offset and limit must be non-negative"}
 	}
@@ -62,6 +64,13 @@ func readProjectFile(root, rel string, offset, limit int, maxBytes int64, maxLin
 		return nil, &readError{403, "path_outside_root", "path escapes the project root"}
 	}
 	resolved, err := filepath.EvalSymlinks(joined)
+	if err == nil && forbiddenDataDir != "" {
+		// Defense in depth: no resolved target may overlap the Node dataDir,
+		// which contains plaintext config/provider keys and runtime state.
+		if config.PathsOverlap(filepath.Clean(resolved), filepath.Clean(forbiddenDataDir)) {
+			return nil, &readError{403, "path_outside_root", "path resolves into Node runtime data"}
+		}
+	}
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			if info, lerr := os.Lstat(joined); lerr == nil && info.Mode()&os.ModeSymlink != 0 {

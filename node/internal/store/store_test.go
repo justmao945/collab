@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -12,994 +13,370 @@ import (
 	"collab/node/internal/model"
 )
 
-func openTestStore(t *testing.T, retention int) *Store {
-	t.Helper()
-	st, err := Open(t.TempDir(), retention, 50, 10, 10)
+func TestBootstrapLockLegacyAndConfigValidation(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, ".local", "share", "collab")
+	st, err := Open(dir)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("first Open: %v", err)
 	}
-	t.Cleanup(func() { _ = st.Close() })
-	if _, err := st.StartEpoch(); err != nil {
-		t.Fatal(err)
+	cfg := st.Config()
+	if cfg.NodeID == "" || cfg.NodeName == "" || cfg.Listen != config.DefaultDeviceListen || len(cfg.Projects) != 1 {
+		t.Fatalf("bootstrap config = %+v", cfg)
 	}
-	return st
-}
-
-func TestProfilesOptimisticRevisionAndArchive(t *testing.T) {
-	st := openTestStore(t, 100)
-	p := model.Profile{
-		ID: "p1", Slug: "reviewer", Name: "Reviewer", IntendedUse: "reviews",
-		Prompt: "Be careful", ModelAlias: "m1", Effort: "low",
+	if info, _ := os.Stat(dir); info.Mode().Perm() != 0o700 {
+		t.Fatalf("dataDir mode = %v", info.Mode().Perm())
 	}
-	if err := st.CreateProfile(&p); err != nil {
-		t.Fatalf("create profile: %v", err)
+	if info, _ := os.Stat(filepath.Join(dir, "node.lock")); info.Mode().Perm() != 0o600 {
+		t.Fatalf("node.lock mode = %v", info.Mode().Perm())
 	}
-	if p.Revision != 1 || p.Archived {
-		t.Fatalf("new profile = %+v", p)
-	}
-	dup := p
-	dup.ID = "p2"
-	if err := st.CreateProfile(&dup); !errors.Is(err, ErrSlugConflict) {
-		t.Fatalf("duplicate slug err = %v", err)
-	}
-	p.Name = "Reviewer 2"
-	if err := st.UpdateProfile(&p); err != nil {
-		t.Fatalf("update profile: %v", err)
-	}
-	if p.Revision != 2 {
-		t.Fatalf("revision = %d", p.Revision)
-	}
-	stale := p
-	stale.Revision = 1
-	if err := st.UpdateProfile(&stale); !errors.Is(err, ErrRevisionConflict) {
-		t.Fatalf("stale update err = %v", err)
-	}
-	got, err := st.GetProfile("p1")
-	if err != nil || got.Name != "Reviewer 2" || got.Revision != 2 {
-		t.Fatalf("get profile = %+v, %v", got, err)
-	}
-	rev1 := 1
-	if _, err := st.ArchiveProfile("p1", &rev1); !errors.Is(err, ErrRevisionConflict) {
-		t.Fatalf("stale archive err = %v", err)
-	}
-	rev2 := 2
-	archived, err := st.ArchiveProfile("p1", &rev2)
-	if err != nil || !archived.Archived || archived.Revision != 3 {
-		t.Fatalf("archive = %+v, %v", archived, err)
-	}
-	if err := st.UpdateProfile(&archived); !errors.Is(err, ErrArchived) {
-		t.Fatalf("update archived err = %v", err)
-	}
-	again, err := st.ArchiveProfile("p1", nil)
-	if err != nil || !again.Archived || again.Revision != 3 {
-		t.Fatalf("idempotent archive = %+v, %v", again, err)
-	}
-	list, err := st.ListProfiles()
-	if err != nil || len(list) != 1 || !list[0].Archived {
-		t.Fatalf("list = %+v, %v", list, err)
-	}
-}
-
-func TestIdempotencyPersistentAndConflictData(t *testing.T) {
-	st := openTestStore(t, 100)
-	rec, exists, err := st.BeginIdempotency("req-1", "worker.create", "hash-a")
-	if err != nil || exists || rec.Completed {
-		t.Fatalf("begin = %+v exists=%v err=%v", rec, exists, err)
-	}
-	rec2, exists, err := st.BeginIdempotency("req-1", "worker.create", "hash-a")
-	if err != nil || !exists || rec2.Completed {
-		t.Fatalf("second begin = %+v exists=%v err=%v", rec2, exists, err)
-	}
-	if err := st.CompleteIdempotency("req-1", 201, []byte(`{"ok":true}`)); err != nil {
-		t.Fatal(err)
-	}
-	rec3, err := st.GetIdempotency("req-1")
-	if err != nil || !rec3.Completed || rec3.StatusCode != 201 || string(rec3.Response) != `{"ok":true}` {
-		t.Fatalf("completed rec = %+v, %v", rec3, err)
-	}
-	// Reopening the store preserves the completed record (durable idempotency).
-	rec4, exists, err := st.BeginIdempotency("req-1", "worker.create", "hash-a")
-	if err != nil || !exists || rec4.StatusCode != rec3.StatusCode || string(rec4.Response) != string(rec3.Response) {
-		t.Fatalf("replay = %+v exists=%v err=%v", rec4, exists, err)
-	}
-	// A conflicting reuse returns the existing record so callers reject it.
-	conflict, exists, err := st.BeginIdempotency("req-1", "worker.steer", "hash-b")
-	if err != nil || !exists || conflict.Action != "worker.create" || conflict.RequestHash != "hash-a" {
-		t.Fatalf("conflict = %+v exists=%v err=%v", conflict, exists, err)
-	}
-	if _, _, err := st.BeginIdempotency("req-2", "test", "hash"); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.DeleteIdempotency("req-2"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.GetIdempotency("req-2"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("deleted idempotency err = %v", err)
-	}
-}
-
-func TestPendingIdempotencyRecoveredOnReopen(t *testing.T) {
-	dir := t.TempDir()
-	open := func() *Store {
-		st, err := Open(dir, 100, 50, 10, 10)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := st.StartEpoch(); err != nil {
-			_ = st.Close()
-			t.Fatal(err)
-		}
-		return st
-	}
-	st := open()
-	for _, id := range []string{"pending-create", "pending-steer", "pending-abort"} {
-		if _, exists, err := st.BeginIdempotency(id, "worker.create", "hash-"+id); err != nil || exists {
-			t.Fatalf("begin %s = exists %v err %v", id, exists, err)
-		}
-	}
-	if _, exists, err := st.BeginIdempotency("completed-abort", "worker.abort:w1", "hash-done"); err != nil || exists {
-		t.Fatalf("begin completed = exists %v err %v", exists, err)
-	}
-	if err := st.CompleteIdempotency("completed-abort", 200, []byte(`{"status":"cancelled"}`)); err != nil {
-		t.Fatal(err)
+	if _, err := Open(dir); err == nil || !strings.Contains(err.Error(), "already") && !strings.Contains(err.Error(), "owns") {
+		t.Fatalf("second Open while locked err = %v", err)
 	}
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
-
-	st2 := open()
-	defer st2.Close()
-	for _, id := range []string{"pending-create", "pending-steer", "pending-abort"} {
-		if _, err := st2.GetIdempotency(id); !errors.Is(err, ErrNotFound) {
-			t.Fatalf("pending %s survived startup: %v", id, err)
-		}
-		if _, exists, err := st2.BeginIdempotency(id, "worker.create", "fresh-"+id); err != nil || exists {
-			t.Fatalf("pending %s still wedged: exists=%v err=%v", id, exists, err)
-		}
-	}
-	done, err := st2.GetIdempotency("completed-abort")
-	if err != nil || !done.Completed || done.StatusCode != 200 || string(done.Response) != `{"status":"cancelled"}` {
-		t.Fatalf("completed idempotency after reopen = %+v err=%v", done, err)
-	}
-}
-
-func TestStartWorkerAndCancelQueuedAreConditional(t *testing.T) {
-	st := openTestStore(t, 100)
-	project := config.ProjectConfig{ID: "p1", Name: "P1", Root: t.TempDir(), MaxWorkers: 4, Revision: 1}
-	if err := st.CreateProject(&project); err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	newRec := func(id string) *model.WorkerRecord {
-		return &model.WorkerRecord{
-			Worker: model.Worker{
-				ID: id, ProjectID: "p1", ProfileID: "profile", ProfileRevision: 1,
-				Name: "Worker", ModelAlias: "m1", ModelName: "Model", Effort: "high",
-				Brief: "brief", Status: "queued", CreatedAt: now, UpdatedAt: now,
-				ChangedPaths: []string{}, TestEvidence: []string{},
-			},
-			ProfilePrompt: "prompt", SessionID: "session-" + id,
-			Provider: "opencode-go", ModelID: "deepseek-v4.1-flash",
-		}
-	}
-
-	cancelled := newRec("cancelled-1")
-	if _, err := st.CreateWorker(cancelled); err != nil {
-		t.Fatal(err)
-	}
-	if _, applied, err := st.CancelQueuedWorker(cancelled.ID); err != nil || !applied {
-		t.Fatalf("conditional cancel = applied %v err %v", applied, err)
-	}
-	stale := *cancelled
-	stale.CurrentActivity = "Thinking"
-	stale.Turn = 1
-	initialContext := []model.ContextMessage{{Role: "system", Content: "system prompt"}, {Role: "user", Content: "brief"}}
-	if ev, started, err := st.StartWorker(&stale, initialContext); err != nil || started || ev.Type != "" {
-		t.Fatalf("stale queued start = started %v event %+v err %v", started, ev, err)
-	}
-	got, err := st.GetWorker(cancelled.ID)
-	if err != nil || got.Status != "cancelled" || got.Turn != 0 || got.CurrentActivity != "" {
-		t.Fatalf("worker after stale start = %+v err=%v", got.Worker, err)
-	}
-	if _, applied, err := st.CancelQueuedWorker(cancelled.ID); err != nil || applied {
-		t.Fatalf("second conditional cancel = applied %v err %v", applied, err)
-	}
-
-	startable := newRec("started-1")
-	if _, err := st.CreateWorker(startable); err != nil {
-		t.Fatal(err)
-	}
-	startable.CurrentActivity = "Thinking"
-	startable.Turn = 1
-	if ev, started, err := st.StartWorker(startable, initialContext); err != nil || !started || ev.Type != "worker.updated" || startable.Status != "running" {
-		t.Fatalf("queued start = started %v event %+v rec %+v err %v", started, ev, startable.Worker, err)
-	}
-	got, err = st.GetWorker(startable.ID)
-	if err != nil || got.Status != "running" || got.Turn != 1 || got.CurrentActivity != "Thinking" {
-		t.Fatalf("started worker = %+v err=%v", got.Worker, err)
-	}
-	if ev, started, err := st.StartWorker(startable, initialContext); err != nil || started || ev.Type != "" {
-		t.Fatalf("duplicate start = started %v event %+v err %v", started, ev, err)
-	}
-	if _, applied, err := st.CancelQueuedWorker(startable.ID); err != nil || applied {
-		t.Fatalf("cancel running = applied %v err %v", applied, err)
-	}
-	got, err = st.GetWorker(startable.ID)
-	if err != nil || got.Status != "running" {
-		t.Fatalf("running worker after cancel attempt = %+v err=%v", got.Worker, err)
-	}
-}
-
-func TestEventsReplayRetentionGapAndEpoch(t *testing.T) {
-	st := openTestStore(t, 3)
-	epoch, err := st.StartEpoch()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var sink []model.Event
-	st.SetEventSink(func(ev model.Event) { sink = append(sink, ev) })
-	p := model.Profile{ID: "p1", Slug: "p1", Name: "P1", ModelAlias: "m1"}
-	if err := st.CreateProfile(&p); err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	rec := model.WorkerRecord{
-		Worker: model.Worker{
-			ID: "w1", ProjectID: "demo", ProfileID: "p1", ProfileRevision: 1, Name: "w", ModelAlias: "m1",
-			ModelName: "M", Brief: "b", Status: "queued", CreatedAt: now, UpdatedAt: now,
-			ChangedPaths: []string{}, TestEvidence: []string{},
-		},
-		SessionID: "session-1", Provider: "fake", ModelID: "m1",
-	}
-	if _, err := st.CreateWorker(&rec); err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 4; i++ {
-		if _, err := st.EmitEvent("worker.updated", "w1", map[string]string{"i": string(rune('0' + i))}); err != nil {
+	for _, tmp := range []string{".config.tmp-stale", ".tmp-devices.json-stale"} {
+		if err := os.WriteFile(filepath.Join(dir, tmp), []byte("stale"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	_, head, oldest, err := st.Meta()
+	st, err = Open(dir)
+	if err != nil {
+		t.Fatalf("reopen after close: %v", err)
+	}
+	for _, tmp := range []string{".config.tmp-stale", ".tmp-devices.json-stale"} {
+		if _, err := os.Stat(filepath.Join(dir, tmp)); !os.IsNotExist(err) {
+			t.Fatalf("stale dataDir temp %s not cleaned: %v", tmp, err)
+		}
+	}
+	if st.NodeID() != cfg.NodeID {
+		t.Fatalf("nodeId changed: %s vs %s", st.NodeID(), cfg.NodeID)
+	}
+	_ = st.Close()
+
+	for _, artifact := range []string{"collab.db", "collab.db-wal", "credentials.key", "provider_credentials.json"} {
+		legacyDir := filepath.Join(t.TempDir(), "legacy")
+		if err := os.MkdirAll(legacyDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		legacyPath := filepath.Join(legacyDir, artifact)
+		if err := os.WriteFile(legacyPath, []byte("old"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Open(legacyDir); err == nil || !strings.Contains(err.Error(), "fresh dataDir") {
+			t.Fatalf("legacy artifact %s err = %v", artifact, err)
+		}
+		if _, err := os.Stat(legacyPath); err != nil {
+			t.Fatalf("legacy artifact %s was deleted: %v", artifact, err)
+		}
+	}
+}
+
+func TestWorkerStatusContractRejectsDead(t *testing.T) {
+	env := newTestStoreEnv(t, nil)
+	rec := testWorkerRecord("w-invalid-dead", "dead", "invalid status")
+	if err := env.st.CreateWorker(&rec); err == nil || !strings.Contains(err.Error(), "invalid worker status") {
+		t.Fatalf("dead worker status err = %v", err)
+	}
+	valid := env.createWorker("w-valid-for-dead", "queued", "valid status")
+	valid.Status = "dead"
+	if err := env.st.UpdateWorker(&valid); err == nil || !strings.Contains(err.Error(), "invalid worker status") {
+		t.Fatalf("dead worker update err = %v", err)
+	}
+}
+
+func TestActiveRootConflictTerminalHistory(t *testing.T) {
+	env := newTestStoreEnv(t, nil)
+	env.createWorker("w-run", "running", "execute")
+	runRec := model.WorkerRecord{Worker: model.Worker{ID: "w-run"}}
+	if _, err := env.st.StartWorker(&runRec, initialMessages("execute")); err != nil {
+		t.Fatalf("StartWorker: %v", err)
+	}
+	_ = env.st.Close()
+
+	// Changing the configured root while an active Worker has the old frozen
+	// root must fail startup, preserving the existing task file.
+	other := filepath.Join(env.base, "other-project")
+	if err := os.MkdirAll(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	badCfg := env.cfg
+	badCfg.Projects = []config.ProjectConfig{{ID: "proj", Root: other}}
+	rewriteTestConfig(t, env.dir, badCfg)
+	if _, err := Open(env.dir); err == nil || !strings.Contains(err.Error(), "frozen project root") {
+		t.Fatalf("root conflict err = %v", err)
+	}
+	removed := env.cfg
+	removed.Projects = []config.ProjectConfig{}
+	rewriteTestConfig(t, env.dir, removed)
+	if _, err := Open(env.dir); err == nil || !strings.Contains(err.Error(), "missing from config") {
+		t.Fatalf("missing active project err = %v", err)
+	}
+	rewriteTestConfig(t, env.dir, env.cfg)
+
+	st, err := Open(env.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if head != 5 || oldest != 3 {
-		t.Fatalf("head=%d oldest=%d", head, oldest)
+	env.st = st
+	rec, err := st.GetWorker("w-run")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(sink) != 5 {
-		t.Fatalf("sink events = %d", len(sink))
+	if rec.Status != "running" {
+		t.Fatalf("worker status = %s", rec.Status)
 	}
-	for i, ev := range sink {
-		if ev.Seq != int64(i+1) || ev.Epoch != epoch {
-			t.Fatalf("sink[%d] = %+v", i, ev)
-		}
+	rec.Status = "idle"
+	rec.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	if err := st.UpdateWorker(&rec); err != nil {
+		t.Fatal(err)
 	}
-	// Cursor at oldest-1 is still contiguous and replays retained events in order.
-	batch, err := st.ReadEvents(2, epoch, true, true, 0)
-	if err != nil || batch.Reset || len(batch.Events) != 3 || batch.Events[0].Seq != 3 || batch.Events[2].Seq != 5 {
-		t.Fatalf("valid replay = %+v, %v", batch, err)
+	_ = st.Close()
+
+	// Terminal history may reference a deleted workspace using frozen metadata.
+	removed2 := env.cfg
+	removed2.Projects = []config.ProjectConfig{}
+	rewriteTestConfig(t, env.dir, removed2)
+	st, err = Open(env.dir)
+	if err != nil {
+		t.Fatalf("terminal history blocked deletion: %v", err)
 	}
-	// Cursor before retained window is a gap and must reset with a snapshot.
-	batch, err = st.ReadEvents(1, epoch, true, true, 0)
-	if err != nil || !batch.Reset || len(batch.Events) != 0 || len(batch.Workers) != 1 || len(batch.Profiles) != 1 || batch.HeadSeq != 5 {
-		t.Fatalf("gap replay = %+v, %v", batch, err)
-	}
-	// Epoch mismatch resets.
-	batch, err = st.ReadEvents(5, "other-epoch", true, true, 0)
-	if err != nil || !batch.Reset || batch.Epoch != epoch {
-		t.Fatalf("epoch mismatch = %+v, %v", batch, err)
-	}
-	// Cursor at head is valid with no events; cursor ahead resets.
-	batch, err = st.ReadEvents(5, epoch, true, true, 0)
-	if err != nil || batch.Reset || len(batch.Events) != 0 {
-		t.Fatalf("at head = %+v, %v", batch, err)
-	}
-	batch, err = st.ReadEvents(99, epoch, true, true, 0)
-	if err != nil || !batch.Reset {
-		t.Fatalf("ahead = %+v, %v", batch, err)
-	}
-	// Limit trims replay.
-	batch, err = st.ReadEvents(2, epoch, true, true, 1)
-	if err != nil || batch.Reset || len(batch.Events) != 1 || batch.Events[0].Seq != 3 {
-		t.Fatalf("limited = %+v, %v", batch, err)
-	}
-	// New epoch clears events and resets head; snapshot still has worker.
-	epoch2, err := st.StartEpoch()
-	if err != nil || epoch2 == epoch {
-		t.Fatalf("new epoch = %q, %v", epoch2, err)
-	}
-	batch, err = st.ReadEvents(0, epoch2, true, true, 0)
-	if err != nil || batch.Reset || batch.HeadSeq != 0 || len(batch.Events) != 0 {
-		t.Fatalf("fresh epoch = %+v, %v", batch, err)
-	}
-	batch, err = st.ReadEvents(0, epoch, true, true, 0)
-	if err != nil || !batch.Reset || len(batch.Workers) != 1 {
-		t.Fatalf("old epoch reset = %+v, %v", batch, err)
+	env.st = st
+	summaries, _, err := st.ListWorkerSummaries(false, "", 10)
+	if err != nil || len(summaries) != 1 || summaries[0].ProjectID != "proj" || summaries[0].ProjectName != "project" {
+		t.Fatalf("frozen history summary = %+v err=%v", summaries, err)
 	}
 }
 
-func TestAtomicWorkerCreateAndSteerIdempotency(t *testing.T) {
-	st := openTestStore(t, 100)
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if _, exists, err := st.BeginIdempotency("create-1", "worker.create", "hash-create"); err != nil || exists {
-		t.Fatalf("begin create idempotency = exists:%v err=%v", exists, err)
+func TestTaskJournalTornTailGarbageCompaction(t *testing.T) {
+	env := newTestStoreEnv(t, nil)
+	rec := env.createWorker("w-task", "queued", "brief")
+	started, err := env.st.StartWorker(&rec, initialMessages("brief"))
+	if err != nil || !started {
+		t.Fatalf("StartWorker started=%v err=%v", started, err)
 	}
-	rec := model.WorkerRecord{
-		Worker: model.Worker{
-			ID: "w-atomic", ProjectID: "demo", ProfileID: "p1", ProfileRevision: 1, Name: "w",
-			ModelAlias: "m1", ModelName: "M", Brief: "b", Status: "running", CreatedAt: now, UpdatedAt: now,
-			ChangedPaths: []string{}, TestEvidence: []string{},
-		},
-		SessionID: "sess", Provider: "fake", ModelID: "m1",
-	}
-	response := []byte(`{"id":"w-atomic","status":"queued"}`)
-	if _, err := st.CreateWorkerIdempotent(&rec, "create-1", 201, response); err != nil {
+	path := filepath.Join(env.dir, "tasks", "w-task.jsonl")
+	cleanInfo, err := os.Stat(path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	idem, err := st.GetIdempotency("create-1")
-	if err != nil || !idem.Completed || idem.StatusCode != 201 || string(idem.Response) != string(response) {
-		t.Fatalf("completed create idempotency = %+v err=%v", idem, err)
+	// Append an unterminated torn tail; reopen truncates only that tail.
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got, err := st.GetWorker("w-atomic"); err != nil || got.Status != "running" {
-		t.Fatalf("atomic worker = %+v err=%v", got, err)
+	if _, err := f.WriteString(`{"v":1,"kind":"batch"`); err != nil {
+		t.Fatal(err)
 	}
-	if _, exists, err := st.BeginIdempotency("steer-1", "worker.steer:w-atomic", "hash-steer"); err != nil || exists {
-		t.Fatalf("begin steer idempotency = exists:%v err=%v", exists, err)
+	f.Close()
+	st := env.reopen()
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
 	}
-	worker, steerResponse, err := st.AcceptWorkerSteerIdempotent("steer-1", "w-atomic", "next step")
-	if err != nil || worker.ID != "w-atomic" || len(steerResponse) == 0 {
-		t.Fatalf("idempotent steer = %+v response=%s err=%v", worker, steerResponse, err)
+	raw, _ := os.ReadFile(path)
+	if before.Size() != cleanInfo.Size() || !strings.HasSuffix(string(raw), "\n") {
+		t.Fatalf("torn tail not truncated to %d bytes: size=%d", cleanInfo.Size(), before.Size())
 	}
-	idem, err = st.GetIdempotency("steer-1")
-	if err != nil || !idem.Completed || idem.StatusCode != 200 || string(idem.Response) != string(steerResponse) {
-		t.Fatalf("completed steer idempotency = %+v err=%v", idem, err)
+	if _, err := st.GetWorkerContext("w-task"); err != nil {
+		t.Fatalf("context lost after torn tail recovery: %v", err)
 	}
-	pending, err := st.ListPendingSteers("w-atomic")
-	if err != nil || len(pending) != 1 || pending[0].Message != "next step" {
-		t.Fatalf("pending steers = %+v err=%v", pending, err)
+	// A newline-terminated garbage record must fail startup closed.
+	f, _ = os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o600)
+	_, _ = f.WriteString("garbage\n")
+	f.Close()
+	_ = st.Close()
+	if _, err := Open(env.dir); err == nil || !strings.Contains(err.Error(), "task") {
+		t.Fatalf("newline-terminated garbage err = %v", err)
+	}
+	// Restore a clean file from the committed prefix, then trigger compaction.
+	_ = os.Truncate(path, before.Size())
+	st, err = Open(env.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.st = st
+	for i := 0; i < 70; i++ {
+		r, err := st.GetWorker("w-task")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.CurrentActivity = "Thinking"
+		if err := st.UpdateWorker(&r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rawAfter, _ := os.ReadFile(path)
+	lines := strings.Count(string(rawAfter), "\n")
+	if lines >= 20 {
+		t.Fatalf("compaction did not fold journal tail; lines=%d bytes=%d", lines, len(rawAfter))
+	}
+	firstRaw, _ := os.ReadFile(path)
+	firstLine := strings.SplitN(string(firstRaw), "\n", 2)[0]
+	var firstEnv taskEnvelope
+	if err := json.Unmarshal([]byte(firstLine), &firstEnv); err != nil || firstEnv.Kind != "snapshot" || firstEnv.Seq < 60 {
+		t.Fatalf("compacted file leading snapshot = kind=%s seq=%d err=%v", firstEnv.Kind, firstEnv.Seq, err)
+	}
+	// Compaction crash before rename keeps the old file valid.
+	st2 := env.reopen()
+	st2.testHook = func(stage string) error {
+		if stage == "before_compact_rename" {
+			return errors.New("injected compact crash")
+		}
+		return nil
+	}
+	if err := st2.compactTaskLocked(st2.tasks["w-task"]); err == nil {
+		t.Fatal("compact hook did not fail")
+	}
+	st2.testHook = nil
+	st2 = env.reopen()
+	if _, err := st2.GetWorker("w-task"); err != nil {
+		t.Fatalf("worker lost after compact crash: %v", err)
 	}
 }
 
-func TestWorkerReconcileAndSteers(t *testing.T) {
-	st := openTestStore(t, 100)
-	var events []model.Event
-	st.SetEventSink(func(ev model.Event) { events = append(events, ev) })
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	rec := model.WorkerRecord{
-		Worker: model.Worker{
-			ID: "w1", ProjectID: "demo", ProfileID: "p1", ProfileRevision: 1, Name: "w", ModelAlias: "m1",
-			ModelName: "M", Brief: "b", Status: "queued", CreatedAt: now, UpdatedAt: now,
-			ChangedPaths: []string{}, TestEvidence: []string{},
-		},
-		SessionID: "sess", Provider: "fake", ModelID: "m1",
+func TestTaskChecksumAndSequenceCorruption(t *testing.T) {
+	env := newTestStoreEnv(t, nil)
+	env.createWorker("w-bad", "queued", "x")
+	path := filepath.Join(env.dir, "tasks", "w-bad.jsonl")
+	raw, _ := os.ReadFile(path)
+	lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	if len(lines) != 1 {
+		t.Fatalf("expected snapshot line, got %d", len(lines))
 	}
-	if _, err := st.CreateWorker(&rec); err != nil {
+	var envl taskEnvelope
+	if err := json.Unmarshal([]byte(lines[0]), &envl); err != nil {
 		t.Fatal(err)
 	}
-	if _, started, err := st.StartWorker(&rec, []model.ContextMessage{
-		{Role: "system", Content: "system"}, {Role: "user", Content: "brief"},
-	}); err != nil || !started {
-		t.Fatalf("start w1 = started %v err %v", started, err)
-	}
-	if _, _, _, err := st.CommitAssistantRound("w1", model.ContextMessage{Role: "assistant", Content: "ready"}, 0, 0, 0, false, 0); err != nil {
-		t.Fatalf("commit assistant = %v", err)
-	}
-	active, err := st.CountActiveWorkers("demo")
-	if err != nil || active != 1 {
-		t.Fatalf("active=%d err=%v", active, err)
-	}
-	if _, err := st.AcceptWorkerSteer("s1", "w1", "fix tests"); err != nil {
+	var snap taskSnapshot
+	if err := json.Unmarshal(envl.Payload, &snap); err != nil {
 		t.Fatal(err)
 	}
-	pending, err := st.ListPendingSteers("w1")
-	if err != nil || len(pending) != 1 || pending[0].AppliedAt != "" {
-		t.Fatalf("pending = %+v, %v", pending, err)
+	// Write a batch with a bad checksum and newline.
+	bad := envl
+	bad.Kind = "batch"
+	bad.Seq = 2
+	bad.SHA256 = strings.Repeat("0", 64)
+	bad.Payload = json.RawMessage(`{"ops":[{"op":"context.delete"}]}`)
+	badRaw, _ := json.Marshal(bad)
+	if err := os.WriteFile(path, append(raw, append(badRaw, '\n')...), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	applied, steerEvents, messages, err := st.ApplyWorkerSteersWithContext("w1")
-	if err != nil || len(applied) != 1 || applied[0].AppliedAt == "" || applied[0].Message != "fix tests" ||
-		len(steerEvents) != 1 || len(messages) != 1 || messages[0].Role != "user" || messages[0].Content != "fix tests" {
-		t.Fatalf("applied = %+v events=%+v messages=%+v, %v", applied, steerEvents, messages, err)
+	_ = env.st.Close()
+	if _, err := Open(env.dir); err == nil || !strings.Contains(err.Error(), "checksum") {
+		t.Fatalf("bad checksum err = %v", err)
 	}
-	all, err := st.ListWorkerSteers("w1")
-	if err != nil || len(all) != 1 || all[0].AppliedAt == "" {
-		t.Fatalf("all = %+v, %v", all, err)
+}
+
+func TestIdempotencyReplayAndDuplicateAcrossTasks(t *testing.T) {
+	env := newTestStoreEnv(t, nil)
+	if _, exists, err := env.st.BeginIdempotency("create-1", "worker.create", "hash-create", ""); err != nil || exists {
+		t.Fatalf("Begin create = exists=%v err=%v", exists, err)
 	}
-	foundAccepted, foundApplied := false, false
-	for _, ev := range events {
-		if ev.Type == "worker.steer_accepted" {
-			foundAccepted = true
-		}
-		if ev.Type == "worker.steer_applied" {
-			foundApplied = true
-		}
+	rec := testWorkerRecord("w-idem", "queued", "brief")
+	response := []byte(`{"id":"w-idem","status":"queued"}`)
+	if err := env.st.CreateWorkerIdempotent(&rec, "create-1", 201, response); err != nil {
+		t.Fatal(err)
 	}
-	if !foundAccepted || !foundApplied {
-		t.Fatalf("steer events missing: %+v", events)
+	got, err := env.st.GetIdempotency("create-1")
+	if err != nil || !got.Completed || got.StatusCode != 201 || string(got.Response) != string(response) {
+		t.Fatalf("idempotency = %+v err=%v", got, err)
 	}
-	wc, err := st.GetWorkerContext("w1")
-	if err != nil || len(wc.Messages) != 4 || wc.Messages[3].Role != "user" || wc.Messages[3].Content != "fix tests" {
-		t.Fatalf("steered context = %+v, %v", wc, err)
+	started, err := env.st.StartWorker(&rec, initialMessages("brief"))
+	if err != nil || !started {
+		t.Fatalf("start err=%v started=%v", err, started)
 	}
+	if _, exists, err := env.st.BeginIdempotency("steer-1", "worker.steer:w-idem", "hash-steer", "w-idem"); err != nil || exists {
+		t.Fatalf("Begin steer = exists=%v err=%v", exists, err)
+	}
+	_, reply, err := env.st.AcceptWorkerSteerIdempotent("steer-1", "w-idem", "change")
+	if err != nil || len(reply) == 0 {
+		t.Fatalf("AcceptSteerIdempotent reply=%s err=%v", reply, err)
+	}
+	st := env.reopen()
+	got, err = st.GetIdempotency("steer-1")
+	if err != nil || !got.Completed || string(got.Response) != string(reply) {
+		t.Fatalf("replayed steer idempotency = %+v err=%v", got, err)
+	}
+	existing, exists, err := st.BeginIdempotency("steer-1", "worker.steer:w-idem", "hash-steer", "w-idem")
+	if err != nil || !exists || !existing.Completed || string(existing.Response) != string(reply) {
+		t.Fatalf("Begin existing = %+v exists=%v err=%v", existing, exists, err)
+	}
+	if _, exists, _ := st.BeginIdempotency("steer-1", "worker.steer:other", "different", "other"); !exists {
+		t.Fatal("existing idempotency not returned for conflict check")
+	}
+	// Pending reservations are process-memory only and disappear on restart.
+	_, exists, err = st.BeginIdempotency("pending-only", "worker.steer:w-idem", "hash-p", "w-idem")
+	if err != nil || exists {
+		t.Fatalf("pending reserve = exists=%v err=%v", exists, err)
+	}
+	st = env.reopen()
+	if _, err := st.GetIdempotency("pending-only"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("pending survived restart: %v", err)
+	}
+	// Duplicate requestId across task files fails startup closed.
+	env.createWorker("w-second", "queued", "second")
+	path := filepath.Join(env.dir, "tasks", "w-second.jsonl")
+	raw, _ := os.ReadFile(path)
+	var envl taskEnvelope
+	if err := json.Unmarshal([]byte(strings.Split(string(raw), "\n")[0]), &envl); err != nil {
+		t.Fatal(err)
+	}
+	var snap taskSnapshot
+	if err := json.Unmarshal(envl.Payload, &snap); err != nil {
+		t.Fatal(err)
+	}
+	snap.Idempotency = []taskIdempotency{{RequestID: "create-1", Action: "worker.create", RequestHash: "hash-create", StatusCode: 201, Response: `{"id":"x"}`, CreatedAt: nowUTC()}}
+	line, err := marshalTaskEnvelope("snapshot", 1, nowUTC(), snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, line, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+	if _, err := Open(env.dir); err == nil || !strings.Contains(err.Error(), "duplicate requestId") {
+		t.Fatalf("cross-task duplicate requestId err = %v", err)
+	}
+}
+
+func TestSafeToolRecoveryAndCompactionRemovesContent(t *testing.T) {
+	env := newTestStoreEnv(t, nil)
+	rec := env.createWorker("w-tool", "queued", "secret brief content")
+	if ok, err := env.st.StartWorker(&rec, initialMessages("secret brief content")); err != nil || !ok {
+		t.Fatalf("start = %v err=%v", ok, err)
+	}
+	assistant := model.ContextMessage{Role: "assistant", ToolCalls: []model.ContextToolCall{{ID: "call-1", Type: "function", Function: model.ContextToolFunction{Name: "bash", Arguments: `{"command":"printf x >> side-effect","note":"args-secret"}`}}}}
+	if _, _, err := env.st.CommitAssistantRound("w-tool", assistant, 10, 5, 0, true, 100); err != nil {
+		t.Fatal(err)
+	}
+	// Recompute latest assistant ordinal from context.
+	ctx, err := env.st.GetWorkerContext("w-tool")
+	if err != nil {
+		t.Fatal(err)
+	}
+	latest := len(ctx.Messages) - 1
+	if _, err := env.st.MarkToolRunning("w-tool", latest, 0); err != nil {
+		t.Fatalf("MarkToolRunning: %v", err)
+	}
+	st := env.reopen()
 	changed, err := st.PlanWorkerRecovery(time.Now())
-	if err != nil || len(changed) != 1 || changed[0].Status != "running" || changed[0].CurrentActivity != "Resuming" {
-		t.Fatalf("plan recovery = %+v, %v", changed, err)
+	if err != nil || len(changed) != 1 || changed[0].Status != "interrupted" || changed[0].Error != model.UnknownToolError("bash") {
+		t.Fatalf("recovery plan = %+v err=%v", changed, err)
 	}
-	rec, err = st.GetWorker("w1")
-	if err != nil {
-		t.Fatal(err)
+	if _, err := st.GetWorkerContext("w-tool"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("interrupted context should be removed: %v", err)
 	}
-	rec.Status = "cancelled"
-	if _, err := st.UpdateWorker(&rec); err != nil {
-		t.Fatal(err)
+	raw, _ := os.ReadFile(filepath.Join(env.dir, "tasks", "w-tool.jsonl"))
+	if strings.Contains(string(raw), "system prompt") || strings.Contains(string(raw), "args-secret") {
+		t.Fatalf("terminal compaction retained context/message content: %s", raw)
 	}
-	if _, err := st.AcceptWorkerSteer("s2", "w1", "too late"); !errors.Is(err, ErrNotRunning) {
-		t.Fatalf("accept after terminal err = %v", err)
-	}
-}
-
-func TestDevicesAndLimits(t *testing.T) {
-	st, err := Open(t.TempDir(), 100, 50, 1, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	if _, err := st.StartEpoch(); err != nil {
-		t.Fatal(err)
-	}
-	d, err := st.CreateDevice("phone", "hash-1")
-	if err != nil || d.ID == "" || d.RevokedAt != "" {
-		t.Fatalf("create device = %+v, %v", d, err)
-	}
-	if _, err := st.CreateDevice("phone2", "hash-2"); !errors.Is(err, ErrLimit) {
-		t.Fatalf("device limit err = %v", err)
-	}
-	found, err := st.FindActiveDeviceByTokenHash("hash-1")
-	if err != nil || found.ID != d.ID {
-		t.Fatalf("find active = %+v, %v", found, err)
-	}
-	rev, err := st.RevokeDevice(d.ID)
-	if err != nil || rev.RevokedAt == "" {
-		t.Fatalf("revoke = %+v, %v", rev, err)
-	}
-	if _, err := st.FindActiveDeviceByTokenHash("hash-1"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("revoked lookup err = %v", err)
-	}
-	// Profile limit is 1.
-	p := model.Profile{ID: "p1", Slug: "p1", Name: "P1", ModelAlias: "m1"}
-	if err := st.CreateProfile(&p); err != nil {
-		t.Fatal(err)
-	}
-	p2 := model.Profile{ID: "p2", Slug: "p2", Name: "P2", ModelAlias: "m1"}
-	if err := st.CreateProfile(&p2); !errors.Is(err, ErrLimit) {
-		t.Fatalf("profile limit err = %v", err)
-	}
-}
-
-func TestSettingsPersistenceRevisionAndLimits(t *testing.T) {
-	dir := t.TempDir()
-	st, err := Open(dir, 100, 50, 10, 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	if _, found, err := st.GetSettings(); err != nil || found {
-		t.Fatalf("fresh GetSettings found=%v err=%v", found, err)
-	}
-	settings := config.Settings{
-		Name: "node one", PublicOrigin: "https://192.168.1.5:7443",
-		Limits: config.DefaultLimits(),
-	}
-	settings.Limits.EventRetention = 123
-	if err := st.CreateSettings(&settings); err != nil {
-		t.Fatal(err)
-	}
-	if settings.Revision != 1 {
-		t.Fatalf("created revision = %d", settings.Revision)
-	}
-	if err := st.CreateSettings(&settings); !errors.Is(err, ErrExists) {
-		t.Fatalf("duplicate settings create err = %v", err)
-	}
-	got, found, err := st.GetSettings()
-	if err != nil || !found || got.Name != "node one" || got.Limits.EventRetention != 123 || got.Revision != 1 {
-		t.Fatalf("get settings = %+v found=%v err=%v", got, found, err)
-	}
-	stale := got
-	stale.Revision = 0
-	if err := st.UpdateSettings(&stale); !errors.Is(err, ErrRevisionConflict) {
-		t.Fatalf("stale settings update err = %v", err)
-	}
-	got.Name = "node two"
-	got.Limits.EventReplayLimit = 77
-	if err := st.UpdateSettings(&got); err != nil {
-		t.Fatal(err)
-	}
-	if got.Revision != 2 {
-		t.Fatalf("updated revision = %d", got.Revision)
-	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
-	st2, err := Open(dir, 100, 50, 10, 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st2.Close()
-	persisted, found, err := st2.GetSettings()
-	if err != nil || !found || persisted.Name != "node two" ||
-		persisted.Limits.EventReplayLimit != 77 || persisted.Revision != 2 {
-		t.Fatalf("persisted settings = %+v found=%v err=%v", persisted, found, err)
-	}
-	st2.ApplyLimits(config.LimitsConfig{EventRetention: 10, LogRetention: 20, MaxProfiles: 3, MaxDevices: 4})
-	if st2.eventRetention != 10 || st2.logRetention != 20 || st2.maxProfiles != 3 || st2.maxDevices != 4 {
-		t.Fatalf("limits not applied: %+v", st2)
-	}
-}
-
-func TestProjectsCRUDRevisionPersistenceAndDeleteInUse(t *testing.T) {
-	base := t.TempDir()
-	rootA := filepath.Join(base, "a")
-	rootB := filepath.Join(base, "b")
-	for _, dir := range []string{rootA, rootB} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	dir := filepath.Join(base, "data")
-	st, err := Open(dir, 100, 50, 10, 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	p1 := config.ProjectConfig{ID: "one", Name: "One", Root: rootA, MaxWorkers: 2}
-	if err := st.CreateProject(&p1); err != nil {
-		t.Fatal(err)
-	}
-	if p1.Revision != 1 {
-		t.Fatalf("project revision = %d", p1.Revision)
-	}
-	dupID := p1
-	if err := st.CreateProject(&dupID); !errors.Is(err, ErrExists) {
-		t.Fatalf("duplicate project id err = %v", err)
-	}
-	dupName := config.ProjectConfig{ID: "other", Name: "ONE", Root: rootB}
-	if err := st.CreateProject(&dupName); !errors.Is(err, ErrNameConflict) {
-		t.Fatalf("duplicate project name err = %v", err)
-	}
-	p2 := config.ProjectConfig{ID: "two", Name: "Two", Root: rootB}
-	if err := st.CreateProject(&p2); err != nil {
-		t.Fatal(err)
-	}
-
-	stale := p1
-	stale.Revision = 0
-	stale.Root = rootB
-	if err := st.UpdateProject(&stale); !errors.Is(err, ErrRevisionConflict) {
-		t.Fatalf("stale project update err = %v", err)
-	}
-	p1.Name = "One Edited"
-	p1.Root = rootB
-	if err := st.UpdateProject(&p1); err != nil {
-		t.Fatal(err)
-	}
-	if p1.Revision != 2 {
-		t.Fatalf("updated project revision = %d", p1.Revision)
-	}
-	got, err := st.GetProject("one")
-	if err != nil || got.Name != "One Edited" || got.Root != rootB || got.Revision != 2 {
-		t.Fatalf("get project = %+v, %v", got, err)
-	}
-
-	// A project referenced by Worker history cannot be deleted.
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	rec := model.WorkerRecord{
-		Worker: model.Worker{
-			ID: "w1", ProjectID: "one", ProfileID: "p1", ProfileRevision: 1, Name: "w",
-			ModelAlias: "m1", ModelName: "M", Brief: "b",
-			Status: "idle", CreatedAt: now, UpdatedAt: now,
-			ChangedPaths: []string{}, TestEvidence: []string{},
-		},
-		SessionID: "s", Provider: "fake", ModelID: "m1",
-	}
-	if _, err := st.CreateWorker(&rec); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.DeleteProject("one", nil); !errors.Is(err, ErrInUse) {
-		t.Fatalf("delete in-use project err = %v", err)
-	}
-
-	// Unreferenced project deletion checks revision and persists.
-	staleRev := 0
-	if err := st.DeleteProject("two", &staleRev); !errors.Is(err, ErrRevisionConflict) {
-		t.Fatalf("stale project delete err = %v", err)
-	}
-	rev1 := 1
-	if err := st.DeleteProject("two", &rev1); err != nil {
-		t.Fatalf("delete project two: %v", err)
-	}
-	if _, err := st.GetProject("two"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("deleted project still present: %v", err)
-	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
-	st2, err := Open(dir, 100, 50, 10, 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st2.Close()
-	persisted, err := st2.GetProject("one")
-	if err != nil || persisted.Name != "One Edited" || persisted.Root != rootB || persisted.Revision != 2 {
-		t.Fatalf("persisted project = %+v, %v", persisted, err)
-	}
-}
-
-func TestModelsCRUDRevisionPersistenceAndDeleteInUse(t *testing.T) {
-	dir := t.TempDir()
-	st, err := Open(dir, 100, 50, 10, 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m1 := config.ModelConfig{
-		Alias: "m1", Name: "Model One", Provider: "acme", ModelID: "m1-pro",
-		Efforts: []string{"low", "high"}, DefaultEffort: "low",
-	}
-	if err := st.CreateModel(&m1); err != nil {
-		t.Fatal(err)
-	}
-	if m1.Revision != 1 {
-		t.Fatalf("model revision = %d", m1.Revision)
-	}
-	dup := m1
-	if err := st.CreateModel(&dup); !errors.Is(err, ErrExists) {
-		t.Fatalf("duplicate model alias err = %v", err)
-	}
-	stale := m1
-	stale.Revision = 0
-	stale.Name = "Stale"
-	if err := st.UpdateModel(&stale); !errors.Is(err, ErrRevisionConflict) {
-		t.Fatalf("stale model update err = %v", err)
-	}
-	m1.Name = "Model One Edited"
-	m1.Efforts = []string{"medium"}
-	m1.DefaultEffort = "medium"
-	if err := st.UpdateModel(&m1); err != nil {
-		t.Fatal(err)
-	}
-	if m1.Revision != 2 {
-		t.Fatalf("updated model revision = %d", m1.Revision)
-	}
-	got, err := st.GetModel("m1")
-	if err != nil || got.Name != "Model One Edited" || len(got.Efforts) != 1 || got.Efforts[0] != "medium" || got.Revision != 2 {
-		t.Fatalf("get model = %+v, %v", got, err)
-	}
-	m2 := config.ModelConfig{
-		Alias: "m2", Name: "Model Two", Provider: "acme", ModelID: "m2-pro",
-	}
-	if err := st.CreateModel(&m2); err != nil {
-		t.Fatal(err)
-	}
-	// A model referenced by a Profile cannot be deleted.
-	profile := model.Profile{ID: "p1", Slug: "p1", Name: "P1", ModelAlias: "m1"}
-	if err := st.CreateProfile(&profile); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.DeleteModel("m1", nil); !errors.Is(err, ErrInUse) {
-		t.Fatalf("delete in-use model err = %v", err)
-	}
-	staleRev := 0
-	if err := st.DeleteModel("m2", &staleRev); !errors.Is(err, ErrRevisionConflict) {
-		t.Fatalf("stale model delete err = %v", err)
-	}
-	rev1 := 1
-	if err := st.DeleteModel("m2", &rev1); err != nil {
-		t.Fatalf("delete model m2: %v", err)
-	}
-	if _, err := st.GetModel("m2"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("deleted model still present: %v", err)
-	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
-	st2, err := Open(dir, 100, 50, 10, 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st2.Close()
-	persisted, err := st2.GetModel("m1")
-	if err != nil || persisted.Name != "Model One Edited" || persisted.Revision != 2 || len(persisted.Efforts) != 1 {
-		t.Fatalf("persisted model = %+v, %v", persisted, err)
-	}
-}
-
-func TestSeedBuiltinDefaultsOneTimeAndPreservesEdits(t *testing.T) {
-	dir := t.TempDir()
-	st, err := Open(dir, 100, 50, 10, 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.SeedBuiltinDefaults(); err != nil {
-		t.Fatalf("seed builtins: %v", err)
-	}
-	models, err := st.ListModels()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(models) != 2 {
-		t.Fatalf("builtin model count = %d: %+v", len(models), models)
-	}
-	byAlias := map[string]config.ModelConfig{}
-	for _, m := range models {
-		byAlias[m.Alias] = m
-	}
-	ds, ok := byAlias["deepseek-v4.1-flash"]
-	if !ok || ds.Name != "DeepSeek V4.1 Flash" || ds.Provider != "opencode-go" || ds.ModelID != "deepseek-v4.1-flash" ||
-		len(ds.Efforts) != 3 || strings.Join(ds.Efforts, ",") != "low,high,max" || ds.DefaultEffort != "max" {
-		t.Fatalf("deepseek builtin = %+v ok=%v", ds, ok)
-	}
-	kimi, ok := byAlias["k3.1-pro"]
-	if !ok || kimi.Name != "Kimi K3.1 Pro" || kimi.Provider != "kimi-code" || kimi.ModelID != "k3.1-pro" ||
-		len(kimi.Efforts) != 3 || strings.Join(kimi.Efforts, ",") != "low,high,max" || kimi.DefaultEffort != "max" {
-		t.Fatalf("kimi builtin = %+v ok=%v", kimi, ok)
-	}
-
-	profiles, err := st.ListProfiles()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(profiles) != 2 {
-		t.Fatalf("builtin profile count = %d: %+v", len(profiles), profiles)
-	}
-	if _, err := st.GetProfile("general"); err == nil {
-		t.Fatal("unexpected seeded general profile")
-	}
-	task, err := st.GetProfile("task")
-	if err != nil || task.Slug != "task" || task.Name != "General Worker" || task.ModelAlias != "deepseek-v4.1-flash" ||
-		task.Effort != "max" || task.Archived {
-		t.Fatalf("task builtin = %+v err=%v", task, err)
-	}
-	if !strings.Contains(strings.ToLower(task.Prompt), "do not commit") {
-		t.Fatalf("task prompt missing commit rule: %q", task.Prompt)
-	}
-	if strings.Contains(strings.ToLower(task.Prompt), "delegate") {
-		t.Fatalf("task prompt still restricts nested delegation: %q", task.Prompt)
-	}
-	designer, err := st.GetProfile("designer")
-	if err != nil || designer.Slug != "designer" || designer.Name != "Designer" || designer.ModelAlias != "k3.1-pro" ||
-		designer.Effort != "max" || designer.Archived {
-		t.Fatalf("designer builtin = %+v err=%v", designer, err)
-	}
-	lowerPrompt := strings.ToLower(designer.Prompt)
-	for _, want := range []string{"48dp", "dark/light", "chinese/english", "empty", "loading", "error", "offline"} {
-		if !strings.Contains(lowerPrompt, want) {
-			t.Fatalf("designer prompt missing %q: %q", want, designer.Prompt)
-		}
-	}
-	if strings.Contains(lowerPrompt, "delegate") {
-		t.Fatalf("designer prompt still restricts nested delegation: %q", designer.Prompt)
-	}
-
-	// Later user edits and archives must survive a second seed/restart.
-	task.Name = "My Task"
-	task.Prompt = "Custom task prompt"
-	if err := st.UpdateProfile(&task); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.ArchiveProfile("designer", nil); err != nil {
-		t.Fatal(err)
-	}
-	kimi.Name = "My Kimi"
-	if err := st.UpdateModel(&kimi); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	st2, err := Open(dir, 100, 50, 10, 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st2.Close()
-	if err := st2.SeedBuiltinDefaults(); err != nil {
-		t.Fatal(err)
-	}
-	task2, err := st2.GetProfile("task")
-	if err != nil || task2.Name != "My Task" || task2.Prompt != "Custom task prompt" || task2.Revision != 2 {
-		t.Fatalf("task edit overwritten: %+v err=%v", task2, err)
-	}
-	designer2, err := st2.GetProfile("designer")
-	if err != nil || !designer2.Archived || designer2.Name != "Designer" {
-		t.Fatalf("designer archive recreated/reset: %+v err=%v", designer2, err)
-	}
-	kimi2, err := st2.GetModel("k3.1-pro")
-	if err != nil || kimi2.Name != "My Kimi" || kimi2.Revision != 2 {
-		t.Fatalf("model edit overwritten: %+v err=%v", kimi2, err)
-	}
-}
-
-func TestSeedBuiltinDefaultsSkipsExistingRows(t *testing.T) {
-	st := openTestStore(t, 100)
-	customModel := config.ModelConfig{
-		Alias: "deepseek-v4.1-flash", Name: "Custom DeepSeek", Provider: "custom",
-		ModelID: "custom-model", Efforts: []string{"low"}, DefaultEffort: "low",
-	}
-	if err := st.CreateModel(&customModel); err != nil {
-		t.Fatal(err)
-	}
-	customProfile := model.Profile{
-		ID: "task", Slug: "task", Name: "Custom Task", IntendedUse: "custom",
-		Prompt: "custom prompt", ModelAlias: "deepseek-v4.1-flash",
-	}
-	if err := st.CreateProfile(&customProfile); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.SeedBuiltinDefaults(); err != nil {
-		t.Fatal(err)
-	}
-	gotModel, err := st.GetModel("deepseek-v4.1-flash")
-	if err != nil || gotModel.Name != "Custom DeepSeek" || gotModel.Provider != "custom" || gotModel.Revision != 1 {
-		t.Fatalf("existing model overwritten: %+v err=%v", gotModel, err)
-	}
-	gotProfile, err := st.GetProfile("task")
-	if err != nil || gotProfile.Name != "Custom Task" || gotProfile.Prompt != "custom prompt" || gotProfile.Revision != 1 {
-		t.Fatalf("existing profile overwritten: %+v err=%v", gotProfile, err)
-	}
-	if _, err := st.GetModel("k3.1-pro"); err != nil {
-		t.Fatalf("missing builtin model not seeded: %v", err)
-	}
-	if _, err := st.GetProfile("designer"); err != nil {
-		t.Fatalf("missing builtin profile not seeded: %v", err)
-	}
-}
-
-func TestListLogsNewestFirstAndLimited(t *testing.T) {
-	st := openTestStore(t, 100)
-	for _, message := range []string{"oldest", "middle", "newest"} {
-		st.AddLog("info", "test", message)
-	}
-	logs, err := st.ListLogs(2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(logs) != 2 || logs[0].Message != "newest" || logs[1].Message != "middle" || logs[0].ID <= logs[1].ID {
-		t.Fatalf("ListLogs(2) = %+v", logs)
-	}
-	all, err := st.ListLogs(10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(all) != 3 || all[0].Message != "newest" || all[1].Message != "middle" || all[2].Message != "oldest" ||
-		all[0].ID <= all[1].ID || all[1].ID <= all[2].ID {
-		t.Fatalf("ListLogs(10) = %+v", all)
-	}
-}
-
-func TestWorkerListImmutableCreationOrder(t *testing.T) {
-	st := openTestStore(t, 100)
-	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339Nano)
-	t1 := time.Date(2026, 1, 1, 0, 0, 1, 0, time.UTC).Format(time.RFC3339Nano)
-	mk := func(id, createdAt, status string) model.WorkerRecord {
-		return model.WorkerRecord{
-			Worker: model.Worker{
-				ID: id, ProjectID: "demo", ProfileID: "p1", ProfileRevision: 1, Name: id,
-				ModelAlias: "m1", ModelName: "M", Brief: "b",
-				Status: status, CreatedAt: createdAt, UpdatedAt: createdAt,
-				ChangedPaths: []string{}, TestEvidence: []string{},
-			},
-			SessionID: "sess-" + id, Provider: "fake", ModelID: "m1",
-		}
-	}
-	// Insert out of order; tie on created_at resolves by id ASC.
-	recs := []model.WorkerRecord{
-		mk("w-b", t0, "queued"),
-		mk("w-a", t0, "queued"),
-		mk("w-c", t1, "queued"),
-	}
-	for i := range recs {
-		if _, err := st.CreateWorker(&recs[i]); err != nil {
-			t.Fatal(err)
-		}
-	}
-	wantOrder := []string{"w-a", "w-b", "w-c"}
-	checkOrder := func() {
-		t.Helper()
-		list, err := st.ListWorkers()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(list) != len(wantOrder) {
-			t.Fatalf("workers len = %d", len(list))
-		}
-		for i, id := range wantOrder {
-			if list[i].ID != id {
-				t.Fatalf("order[%d] = %q, want %q (list=%v)", i, list[i].ID, id, list)
-			}
-		}
-	}
-	checkOrder()
-
-	// Status/result/activity updates must not move any worker in the list.
-	recs[1].Status = "idle"
-	recs[1].Result = "done"
-	recs[1].CurrentActivity = ""
-	if _, err := st.UpdateWorker(&recs[1]); err != nil {
-		t.Fatal(err)
-	}
-	recs[0].Status = "failed"
-	recs[0].Error = "boom"
-	if _, err := st.UpdateWorker(&recs[0]); err != nil {
-		t.Fatal(err)
-	}
-	recs[2].Status = "cancelled"
-	if _, err := st.UpdateWorker(&recs[2]); err != nil {
-		t.Fatal(err)
-	}
-	checkOrder()
-	list, err := st.ListWorkers()
-	if err != nil || list[0].Status != "idle" || list[1].Status != "failed" || list[2].Status != "cancelled" {
-		t.Fatalf("statuses after updates = %+v, %v", list, err)
-	}
-}
-
-func TestWorkerUsageTimingContextWindowPersist(t *testing.T) {
-	dir := t.TempDir()
-	st, err := Open(dir, 100, 50, 10, 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.StartEpoch(); err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	rec := &model.WorkerRecord{
-		Worker: model.Worker{
-			ID: "w-usage", ProjectID: "p1", ProfileID: "prof", ProfileRevision: 1, Name: "Usage Worker",
-			ModelAlias: "m1", ModelName: "Model One", Effort: "high", Brief: "measure", Status: "idle",
-			CreatedAt: now, UpdatedAt: now, ContextWindow: 1_048_576,
-			StartedAt: now, FinishedAt: now, ChangedPaths: []string{}, TestEvidence: []string{},
-		},
-		ProfilePrompt: "prompt", SessionID: "session", Provider: "kimi-code", ModelID: "k3.1-pro",
-	}
-	rec.UsageState.RecordRound(100, 10, 20, true, 500)
-	rec.UsageState.RecordRound(150, 30, 30, true, 1000)
-	if _, err := st.CreateWorker(rec); err != nil {
-		t.Fatal(err)
-	}
-	got, err := st.GetWorker("w-usage")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.ContextWindow != 1_048_576 || got.StartedAt != now || got.FinishedAt != now {
-		t.Fatalf("worker timing/window = %+v", got.Worker)
-	}
-	if got.Usage.Requests != 2 || got.Usage.Input != 250 || got.Usage.Output != 40 || got.Usage.Cache != 50 {
-		t.Fatalf("public usage = %+v", got.Usage)
-	}
-	if got.Usage.Context == nil || *got.Usage.Context != 150 || got.Usage.OutputRate == nil {
-		t.Fatalf("public usage metrics = %+v", got.Usage)
-	}
-	// Round without a usage block must not change persisted totals.
-	rec = &got
-	if rec.UsageState.RecordRound(999, 999, 999, false, 5000) {
-		t.Fatal("unreported round changed usage state")
-	}
-	if _, err := st.UpdateWorker(rec); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
-	reopened, err := Open(dir, 100, 50, 10, 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer reopened.Close()
-	after, err := reopened.GetWorker("w-usage")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if after.ContextWindow != 1_048_576 || after.FinishedAt != now || after.Usage.Requests != 2 ||
-		after.Usage.Context == nil || *after.Usage.Context != 150 || after.Usage.OutputRate == nil {
-		t.Fatalf("reopened worker = %+v usage=%+v", after.Worker, after.Usage)
+	if !strings.Contains(string(raw), `"toolName":"bash"`) || !strings.Contains(string(raw), `"state":"unknown"`) {
+		t.Fatalf("unknown tool diagnostic not retained in task file: %s", raw)
 	}
 }

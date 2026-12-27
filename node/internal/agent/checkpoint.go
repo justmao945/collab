@@ -135,7 +135,7 @@ func (a *workerRuntime) commitAssistantResult(result provider.Result) (int, erro
 	if a.finalized || a.aborting || a.shuttingDown || a.rec.Status != "running" {
 		return -1, errStopped
 	}
-	rec, _, ordinal, err := a.sup.st.CommitAssistantRound(a.id, msg,
+	rec, ordinal, err := a.sup.st.CommitAssistantRound(a.id, msg,
 		result.Usage.PromptTokens, result.Usage.CompletionTokens, result.Usage.CacheHitTokens,
 		result.Usage.Reported, result.GenerationMs)
 	if err != nil {
@@ -151,7 +151,7 @@ func (a *workerRuntime) markToolRunning(assistantOrdinal, callIndex int) error {
 	if a.finalized || a.aborting || a.shuttingDown || a.rec.Status != "running" {
 		return errStopped
 	}
-	rec, _, err := a.sup.st.MarkToolRunning(a.id, assistantOrdinal, callIndex)
+	rec, err := a.sup.st.MarkToolRunning(a.id, assistantOrdinal, callIndex)
 	if err != nil {
 		return mapStoreContextError(err)
 	}
@@ -170,7 +170,7 @@ func (a *workerRuntime) commitToolResult(assistantOrdinal, callIndex int, result
 			return -1, err
 		}
 	}
-	rec, _, ordinal, err := a.sup.st.CommitToolResult(a.id, assistantOrdinal, callIndex, result, outcomePaths, outcomeEvidence)
+	rec, ordinal, err := a.sup.st.CommitToolResult(a.id, assistantOrdinal, callIndex, result, outcomePaths, outcomeEvidence)
 	if err != nil {
 		return -1, mapStoreContextError(err)
 	}

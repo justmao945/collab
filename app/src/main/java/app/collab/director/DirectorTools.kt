@@ -4,10 +4,11 @@ import app.collab.data.ChatStore
 import app.collab.data.NodeDataStore
 import app.collab.data.SettingsStore
 import app.collab.data.TodoStore
-import app.collab.data.mergeMutationWorker
-import app.collab.model.ChildProfile
+import app.collab.data.WorkerSummaryStore
+import app.collab.data.trackWorkerMutation
 import app.collab.model.ModelToolCall
-import app.collab.model.ProfileWriteRequest
+import app.collab.model.ACTIVE_WORKER_STATUSES
+import app.collab.model.NodeAgent
 import app.collab.model.ProviderApiException
 import app.collab.model.ProviderException
 import app.collab.model.ProviderHttpException
@@ -15,7 +16,7 @@ import app.collab.model.ProviderSchemaException
 import app.collab.model.ProviderTransportException
 import app.collab.model.ToolSpec
 import app.collab.model.WorkerCreateRequest
-import app.collab.model.WorkerSnapshot
+import app.collab.model.WorkerSummary
 import app.collab.net.DirectorGateway
 import app.collab.net.NodeConnection
 import app.collab.net.NodeException
@@ -54,6 +55,7 @@ class DirectorTools(
     private val todos: TodoStore,
     private val settings: SettingsStore,
     private val cache: NodeDataStore,
+    private val workers: WorkerSummaryStore,
     private val gateway: NodeGateway,
     private val directorGateway: DirectorGateway,
     private val chat: ChatStore,
@@ -81,129 +83,11 @@ class DirectorTools(
         "worker_profile_list",
         "delegate_task",
         "task_status",
-        "task_result",
         "task_steer",
         "task_cancel",
     )
 
-    fun specs(): List<ToolSpec> = listOf(
-        ToolSpec(
-            name = "todo",
-            description = "Read or update the single global persistent Director to-do list.",
-            parameters = objectSchema(
-                properties = buildJsonObject {
-                    put("action", stringProp("One of list, add, update, delete."))
-                    put("id", stringProp("To-do id for update/delete."))
-                    put("text", stringProp("To-do text for add/update."))
-                    put("done", booleanProp("Completion flag for update."))
-                },
-                required = listOf("action"),
-            ),
-        ),
-        ToolSpec(
-            name = "web_search",
-            description = "Search the web through the selected model provider (Kimi Code " +
-                "search, or keyless public search on OpenCode Go).",
-            parameters = objectSchema(
-                properties = buildJsonObject {
-                    put("query", stringProp("Search query (max 512 chars)."))
-                    put("count", integerProp("Result count 1..6, default 5."))
-                    put("need_content", booleanProp("Fetch page content context instead of links only; default false."))
-                },
-                required = listOf("query"),
-            ),
-        ),
-        ToolSpec(
-            name = "fetch",
-            description = "Fetch a web page as readable Markdown/text through the selected model " +
-                "provider (Kimi Code fetch, or direct readable fetch on OpenCode Go).",
-            parameters = objectSchema(
-                properties = buildJsonObject {
-                    put("url", stringProp("http(s) URL to fetch (max 2048 chars)."))
-                },
-                required = listOf("url"),
-            ),
-        ),
-        ToolSpec(
-            name = "project_list",
-            description = "List projects available on the paired Agent Node.",
-            parameters = objectSchema(buildJsonObject {}, emptyList()),
-        ),
-        ToolSpec(
-            name = "project_read",
-            description = "Read one bounded directory listing or one line range of a project file through " +
-                "the paired Agent Node. A single bounded lookup only: use it for trivial lookups of a known " +
-                "directory, file and range, and for targeted verification. Use delegate_task for multi-file " +
-                "or cross-module exploration.",
-            parameters = objectSchema(
-                properties = buildJsonObject {
-                    put("projectId", stringProp("Project id."))
-                    put("path", stringProp("Relative path inside the project."))
-                    put("offset", integerProp("Line/entry offset, default 0."))
-                    put("limit", integerProp("Line/entry limit, 1..2000, default 200."))
-                },
-                required = listOf("projectId"),
-            ),
-        ),
-        ToolSpec(
-            name = "worker_profile_list",
-            description = "List child agent profiles from the paired Agent Node.",
-            parameters = objectSchema(buildJsonObject {}, emptyList()),
-        ),
-        ToolSpec(
-            name = "delegate_task",
-            description = "Create a child agent worker on the paired Agent Node for a project and profile. " +
-                "This is the default for substantial implementation and for multi-file or cross-module " +
-                "exploration, architecture analysis and broad symbol or search work. The brief must be " +
-                "self-contained: objective, starting paths or symbols, constraints, read/write scope, " +
-                "acceptance criteria and required evidence; exploration-only briefs forbid edits.",
-            parameters = objectSchema(
-                properties = buildJsonObject {
-                    put("projectId", stringProp("Project id."))
-                    put("profileId", stringProp("Child agent profile id."))
-                    put("modelAlias", stringProp("Optional model alias override."))
-                    put("effort", stringProp("Optional thinking effort override."))
-                    put("brief", stringProp("Task brief (max 8000 chars)."))
-                },
-                required = listOf("projectId", "profileId", "brief"),
-            ),
-        ),
-        ToolSpec(
-            name = "task_status",
-            description = "Get the current worker snapshot from the paired Agent Node.",
-            parameters = objectSchema(
-                properties = buildJsonObject { put("workerId", stringProp("Worker id.")) },
-                required = listOf("workerId"),
-            ),
-        ),
-        ToolSpec(
-            name = "task_result",
-            description = "Get the worker result, error, changed paths and test evidence.",
-            parameters = objectSchema(
-                properties = buildJsonObject { put("workerId", stringProp("Worker id.")) },
-                required = listOf("workerId"),
-            ),
-        ),
-        ToolSpec(
-            name = "task_steer",
-            description = "Send a steering message to a running worker (native Agent Node steer).",
-            parameters = objectSchema(
-                properties = buildJsonObject {
-                    put("workerId", stringProp("Worker id."))
-                    put("message", stringProp("Steer message (max 8000 chars)."))
-                },
-                required = listOf("workerId", "message"),
-            ),
-        ),
-        ToolSpec(
-            name = "task_cancel",
-            description = "Abort a worker through the paired Agent Node.",
-            parameters = objectSchema(
-                properties = buildJsonObject { put("workerId", stringProp("Worker id.")) },
-                required = listOf("workerId"),
-            ),
-        ),
-    )
+    fun specs(): List<ToolSpec> = directorToolSpecs()
 
     suspend fun execute(toolCall: ModelToolCall, assistantLocalId: String): String {
         if (toolCall.name !in toolNames) {
@@ -223,7 +107,6 @@ class DirectorTools(
                 "worker_profile_list" -> workerProfileListTool()
                 "delegate_task" -> delegateTaskTool(args, toolCall, assistantLocalId)
                 "task_status" -> taskStatusTool(args)
-                "task_result" -> taskResultTool(args)
                 "task_steer" -> taskSteerTool(args, toolCall, assistantLocalId)
                 "task_cancel" -> taskCancelTool(args, toolCall, assistantLocalId)
                 else -> error("unknown_tool", "Tool is not allowed.")
@@ -334,6 +217,8 @@ class DirectorTools(
                             buildJsonObject {
                                 put("id", project.id)
                                 put("name", project.name)
+                                put("root", project.root)
+                                put("activeWorkers", project.activeWorkers)
                             },
                         )
                     }
@@ -356,13 +241,13 @@ class DirectorTools(
 
     private suspend fun workerProfileListTool(): String {
         val connection = connection()
-        val profiles = gateway.getProfiles(connection)
-        cache.replaceProfiles(profiles)
+        val agents = gateway.getAgents(connection)
+        cache.replaceAgents(agents)
         return buildJsonObject {
             put(
                 "profiles",
                 buildJsonArray {
-                    for (profile in profiles) add(profileJson(profile))
+                    for (agent in agents) add(agentJson(agent))
                 },
             )
         }.toString()
@@ -378,8 +263,6 @@ class DirectorTools(
         val profileId = args.requireString("profileId")
         val brief = args.requireString("brief").trim()
         require(brief.isNotEmpty() && brief.length <= 8000) { "Brief must be 1..8000 characters." }
-        val modelAlias = args.optionalString("modelAlias")?.trim()?.takeIf { it.isNotEmpty() }
-        val effort = args.optionalString("effort")?.trim()?.takeIf { it.isNotEmpty() }
         val key = "director:delegate:$assistantLocalId:${call.id}:$projectId:$profileId"
         val requestId = cache.requestIdForKey(key, "worker_create")
         val worker = gateway.createWorker(
@@ -388,14 +271,14 @@ class DirectorTools(
                 requestId = requestId,
                 projectId = projectId,
                 profileId = profileId,
-                modelAlias = modelAlias,
-                effort = effort,
                 brief = brief,
             ),
         )
-        // An idempotent create replay can return stale queued; never overwrite newer sync state.
-        val current = cache.mergeMutationWorker(worker)
+        // An idempotent create replay can return stale queued; never overwrite newer poll state.
+        val current = workers.mergeMutation(worker)
+        cache.trackWorkerMutation(cache.getPaired(), current)
         chat.upsertWorkerCard(current)
+        workers.requestCatchUpCallback?.invoke()
         return workerJson(current)
     }
 
@@ -403,28 +286,12 @@ class DirectorTools(
         val connection = connection()
         val workerId = args.requireString("workerId")
         val worker = gateway.getWorker(connection, workerId)
-        val current = cache.mergeMutationWorker(worker)
+        val current = workers.mergeMutation(worker)
+        if (current.status in ACTIVE_WORKER_STATUSES) {
+            cache.trackWorkerMutation(cache.getPaired(), current)
+        }
         chat.upsertWorkerCard(current)
         return workerJson(worker)
-    }
-
-    private suspend fun taskResultTool(args: JsonObject): String {
-        val connection = connection()
-        val workerId = args.requireString("workerId")
-        val worker = gateway.getWorker(connection, workerId)
-        val current = cache.mergeMutationWorker(worker)
-        chat.upsertWorkerCard(current)
-        return buildJsonObject {
-            put("id", worker.id)
-            put("status", worker.status)
-            put("result", worker.result ?: "")
-            put("error", worker.error ?: "")
-            put("changedPaths", json.encodeToJsonElement(worker.changedPaths))
-            put("testEvidence", json.encodeToJsonElement(worker.testEvidence))
-            put("turn", worker.turn)
-            put("currentActivity", worker.currentActivity)
-            put("updatedAt", worker.updatedAt)
-        }.toString()
     }
 
     private suspend fun taskSteerTool(
@@ -439,8 +306,10 @@ class DirectorTools(
         val key = "director:steer:$assistantLocalId:${call.id}:$workerId"
         val requestId = cache.requestIdForKey(key, "worker_steer")
         val worker = gateway.steerWorker(connection, workerId, requestId, message)
-        val current = cache.mergeMutationWorker(worker)
+        val current = workers.mergeMutation(worker)
+        cache.trackWorkerMutation(cache.getPaired(), current)
         chat.upsertWorkerCard(current)
+        workers.requestCatchUpCallback?.invoke()
         return workerJson(current)
     }
 
@@ -452,14 +321,7 @@ class DirectorTools(
         val connection = connection()
         val workerId = args.requireString("workerId")
         // No model-supplied argument can bypass the app-level confirmation dialog.
-        val cached = cache.getWorker(workerId)
-        val target = if (cached != null && cached.name.isNotBlank() && cached.brief.isNotBlank()) {
-            cached
-        } else {
-            runCatching { gateway.getWorker(connection, workerId) }.getOrNull()
-                ?: cached
-                ?: gateway.getWorker(connection, workerId)
-        }
+        val target = workers.get(workerId) ?: gateway.getWorker(connection, workerId)
         val decision = cancelConfirmation.request(target)
         if (decision != TaskCancelDecision.CONFIRMED) {
             return error("user_declined", "User declined to cancel the worker.")
@@ -468,8 +330,10 @@ class DirectorTools(
         val key = "director:cancel:$assistantLocalId:${call.id}:$workerId"
         val requestId = cache.requestIdForKey(key, "worker_abort")
         val worker = gateway.abortWorker(connection, workerId, requestId)
-        val current = cache.mergeMutationWorker(worker)
+        val current = workers.mergeMutation(worker)
+        cache.trackWorkerMutation(cache.getPaired(), current)
         chat.upsertWorkerCard(current)
+        workers.requestCatchUpCallback?.invoke()
         return workerJson(current)
     }
 
@@ -485,6 +349,7 @@ class DirectorTools(
     private suspend fun connection(): NodeConnection {
         val paired = cache.getPaired() ?: throw MissingPairingException()
         return NodeConnection(
+            nodeId = paired.nodeId,
             origin = paired.origin,
             nodeName = paired.nodeName,
             deviceId = paired.deviceId,
@@ -506,14 +371,14 @@ class DirectorTools(
         put("updatedAt", todo.updatedAt)
     }
 
-    private fun profileJson(profile: ChildProfile): JsonObject {
+    private fun agentJson(agent: NodeAgent): JsonObject {
         @Suppress("UNCHECKED_CAST")
-        val serializer = ChildProfile.serializer() as KSerializer<ChildProfile>
-        return json.encodeToJsonElement(serializer, profile) as JsonObject
+        val serializer = NodeAgent.serializer() as KSerializer<NodeAgent>
+        return json.encodeToJsonElement(serializer, agent) as JsonObject
     }
 
-    private fun workerJson(worker: WorkerSnapshot): String =
-        json.encodeToString(WorkerSnapshot.serializer(), worker)
+    private fun workerJson(worker: WorkerSummary): String =
+        json.encodeToString(WorkerSummary.serializer(), worker)
 
     private fun error(code: String, message: String): String =
         buildJsonObject {
@@ -533,76 +398,6 @@ class DirectorTools(
             put("originalLength", raw.length)
             put("content", raw.take(MAX_TOOL_RESULT_CHARS))
         }.toString()
-    }
-
-    private fun objectSchema(properties: JsonObject, required: List<String>): JsonObject =
-        buildJsonObject {
-            put("type", "object")
-            put("properties", properties)
-            put("required", buildJsonArray { required.forEach { add(JsonPrimitive(it)) } })
-            put("additionalProperties", false)
-        }
-
-    private fun stringProp(description: String): JsonObject = buildJsonObject {
-        put("type", "string")
-        put("description", description)
-    }
-
-    private fun integerProp(description: String): JsonObject = buildJsonObject {
-        put("type", "integer")
-        put("description", description)
-    }
-
-    private fun booleanProp(description: String): JsonObject = buildJsonObject {
-        put("type", "boolean")
-        put("description", description)
-    }
-
-    private fun JsonObject.raw(name: String): JsonElement? = this[name]
-
-    private fun JsonObject.optionalString(name: String): String? {
-        val element = raw(name) ?: return null
-        if (element is JsonNull) return null
-        val primitive = element as? JsonPrimitive
-            ?: throw IllegalArgumentException("$name must be a string.")
-        if (!primitive.isString) throw IllegalArgumentException("$name must be a string.")
-        return primitive.content
-    }
-
-    private fun JsonObject.requireString(name: String, allowEmpty: Boolean = false): String {
-        val value = optionalString(name)
-            ?: throw IllegalArgumentException("$name is required.")
-        if (!allowEmpty && value.isBlank()) throw IllegalArgumentException("$name must not be blank.")
-        return value
-    }
-
-    private fun JsonObject.optionalInt(name: String): Int? {
-        val element = raw(name) ?: return null
-        if (element is JsonNull) return null
-        val primitive = element as? JsonPrimitive
-            ?: throw IllegalArgumentException("$name must be an integer.")
-        if (primitive.isString) return primitive.content.toIntOrNull()
-            ?: throw IllegalArgumentException("$name must be an integer.")
-        return primitive.intOrNull ?: throw IllegalArgumentException("$name must be an integer.")
-    }
-
-    private fun JsonObject.optionalBoolean(name: String): Boolean? {
-        val element = raw(name) ?: return null
-        if (element is JsonNull) return null
-        val primitive = element as? JsonPrimitive
-            ?: throw IllegalArgumentException("$name must be a boolean.")
-        if (!primitive.isString) {
-            return when (primitive.content.lowercase()) {
-                "true" -> true
-                "false" -> false
-                else -> throw IllegalArgumentException("$name must be a boolean.")
-            }
-        }
-        return when (primitive.content.lowercase()) {
-            "true" -> true
-            "false" -> false
-            else -> throw IllegalArgumentException("$name must be a boolean.")
-        }
     }
 
     companion object {

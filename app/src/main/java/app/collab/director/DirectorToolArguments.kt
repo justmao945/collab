@@ -1,0 +1,55 @@
+package app.collab.director
+
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
+
+internal fun JsonObject.raw(name: String): JsonElement? = this[name]
+
+internal fun JsonObject.optionalString(name: String): String? {
+        val element = raw(name) ?: return null
+        if (element is JsonNull) return null
+        val primitive = element as? JsonPrimitive
+            ?: throw IllegalArgumentException("$name must be a string.")
+        if (!primitive.isString) throw IllegalArgumentException("$name must be a string.")
+        return primitive.content
+    }
+
+internal fun JsonObject.requireString(name: String, allowEmpty: Boolean = false): String {
+        val value = optionalString(name)
+            ?: throw IllegalArgumentException("$name is required.")
+        if (!allowEmpty && value.isBlank()) throw IllegalArgumentException("$name must not be blank.")
+        return value
+    }
+
+internal fun JsonObject.optionalInt(name: String): Int? {
+        val element = raw(name) ?: return null
+        if (element is JsonNull) return null
+        val primitive = element as? JsonPrimitive
+            ?: throw IllegalArgumentException("$name must be an integer.")
+        if (primitive.isString) return primitive.content.toIntOrNull()
+            ?: throw IllegalArgumentException("$name must be an integer.")
+        return primitive.intOrNull ?: throw IllegalArgumentException("$name must be an integer.")
+    }
+
+internal fun JsonObject.optionalBoolean(name: String): Boolean? {
+        val element = raw(name) ?: return null
+        if (element is JsonNull) return null
+        val primitive = element as? JsonPrimitive
+            ?: throw IllegalArgumentException("$name must be a boolean.")
+        if (!primitive.isString) {
+            return when (primitive.content.lowercase()) {
+                "true" -> true
+                "false" -> false
+                else -> throw IllegalArgumentException("$name must be a boolean.")
+            }
+        }
+        return when (primitive.content.lowercase()) {
+            "true" -> true
+            "false" -> false
+            else -> throw IllegalArgumentException("$name must be a boolean.")
+        }
+    }
+

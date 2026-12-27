@@ -40,7 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.collab.R
-import app.collab.model.WorkerSnapshot
+import app.collab.model.WorkerSummary
 
 @Composable
 internal fun SummaryRing(
@@ -163,15 +163,13 @@ internal fun PlanStateMark(done: Boolean, modifier: Modifier = Modifier) {
 
 @Composable
 internal fun WorkerCard(
-    worker: WorkerSnapshot,
+    worker: WorkerSummary,
     onOpen: () -> Unit,
 ) {
     val statusColor = workerStatusColor(worker.status)
     val running = worker.status == "running"
     val shape = RoundedCornerShape(23.dp)
-    val title = worker.name.ifBlank {
-        worker.brief.lineSequence().firstOrNull().orEmpty().ifBlank { worker.id }
-    }
+    val title = worker.name.ifBlank { worker.id }
     Surface(
         modifier = Modifier
             .fillMaxWidth()

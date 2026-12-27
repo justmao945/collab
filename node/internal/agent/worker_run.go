@@ -13,6 +13,7 @@ import (
 	"collab/node/internal/config"
 	"collab/node/internal/model"
 	"collab/node/internal/provider"
+	"collab/node/internal/redact"
 	"collab/node/internal/store"
 	"collab/node/internal/tools"
 )
@@ -92,7 +93,7 @@ func (a *workerRuntime) runFresh() error {
 	a.rec.CurrentActivity = "Thinking"
 	a.rec.Turn = 1
 	a.rec.Error = ""
-	_, started, err := a.sup.st.StartWorker(&a.rec, initial)
+	started, err := a.sup.st.StartWorker(&a.rec, initial)
 	if err != nil {
 		a.mu.Unlock()
 		return fmt.Errorf("persist Worker start: %w", err)
@@ -147,11 +148,11 @@ func (a *workerRuntime) runResume() error {
 }
 
 func (a *workerRuntime) setupRuntime() (*workerSetup, error) {
-	project, err := a.sup.st.GetProject(a.rec.ProjectID)
-	if err != nil {
-		return nil, fmt.Errorf("load project root: %w", err)
+	root := a.rec.ProjectRoot
+	if root == "" {
+		return nil, errors.New("worker has no frozen project root")
 	}
-	info, err := os.Stat(project.Root)
+	info, err := os.Stat(root)
 	if err != nil || !info.IsDir() {
 		if err == nil {
 			err = errors.New("not a directory")
@@ -171,12 +172,12 @@ func (a *workerRuntime) setupRuntime() (*workerSetup, error) {
 	}
 	a.mu.Unlock()
 	settings := a.sup.settings()
-	registry, err := tools.New(project.Root, toolLimitsFromConfig(settings.Limits))
+	registry, err := tools.New(root, toolLimitsFromConfig(settings.Limits))
 	if err != nil {
 		return nil, err
 	}
 	return &workerSetup{
-		root:     project.Root,
+		root:     root,
 		spec:     spec,
 		registry: registry,
 		toolDefs: tools.Definitions(),
@@ -347,7 +348,7 @@ func (a *workerRuntime) runToolBatch(setup *workerSetup, mc *modelContext, wc *m
 				return err
 			}
 			if !model.IsReadOnlyTool(call.Function.Name) {
-				a.log("error", fmt.Sprintf("persist %s tool result: %v", call.Function.Name, err))
+				a.log("error", "persist "+call.Function.Name+" tool result: "+redact.Error(err))
 				return interrupted(model.UnknownToolError(call.Function.Name))
 			}
 			return err
@@ -389,7 +390,7 @@ func (a *workerRuntime) boundary(mc *modelContext, wc *model.WorkerContext, fina
 		a.rec.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
 		a.rec.Result = strings.TrimRight(truncateResult(content), "\n")
 		a.rec.Error = ""
-		if _, err := a.sup.st.UpdateWorker(&a.rec); err != nil {
+		if err := a.sup.st.UpdateWorker(&a.rec); err != nil {
 			return false, err
 		}
 		a.finalized = true
@@ -397,7 +398,7 @@ func (a *workerRuntime) boundary(mc *modelContext, wc *model.WorkerContext, fina
 		a.log("info", "worker idle")
 		return true, nil
 	}
-	rec, _, err := a.sup.st.BeginNextRound(a.id)
+	rec, err := a.sup.st.BeginNextRound(a.id)
 	if err != nil {
 		return false, mapStoreContextError(err)
 	}
@@ -414,7 +415,7 @@ func (a *workerRuntime) applyPendingSteersLocked(mc *modelContext) (bool, error)
 	if a.finalized || a.aborting || a.shuttingDown || a.rec.Status != "running" {
 		return false, errStopped
 	}
-	_, _, messages, err := a.sup.st.ApplyWorkerSteersWithContext(a.id)
+	_, messages, err := a.sup.st.ApplyWorkerSteersWithContext(a.id)
 	if err != nil {
 		return false, mapStoreContextError(err)
 	}

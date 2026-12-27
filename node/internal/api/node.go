@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -21,77 +20,59 @@ import (
 	"collab/node/internal/store"
 )
 
-// Version is reported by the health endpoint.
 const Version = "0.1.0"
 
-// Runtime holds process-level listener/data-directory values supplied at
-// startup. Mutable configuration is loaded from SQLite.
+// Runtime holds process-level values supplied at startup.
 type Runtime struct {
 	DataDir      string
 	DeviceListen string
-	// Streamer is an optional test/fixture injection point. Production uses
-	// the allowlisted provider client backed by encrypted SQLite credentials.
-	Streamer provider.Streamer
+	Streamer     provider.Streamer
 }
 
-// Node wires persisted settings, SQLite projects/models/profiles/workers,
-// native Worker runtimes, pairing, events, and the device HTTP APIs.
+// Node wires the file-backed Store, native Worker runtime, and latest-only
+// /v1 HTTP API. It has no event hub, WebSocket, control socket, or config write
+// endpoints.
 type Node struct {
-	runtime Runtime
-	st      *store.Store
-
-	settingsMu sync.RWMutex
+	runtime    Runtime
+	st         *store.Store
 	settings   config.Settings
-
-	hub     *hub
-	pairing *pairingManager
-
+	started    time.Time
 	supervisor *agent.Supervisor
 	createMu   sync.Mutex
-
-	started time.Time
 }
 
-// RecoverWorkers reconciles durable queued/running Workers before the listener
-// starts accepting requests. Callers run store.PlanWorkerRecovery first.
-func (s *Node) RecoverWorkers() error {
-	return s.supervisor.Recover()
-}
-
-// New constructs the node and registers the store event sink.
 func New(runtime Runtime, st *store.Store, settings config.Settings) *Node {
+	cfg := st.Config()
+	if runtime.DataDir == "" {
+		runtime.DataDir = st.CanonicalDataDir()
+	}
+	if runtime.DeviceListen == "" {
+		runtime.DeviceListen = cfg.Listen
+	}
+	if settings.Name == "" {
+		settings.Name = cfg.NodeName
+	}
+	if settings.Limits.MaxRequestBytes == 0 {
+		settings.Limits = config.DefaultLimits()
+	}
 	streamer := runtime.Streamer
 	if streamer == nil {
-		streamer = provider.NewWithKeyLookup(storeProviderKeyLookup(st), nil)
+		streamer = provider.NewWithKeyLookup(func(providerID string) (string, error) {
+			key, ok := st.ProviderKey(providerID)
+			if !ok {
+				return "", nil
+			}
+			return key, nil
+		}, nil)
 	}
-	s := &Node{
-		runtime:  runtime,
-		st:       st,
-		settings: settings,
-		hub:      newHub(),
-		pairing:  newPairingManager(settings.Limits.PairingCodeTTL()),
-		started:  time.Now().UTC(),
-	}
-	s.supervisor = agent.NewSupervisor(st, streamer, s.currentSettings, s.log)
-	st.SetEventSink(s.hub.Publish)
-	return s
+	n := &Node{runtime: runtime, st: st, settings: settings, started: time.Now().UTC()}
+	n.supervisor = agent.NewSupervisor(st, streamer, n.currentSettings, n.log)
+	return n
 }
 
-func (s *Node) currentSettings() config.Settings {
-	s.settingsMu.RLock()
-	defer s.settingsMu.RUnlock()
-	return s.settings
-}
+func (s *Node) currentSettings() config.Settings { return s.settings }
 
-func (s *Node) setSettings(settings config.Settings) {
-	s.settingsMu.Lock()
-	s.settings = settings
-	s.settingsMu.Unlock()
-}
-
-func (s *Node) limits() config.LimitsConfig {
-	return s.currentSettings().Limits
-}
+func (s *Node) limits() config.LimitsConfig { return s.settings.Limits }
 
 func (s *Node) maxRequestBytes() int64 {
 	if n := s.limits().MaxRequestBytes; n > 0 {
@@ -100,40 +81,31 @@ func (s *Node) maxRequestBytes() int64 {
 	return 1 << 20
 }
 
-// Log records a redacted node log line without failing requests.
+func (s *Node) RecoverWorkers() error { return s.supervisor.Recover() }
+
+func (s *Node) Shutdown() { s.supervisor.Shutdown() }
+
+// Log records a redacted, bounded diagnostic line via the shared daily file.
 func (s *Node) Log(level, source, message string) {
 	s.log(level, source, message)
 }
 
 func (s *Node) log(level, source, message string) {
-	msg := redactString(message)
-	msg = strings.Map(func(r rune) rune {
-		if r == '\n' || r == '\r' || r == '\t' {
-			return ' '
-		}
-		return r
-	}, msg)
-	if len(msg) > 4000 {
-		msg = msg[:4000] + "…"
-	}
+	msg := redact.Bounded(message, 1000)
+	msg = strings.Join(strings.Fields(msg), " ")
 	s.st.AddLog(level, source, msg)
 	if level == "error" || level == "warning" {
 		log.Printf("[%s] %s: %s", level, source, msg)
 	}
 }
 
-// redactString removes common credential shapes from logs. Secrets are never
-// intentionally logged; this is defense in depth for provider/tool errors.
-func redactString(s string) string {
-	return redact.String(s)
-}
+func redactString(value string) string { return redact.String(value) }
 
-// ServeHTTP is the LAN plaintext HTTP device/worker listener handler. It serves
-// /healthz, /v1/pair, and authenticated /v1/* routes; everything else is 404.
+// ServeHTTP serves only /healthz, POST /v1/pair, and authenticated /v1/*.
 func (s *Node) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		if rec := recover(); rec != nil {
-			s.log("error", "http", fmt.Sprintf("panic serving %s %s: %v", r.Method, r.URL.Path, rec))
+			s.log("error", "http", "request handler panic")
 			writeError(w, 500, "internal_error", "internal error")
 		}
 	}()
@@ -142,13 +114,20 @@ func (s *Node) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; frame-ancestors 'none'")
 	w.Header().Set("Cache-Control", "no-store")
-
 	path := r.URL.Path
 	switch {
 	case path == "/healthz":
-		s.handleHealthz(w, r)
+		if r.Method != http.MethodGet {
+			writeError(w, 405, "method_not_allowed", "method not allowed")
+			return
+		}
+		writeJSON(w, 200, map[string]any{"status": "ok", "version": Version})
 	case path == "/v1/pair":
-		s.handlePairRoute(w, r)
+		if r.Method != http.MethodPost {
+			writeError(w, 405, "method_not_allowed", "method not allowed")
+			return
+		}
+		s.handlePair(w, r)
 	case path == "/v1" || strings.HasPrefix(path, "/v1/"):
 		s.handleDeviceRoute(w, r)
 	default:
@@ -156,20 +135,48 @@ func (s *Node) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Node) handleHealthz(w http.ResponseWriter, r *http.Request) {
-	if r.Method != "GET" {
-		writeError(w, 405, "method_not_allowed", "method not allowed")
-		return
-	}
-	writeJSON(w, 200, map[string]any{"status": "ok", "version": Version})
+type pairRequest struct {
+	NodeID     string `json:"nodeId"`
+	Code       string `json:"code"`
+	DeviceName string `json:"deviceName"`
 }
 
-func (s *Node) handlePairRoute(w http.ResponseWriter, r *http.Request) {
-	if r.Method != "POST" {
-		writeError(w, 405, "method_not_allowed", "method not allowed")
+func (s *Node) handlePair(w http.ResponseWriter, r *http.Request) {
+	var req pairRequest
+	if err := decodeStrict(r, &req, s.maxRequestBytes()); err != nil {
+		status, code, msg := decodeErrorStatus(err)
+		writeError(w, status, code, msg)
 		return
 	}
-	s.handlePair(w, r)
+	req.NodeID = strings.TrimSpace(req.NodeID)
+	req.Code = strings.TrimSpace(req.Code)
+	req.DeviceName = strings.TrimSpace(req.DeviceName)
+	if req.NodeID == "" || req.Code == "" || len(req.Code) > 256 {
+		writeError(w, 400, "invalid_request", "nodeId and code are required")
+		return
+	}
+	if req.DeviceName == "" || len([]rune(req.DeviceName)) > 100 {
+		writeError(w, 400, "invalid_request", "deviceName must be 1-100 characters")
+		return
+	}
+	deviceID, token, err := s.st.ConsumePairing(req.NodeID, req.Code, req.DeviceName)
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrInvalidPairing):
+			writeError(w, 401, "invalid_pairing_code", "pairing code is invalid, expired, or already used")
+		case errors.Is(err, store.ErrLimit):
+			writeError(w, 409, "device_limit_reached", "device limit reached")
+		default:
+			s.log("error", "pairing", "pairing failed")
+			writeError(w, 500, "internal_error", "pairing failed")
+		}
+		return
+	}
+	s.log("info", "pairing", "device paired: "+deviceID)
+	writeJSON(w, 200, map[string]any{
+		"nodeId": s.st.NodeID(), "nodeName": s.st.NodeName(),
+		"deviceId": deviceID, "deviceToken": token,
+	})
 }
 
 func (s *Node) handleDeviceRoute(w http.ResponseWriter, r *http.Request) {
@@ -179,7 +186,104 @@ func (s *Node) handleDeviceRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.st.TouchDevice(dev.ID)
-	s.routeDevice(w, r, dev)
+	s.routeDevice(w, r)
+}
+
+func (s *Node) authenticateDevice(r *http.Request) (model.Device, bool) {
+	h := strings.TrimSpace(r.Header.Get("Authorization"))
+	if h == "" {
+		return model.Device{}, false
+	}
+	parts := strings.Fields(h)
+	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") || parts[1] == "" {
+		return model.Device{}, false
+	}
+	sum := sha256.Sum256([]byte(parts[1]))
+	dev, err := s.st.FindActiveDeviceByTokenHash(hex.EncodeToString(sum[:]))
+	if err != nil {
+		return model.Device{}, false
+	}
+	return dev, true
+}
+
+func (s *Node) routeDevice(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Path
+	switch path {
+	case "/v1/node":
+		if r.Method != http.MethodGet {
+			writeError(w, 405, "method_not_allowed", "method not allowed")
+			return
+		}
+		writeJSON(w, 200, map[string]any{
+			"nodeId": s.st.NodeID(), "nodeName": s.st.NodeName(),
+			"version": Version, "startedAt": s.started.Format(time.RFC3339),
+		})
+	case "/v1/projects":
+		if r.Method != http.MethodGet {
+			writeError(w, 405, "method_not_allowed", "method not allowed")
+			return
+		}
+		s.handleListProjects(w, r)
+	case "/v1/projects/read":
+		if r.Method != http.MethodPost {
+			writeError(w, 405, "method_not_allowed", "method not allowed")
+			return
+		}
+		s.handleProjectRead(w, r)
+	case "/v1/agents":
+		if r.Method != http.MethodGet {
+			writeError(w, 405, "method_not_allowed", "method not allowed")
+			return
+		}
+		s.handleListAgents(w, r)
+	case "/v1/providers":
+		if r.Method != http.MethodGet {
+			writeError(w, 405, "method_not_allowed", "method not allowed")
+			return
+		}
+		s.handleListProviders(w, r)
+	case "/v1/workers":
+		switch r.Method {
+		case http.MethodGet:
+			s.handleListWorkers(w, r)
+		case http.MethodPost:
+			s.handleCreateWorker(w, r)
+		default:
+			writeError(w, 405, "method_not_allowed", "method not allowed")
+		}
+	default:
+		const prefix = "/v1/workers/"
+		if strings.HasPrefix(path, prefix) {
+			rest := strings.TrimPrefix(path, prefix)
+			parts := strings.Split(rest, "/")
+			if parts[0] == "" || len(parts) > 2 {
+				writeError(w, 404, "not_found", "not found")
+				return
+			}
+			if len(parts) == 1 {
+				if r.Method != http.MethodGet {
+					writeError(w, 405, "method_not_allowed", "method not allowed")
+					return
+				}
+				s.handleGetWorker(w, r, parts[0])
+				return
+			}
+			if r.Method != http.MethodPost {
+				writeError(w, 405, "method_not_allowed", "method not allowed")
+				return
+			}
+			switch parts[1] {
+			case "steer":
+				s.handleSteerWorker(w, r, parts[0])
+			case "abort":
+				s.handleAbortWorker(w, r, parts[0])
+			default:
+				writeError(w, 404, "not_found", "not found")
+			}
+			return
+		}
+		writeError(w, 404, "not_found", "not found")
+	}
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -202,45 +306,16 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 	writeJSON(w, status, map[string]any{"error": map[string]string{"code": code, "message": message}})
 }
 
-func writeErrFromStore(w http.ResponseWriter, err error, what string) {
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		writeError(w, 404, what+"_not_found", what+" not found")
-	case errors.Is(err, store.ErrRevisionConflict):
-		writeError(w, 409, "revision_conflict", what+" revision is stale")
-	case errors.Is(err, store.ErrArchived):
-		writeError(w, 409, "profile_archived", "profile is archived")
-	case errors.Is(err, store.ErrSlugConflict):
-		writeError(w, 409, "slug_conflict", "profile slug already exists")
-	case errors.Is(err, store.ErrNameConflict):
-		writeError(w, 409, what+"_name_conflict", what+" name already exists")
-	case errors.Is(err, store.ErrExists):
-		writeError(w, 409, what+"_exists", what+" already exists")
-	case errors.Is(err, store.ErrInUse):
-		writeError(w, 409, what+"_in_use", what+" is still in use")
-	case errors.Is(err, store.ErrLimit):
-		writeError(w, 409, what+"_limit_reached", what+" limit reached")
-	default:
-		writeError(w, 500, "internal_error", "internal error")
-	}
-}
-
-func decodeBody(r *http.Request, dst any, maxBytes int64) error {
+func decodeStrict(r *http.Request, dst any, maxBytes int64) error {
 	if maxBytes <= 0 {
 		maxBytes = 1 << 20
 	}
 	r.Body = http.MaxBytesReader(nil, r.Body, maxBytes)
 	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
 		return err
 	}
-	if err := ensureEOF(dec); err != nil {
-		return err
-	}
-	return nil
-}
-
-func ensureEOF(dec *json.Decoder) error {
 	var extra any
 	err := dec.Decode(&extra)
 	if errors.Is(err, io.EOF) {
@@ -258,29 +333,4 @@ func decodeErrorStatus(err error) (int, string, string) {
 		return 413, "request_too_large", "request body is too large"
 	}
 	return 400, "invalid_request", "invalid JSON request body"
-}
-
-func (s *Node) authenticateDevice(r *http.Request) (model.Device, bool) {
-	h := strings.TrimSpace(r.Header.Get("Authorization"))
-	if h == "" {
-		return model.Device{}, false
-	}
-	parts := strings.Fields(h)
-	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") || parts[1] == "" {
-		return model.Device{}, false
-	}
-	sum := sha256.Sum256([]byte(parts[1]))
-	dev, err := s.st.FindActiveDeviceByTokenHash(hex.EncodeToString(sum[:]))
-	if err != nil {
-		return model.Device{}, false
-	}
-	return dev, true
-}
-
-// Shutdown disconnects sockets and gracefully stops native Workers, cancelling
-// in-flight provider/tool work while preserving durable resumable queued and
-// running state for startup recovery.
-func (s *Node) Shutdown() {
-	s.hub.CloseAll()
-	s.supervisor.Shutdown()
 }

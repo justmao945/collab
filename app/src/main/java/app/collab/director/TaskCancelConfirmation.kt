@@ -1,6 +1,6 @@
 package app.collab.director
 
-import app.collab.model.WorkerSnapshot
+import app.collab.model.WorkerSummary
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -12,31 +12,20 @@ data class PendingTaskCancelRequest(
     val id: String,
     val workerId: String,
     val workerName: String,
-    val workerBrief: String,
 )
 
 enum class TaskCancelDecision { CONFIRMED, DECLINED }
 
-/**
- * Native confirmation bridge for model-initiated worker cancellation. The Director tool call
- * suspends here; only an explicit user confirm returns CONFIRMED and allows the abort request.
- * Declining, dismissing the dialog, or cancelling the coroutine never reaches the Agent Node abort.
- */
 interface TaskCancelConfirmation {
-    suspend fun request(worker: WorkerSnapshot): TaskCancelDecision
+    suspend fun request(worker: WorkerSummary): TaskCancelDecision
 }
 
 /** Fail-closed default for tool unit tests or any wiring without a UI bridge: never aborts. */
 object DeclineTaskCancelConfirmation : TaskCancelConfirmation {
-    override suspend fun request(worker: WorkerSnapshot): TaskCancelDecision =
+    override suspend fun request(worker: WorkerSummary): TaskCancelDecision =
         TaskCancelDecision.DECLINED
 }
 
-/**
- * Process-wide bridge between the serialized Director and the native confirmation dialog.
- * Cancellation of the waiting tool call clears the dialog state; stale confirm/decline calls are
- * ignored by request id. Model arguments never participate in the decision.
- */
 class TaskCancelConfirmationCoordinator : TaskCancelConfirmation {
     private class Active(
         val request: PendingTaskCancelRequest,
@@ -48,15 +37,12 @@ class TaskCancelConfirmationCoordinator : TaskCancelConfirmation {
     private val _pending = MutableStateFlow<PendingTaskCancelRequest?>(null)
     val pending: StateFlow<PendingTaskCancelRequest?> = _pending.asStateFlow()
 
-    override suspend fun request(worker: WorkerSnapshot): TaskCancelDecision {
-        val workerName = worker.name.takeIf { it.isNotBlank() }
-            ?: worker.brief.lineSequence().firstOrNull()?.trim()?.takeIf { it.isNotBlank() }
-            ?: worker.id
+    override suspend fun request(worker: WorkerSummary): TaskCancelDecision {
+        val workerName = worker.name.takeIf { it.isNotBlank() } ?: worker.id
         val request = PendingTaskCancelRequest(
             id = UUID.randomUUID().toString(),
             workerId = worker.id,
             workerName = workerName,
-            workerBrief = worker.brief,
         )
         val deferred = CompletableDeferred<TaskCancelDecision>()
         val previous = synchronized(lock) {
@@ -89,7 +75,6 @@ class TaskCancelConfirmationCoordinator : TaskCancelConfirmation {
         return deferred.complete(decision)
     }
 
-    /** Cancels any pending request (used when the encrypted session/container closes). */
     fun clear() {
         val previous = synchronized(lock) {
             val old = active
