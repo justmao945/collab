@@ -21,14 +21,25 @@ import app.collab.model.ProjectInfo
 import app.collab.model.WorkerSnapshot
 import app.collab.model.STATUS_RUNNING
 import app.collab.net.SyncStatus
+import app.collab.provider.ProviderUsage
+
+sealed interface ProviderUsageState {
+    data object Loading : ProviderUsageState
+    data object NotConfigured : ProviderUsageState
+    data object Error : ProviderUsageState
+    data class Ready(val usage: ProviderUsage) : ProviderUsageState
+}
 
 sealed interface AppRoute {
     data object Chat : AppRoute
     data object Tasks : AppRoute
     data class WorkerDetail(val workerId: String) : AppRoute
     data object Settings : AppRoute
+    data object Agents : AppRoute
     data object LargeModels : AppRoute
+    data class ProviderDetail(val providerId: String) : AppRoute
     data object Agent : AppRoute
+    data object AgentModel : AppRoute
     data object ChildAgents : AppRoute
     data class ChildProfileEdit(val profileId: String?) : AppRoute
     data object Node : AppRoute
@@ -49,9 +60,12 @@ object RouteCodec {
         AppRoute.Tasks -> "tasks"
         is AppRoute.WorkerDetail -> "worker:${route.workerId}"
         AppRoute.Settings -> "settings"
+        AppRoute.Agents -> "settings:agents"
         AppRoute.LargeModels -> "settings:models"
+        is AppRoute.ProviderDetail -> "settings:provider:${route.providerId}"
         AppRoute.Agent -> "settings:agent"
-        AppRoute.ChildAgents -> "settings:agents"
+        AppRoute.AgentModel -> "settings:agent-model"
+        AppRoute.ChildAgents -> "settings:child-agents"
         is AppRoute.ChildProfileEdit -> "settings:agent-edit:${route.profileId.orEmpty()}"
         AppRoute.Node -> "settings:node"
         AppRoute.NodeProjects -> "settings:node-projects"
@@ -71,9 +85,14 @@ object RouteCodec {
             raw == "tasks" -> AppRoute.Tasks
             raw.startsWith("worker:") -> AppRoute.WorkerDetail(raw.removePrefix("worker:"))
             raw == "settings" -> AppRoute.Settings
+            raw == "settings:agents" -> AppRoute.Agents
             raw == "settings:models" -> AppRoute.LargeModels
+            raw.startsWith("settings:provider:") -> AppRoute.ProviderDetail(
+                raw.removePrefix("settings:provider:"),
+            )
             raw == "settings:agent" -> AppRoute.Agent
-            raw == "settings:agents" -> AppRoute.ChildAgents
+            raw == "settings:agent-model" -> AppRoute.AgentModel
+            raw == "settings:child-agents" -> AppRoute.ChildAgents
             raw.startsWith("settings:agent-edit:") -> AppRoute.ChildProfileEdit(
                 raw.removePrefix("settings:agent-edit:").takeIf { it.isNotEmpty() },
             )
@@ -100,9 +119,12 @@ object RouteCodec {
         AppRoute.Tasks -> AppRoute.Chat
         is AppRoute.WorkerDetail -> AppRoute.Tasks
         AppRoute.Settings -> AppRoute.Chat
+        AppRoute.Agents -> AppRoute.Settings
         AppRoute.LargeModels -> AppRoute.Settings
-        AppRoute.Agent -> AppRoute.Settings
-        AppRoute.ChildAgents -> AppRoute.Agent
+        is AppRoute.ProviderDetail -> AppRoute.LargeModels
+        AppRoute.Agent -> AppRoute.Agents
+        AppRoute.AgentModel -> AppRoute.Agent
+        AppRoute.ChildAgents -> AppRoute.Agents
         is AppRoute.ChildProfileEdit -> AppRoute.ChildAgents
         AppRoute.Node -> AppRoute.Settings
         AppRoute.NodeProjects -> AppRoute.Node
@@ -159,6 +181,17 @@ object UiLogic {
 
     fun historyWorkers(workers: List<WorkerSnapshot>): List<WorkerSnapshot> =
         orderWorkers(workers).filterNot { it.status in ACTIVE_WORKER_STATUSES }
+
+    const val WORKER_HISTORY_PAGE_SIZE: Int = 5
+
+    fun historyPageCount(history: List<WorkerSnapshot>): Int =
+        maxOf(1, (history.size + WORKER_HISTORY_PAGE_SIZE - 1) / WORKER_HISTORY_PAGE_SIZE)
+
+    fun historyPage(history: List<WorkerSnapshot>, page: Int): List<WorkerSnapshot> {
+        val safePage = page.coerceIn(1, historyPageCount(history))
+        val from = (safePage - 1) * WORKER_HISTORY_PAGE_SIZE
+        return history.drop(from).take(WORKER_HISTORY_PAGE_SIZE)
+    }
 
     fun visibleProfiles(profiles: List<ChildProfile>): List<ChildProfile> =
         profiles.filterNot { it.archived }
@@ -306,6 +339,8 @@ data class CollabUiState(
     /** Per-provider key values loaded for the Large models editor, keyed by provider id. */
     val providerKeyLoaded: Map<String, String> = emptyMap(),
     val providerKeysLoadedReady: Boolean = false,
+    /** Per-provider account usage/quota state loaded through the injected Director gateway. */
+    val providerUsage: Map<String, ProviderUsageState> = emptyMap(),
     /** Provider id whose connection test is running, or null. */
     val keyTestRunning: String? = null,
     /** Per-provider connection-test results. */

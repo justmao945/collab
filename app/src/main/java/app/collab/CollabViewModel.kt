@@ -16,6 +16,8 @@ import app.collab.net.QrPayloadParser
 import app.collab.net.NodeSyncController
 import app.collab.provider.ProviderCatalog
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,6 +43,8 @@ class CollabViewModel(
 
     private val collectorJobs = mutableListOf<Job>()
     private val intentLock = Any()
+    private val providerUsageLoadSeq = AtomicLong()
+    private val providerUsageLoadTokens = ConcurrentHashMap<String, Long>()
 
     init {
         viewModelScope.launch { openAndAttach() }
@@ -69,7 +73,7 @@ class CollabViewModel(
         if (stores != null && director != null && sync != null) {
             attachCollectors(director, sync)
         }
-        if (_uiState.value.route == AppRoute.LargeModels) {
+        if (_uiState.value.route.isProviderRoute()) {
             loadApiKeysForEditing()
         }
         maybeLoadNodeRoute(_uiState.value.route)
@@ -211,14 +215,16 @@ class CollabViewModel(
     fun navigate(route: AppRoute) {
         val state = _uiState.value
         val previousRoute = state.route
-        val leavingLargeModels = state.route == AppRoute.LargeModels && route != AppRoute.LargeModels
-        // Child agents can be opened from Tasks or from Agent settings. Preserve that sibling
-        // origin while moving through the ChildAgents -> ChildProfileEdit stack.
+        val wasProviderRoute = previousRoute.isProviderRoute()
+        val isProviderRoute = route.isProviderRoute()
+        val leavingProviders = wasProviderRoute && !isProviderRoute
+        // Child agents can be opened from Tasks, Agents, or Agent Node settings. Preserve that
+        // sibling origin while moving through the ChildAgents -> ChildProfileEdit stack.
         val existingChildParent = savedStateHandle.get<String>(KEY_CHILD_AGENTS_PARENT)
         val childParent = when {
             route == AppRoute.ChildAgents -> when (previousRoute) {
                 AppRoute.Tasks -> RouteCodec.encode(AppRoute.Tasks)
-                AppRoute.Agent -> RouteCodec.encode(AppRoute.Agent)
+                AppRoute.Agents, AppRoute.Agent -> RouteCodec.encode(AppRoute.Agents)
                 AppRoute.Node -> RouteCodec.encode(AppRoute.Node)
                 is AppRoute.ChildProfileEdit -> existingChildParent
                 else -> null
@@ -231,20 +237,41 @@ class CollabViewModel(
         } else {
             savedStateHandle.remove<String>(KEY_CHILD_AGENTS_PARENT)
         }
+        // Provider detail can be opened from Models, Agent, or the model picker; remember where to
+        // return on Back, defaulting to the Models list.
+        val existingProviderParent = savedStateHandle.get<String>(KEY_PROVIDER_PARENT)
+        val providerParent = when {
+            route is AppRoute.ProviderDetail -> when (previousRoute) {
+                AppRoute.LargeModels, is AppRoute.ProviderDetail ->
+                    existingProviderParent ?: RouteCodec.encode(AppRoute.LargeModels)
+                AppRoute.Agent, AppRoute.AgentModel -> RouteCodec.encode(previousRoute)
+                else -> RouteCodec.encode(AppRoute.LargeModels)
+            }
+            else -> null
+        }
+        if (providerParent != null) {
+            savedStateHandle[KEY_PROVIDER_PARENT] = providerParent
+        } else if (route !is AppRoute.ProviderDetail) {
+            savedStateHandle.remove<String>(KEY_PROVIDER_PARENT)
+        }
         _uiState.update {
             it.copy(
                 route = route,
-                providerKeyLoaded = if (leavingLargeModels) emptyMap() else it.providerKeyLoaded,
-                providerKeysLoadedReady = if (leavingLargeModels) false else it.providerKeysLoadedReady,
-                keyTestStatus = if (leavingLargeModels) emptyMap() else it.keyTestStatus,
-                keyTestRunning = if (leavingLargeModels) null else it.keyTestRunning,
+                providerKeyLoaded = if (leavingProviders) emptyMap() else it.providerKeyLoaded,
+                providerKeysLoadedReady = if (leavingProviders) false else it.providerKeysLoadedReady,
+                providerUsage = if (leavingProviders) emptyMap() else it.providerUsage,
+                keyTestStatus = if (leavingProviders) emptyMap() else it.keyTestStatus,
+                keyTestRunning = if (leavingProviders) null else it.keyTestRunning,
                 pairingOrigin = if (route == AppRoute.PairScanner) null else it.pairingOrigin,
                 pairingError = if (route == AppRoute.PairScanner) null else it.pairingError,
             )
         }
         savedStateHandle[KEY_ROUTE] = RouteCodec.encode(route)
-        if (route == AppRoute.LargeModels) {
-            if (state.route != AppRoute.LargeModels) loadApiKeysForEditing()
+        if (isProviderRoute && !wasProviderRoute) {
+            loadApiKeysForEditing()
+        }
+        if (route is AppRoute.ProviderDetail && _uiState.value.providerKeysLoadedReady) {
+            loadProviderUsage(route.providerId)
         }
         if (route == AppRoute.ChildAgents || route == AppRoute.ChildProfileEdit(null)) {
             if (state.pairedNode != null) {
@@ -253,6 +280,9 @@ class CollabViewModel(
         }
         maybeLoadNodeRoute(route)
     }
+
+    private fun AppRoute.isProviderRoute(): Boolean =
+        this == AppRoute.LargeModels || this is AppRoute.ProviderDetail
 
     private fun maybeLoadNodeRoute(route: AppRoute) {
         if (_uiState.value.pairedNode == null) return
@@ -271,14 +301,19 @@ class CollabViewModel(
 
     fun back(): Boolean {
         val current = _uiState.value.route
-        val parent = if (current == AppRoute.ChildAgents) {
-            savedStateHandle.get<String>(KEY_CHILD_AGENTS_PARENT)
-                ?.let { RouteCodec.decode(it) }
-                ?: RouteCodec.parent(current)
-                ?: return false
-        } else {
-            RouteCodec.parent(current) ?: return false
-        }
+        val parent = when {
+            current == AppRoute.ChildAgents -> {
+                savedStateHandle.get<String>(KEY_CHILD_AGENTS_PARENT)
+                    ?.let { RouteCodec.decode(it) }
+                    ?: RouteCodec.parent(current)
+            }
+            current is AppRoute.ProviderDetail -> {
+                savedStateHandle.get<String>(KEY_PROVIDER_PARENT)
+                    ?.let { RouteCodec.decode(it) }
+                    ?: RouteCodec.parent(current)
+            }
+            else -> RouteCodec.parent(current)
+        } ?: return false
         navigate(parent)
         return true
     }
@@ -293,6 +328,36 @@ class CollabViewModel(
                 container.readApiKey(provider.id)?.let { key -> provider.id to key }
             }.toMap()
             _uiState.update { it.copy(providerKeyLoaded = loaded, providerKeysLoadedReady = true) }
+            val route = _uiState.value.route
+            if (route is AppRoute.ProviderDetail) loadProviderUsage(route.providerId)
+        }
+    }
+
+    fun loadProviderUsage(providerId: String) {
+        val provider = runCatching { ProviderCatalog.require(providerId) }.getOrNull() ?: return
+        val loadToken = providerUsageLoadSeq.incrementAndGet()
+        providerUsageLoadTokens[provider.id] = loadToken
+        _uiState.update {
+            it.copy(providerUsage = it.providerUsage + (provider.id to ProviderUsageState.Loading))
+        }
+        viewModelScope.launch {
+            val result = container.fetchProviderUsage(provider.id)
+            _uiState.update { current ->
+                if (providerUsageLoadTokens[provider.id] != loadToken) {
+                    return@update current
+                }
+                if (current.route != AppRoute.ProviderDetail(provider.id)) {
+                    return@update current
+                }
+                val error = result.exceptionOrNull()
+                val state = when {
+                    result.isSuccess -> ProviderUsageState.Ready(result.getOrThrow())
+                    error is ClientError && error.code == "missing_api_key" ->
+                        ProviderUsageState.NotConfigured
+                    else -> ProviderUsageState.Error
+                }
+                current.copy(providerUsage = current.providerUsage + (provider.id to state))
+            }
         }
     }
 
@@ -316,6 +381,7 @@ class CollabViewModel(
                         providerKeysLoadedReady = true,
                     )
                 }
+                loadProviderUsage(providerId)
                 setMessage(UiText(R.string.provider_key_saved))
             } else {
                 setMessage(errorText(result.exceptionOrNull()))
@@ -327,10 +393,12 @@ class CollabViewModel(
         viewModelScope.launch {
             val result = container.clearApiKey(providerId)
             if (result.isSuccess) {
+                providerUsageLoadTokens.remove(providerId)
                 _uiState.update {
                     it.copy(
                         providerKeyLoaded = it.providerKeyLoaded - providerId,
                         providerKeysLoadedReady = true,
+                        providerUsage = it.providerUsage + (providerId to ProviderUsageState.NotConfigured),
                         keyTestStatus = it.keyTestStatus - providerId,
                     )
                 }
@@ -370,10 +438,11 @@ class CollabViewModel(
         modelId: String,
         effort: String,
         thresholdPercent: Int,
+        onResult: (Result<Unit>) -> Unit = {},
     ) {
         viewModelScope.launch {
             val result = container.saveAgentSettings(providerId, modelId, effort, thresholdPercent)
-            if (result.isSuccess) setMessage(UiText(R.string.agent_saved)) else setMessage(errorText(result.exceptionOrNull()))
+            onResult(result)
         }
     }
 
@@ -904,6 +973,7 @@ class CollabViewModel(
                     databaseFailure = null,
                     providerKeyLoaded = emptyMap(),
                     providerKeysLoadedReady = false,
+                    providerUsage = emptyMap(),
                     keyTestRunning = null,
                     keyTestStatus = emptyMap(),
                 )
@@ -996,5 +1066,6 @@ class CollabViewModel(
         const val KEY_ROUTE = "route"
         const val KEY_DRAFT = "draft"
         private const val KEY_CHILD_AGENTS_PARENT = "child_agents_parent"
+        private const val KEY_PROVIDER_PARENT = "provider_parent"
     }
 }

@@ -37,26 +37,111 @@ type Profile struct {
 	Archived    bool   `json:"archived"`
 }
 
+// WorkerUsage is the public, provider-reported usage of one Worker. Context is
+// the latest reported prompt size (absent until a round reports usage), and
+// OutputRate is the measured completion rate across rounds with both provider
+// completion tokens and a positive output interval (absent when not measurable).
+type WorkerUsage struct {
+	Input      int      `json:"input"`
+	Output     int      `json:"output"`
+	Cache      int      `json:"cache"`
+	CacheRate  float64  `json:"cacheRate"`
+	Requests   int      `json:"requests"`
+	Context    *int     `json:"context,omitempty"`
+	OutputRate *float64 `json:"outputRate,omitempty"`
+}
+
+// WorkerUsageState is the persisted accumulator behind WorkerUsage. Zero
+// context and zero generation timing mean "not reported/not measurable".
+type WorkerUsageState struct {
+	Input          int   `json:"input"`
+	Output         int   `json:"output"`
+	Cache          int   `json:"cache"`
+	Requests       int   `json:"requests"`
+	Context        int   `json:"context,omitempty"`
+	MeasuredTokens int   `json:"measuredTokens,omitempty"`
+	GenerationMs   int64 `json:"generationMs,omitempty"`
+}
+
+// RecordRound adds one provider-reported round. Rounds without a usage block
+// are ignored instead of fabricating zeros. Completion tokens only contribute
+// to the measured rate when the round also has a positive generation interval;
+// tokens from an unmeasurable round still count toward totals.
+func (s *WorkerUsageState) RecordRound(promptTokens, completionTokens, cacheHitTokens int, reported bool, generationMs int64) bool {
+	if !reported {
+		return false
+	}
+	if promptTokens < 0 {
+		promptTokens = 0
+	}
+	if completionTokens < 0 {
+		completionTokens = 0
+	}
+	if cacheHitTokens < 0 {
+		cacheHitTokens = 0
+	}
+	s.Input += promptTokens
+	s.Output += completionTokens
+	s.Cache += cacheHitTokens
+	s.Requests++
+	s.Context = promptTokens
+	if completionTokens > 0 && generationMs > 0 {
+		s.MeasuredTokens += completionTokens
+		s.GenerationMs += generationMs
+	}
+	return true
+}
+
+// Snapshot derives the public usage shape from the accumulator.
+func (s WorkerUsageState) Snapshot() WorkerUsage {
+	cacheRate := 0.0
+	if s.Input > 0 {
+		cacheRate = float64(s.Cache) / float64(s.Input) * 100
+	}
+	u := WorkerUsage{
+		Input:     s.Input,
+		Output:    s.Output,
+		Cache:     s.Cache,
+		CacheRate: cacheRate,
+		Requests:  s.Requests,
+	}
+	if s.Context > 0 {
+		ctx := s.Context
+		u.Context = &ctx
+	}
+	if s.MeasuredTokens > 0 && s.GenerationMs > 0 {
+		rate := float64(s.MeasuredTokens) / (float64(s.GenerationMs) / 1000)
+		if rate > 0 {
+			u.OutputRate = &rate
+		}
+	}
+	return u
+}
+
 // Worker is the public worker/task snapshot returned by the device and Node Config API.
 type Worker struct {
-	ID              string   `json:"id"`
-	ProjectID       string   `json:"projectId"`
-	ProfileID       string   `json:"profileId"`
-	ProfileRevision int      `json:"profileRevision"`
-	Name            string   `json:"name"`
-	ModelAlias      string   `json:"modelAlias"`
-	ModelName       string   `json:"modelName"`
-	Effort          string   `json:"effort"`
-	Brief           string   `json:"brief"`
-	Status          string   `json:"status"`
-	CurrentActivity string   `json:"currentActivity"`
-	Turn            int      `json:"turn"`
-	CreatedAt       string   `json:"createdAt"`
-	UpdatedAt       string   `json:"updatedAt"`
-	Result          string   `json:"result"`
-	Error           string   `json:"error"`
-	ChangedPaths    []string `json:"changedPaths"`
-	TestEvidence    []string `json:"testEvidence"`
+	ID              string      `json:"id"`
+	ProjectID       string      `json:"projectId"`
+	ProfileID       string      `json:"profileId"`
+	ProfileRevision int         `json:"profileRevision"`
+	Name            string      `json:"name"`
+	ModelAlias      string      `json:"modelAlias"`
+	ModelName       string      `json:"modelName"`
+	Effort          string      `json:"effort"`
+	Brief           string      `json:"brief"`
+	Status          string      `json:"status"`
+	CurrentActivity string      `json:"currentActivity"`
+	Turn            int         `json:"turn"`
+	CreatedAt       string      `json:"createdAt"`
+	UpdatedAt       string      `json:"updatedAt"`
+	StartedAt       string      `json:"startedAt,omitempty"`
+	FinishedAt      string      `json:"finishedAt,omitempty"`
+	ContextWindow   int         `json:"contextWindow,omitempty"`
+	Usage           WorkerUsage `json:"usage"`
+	Result          string      `json:"result"`
+	Error           string      `json:"error"`
+	ChangedPaths    []string    `json:"changedPaths"`
+	TestEvidence    []string    `json:"testEvidence"`
 }
 
 // WorkerRecord includes node-only fields that must never be exposed to devices.
@@ -66,6 +151,12 @@ type WorkerRecord struct {
 	SessionID     string
 	Provider      string
 	ModelID       string
+	UsageState    WorkerUsageState
+}
+
+// SyncUsage recomputes the public usage snapshot from the persisted accumulator.
+func (r *WorkerRecord) SyncUsage() {
+	r.Worker.Usage = r.UsageState.Snapshot()
 }
 
 type Event struct {

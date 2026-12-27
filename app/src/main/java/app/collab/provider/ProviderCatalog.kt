@@ -14,6 +14,10 @@ data class ProviderSpec(
     val id: String,
     val name: String,
     val chatEndpoint: String,
+    /** Fixed allowlisted account usage/limits endpoint; null when the provider has none. */
+    val usageEndpoint: String?,
+    /** Provider console page where a user creates or copies an API key. */
+    val keyUrl: String,
     val supportsToolChoice: Boolean,
     /** Assistant content for a tool-call turn without text; null sends `content: null`. */
     val emptyToolCallContent: String?,
@@ -47,8 +51,10 @@ object ProviderCatalog {
     const val KIMI_CHAT_ENDPOINT = "https://api.kimi.com/coding/v1/chat/completions"
     const val KIMI_SEARCH_ENDPOINT = "https://api.kimi.com/coding/v1/search"
     const val KIMI_FETCH_ENDPOINT = "https://api.kimi.com/coding/v1/fetch"
+    const val KIMI_USAGE_ENDPOINT = "https://api.kimi.com/coding/v1/usages"
     const val OPENCODE_GO_CHAT_ENDPOINT =
         "https://opencode.ai/inference/go/openai/v1/chat/completions"
+    const val OPENCODE_GO_USAGE_ENDPOINT = "https://opencode.ai/inference/go/v1/usage"
 
     /** Identifies this client to the gateways; they ask clients to use a genuine identity. */
     const val USER_AGENT = "KaiwuCraft/0.1"
@@ -62,6 +68,8 @@ object ProviderCatalog {
             id = KIMI_CODE,
             name = "Kimi Code",
             chatEndpoint = KIMI_CHAT_ENDPOINT,
+            usageEndpoint = KIMI_USAGE_ENDPOINT,
+            keyUrl = "https://www.kimi.com/code/console",
             supportsToolChoice = true,
             // Replay the assistant message with null content and its reasoning_content, as Kimi returns it.
             emptyToolCallContent = null,
@@ -74,6 +82,8 @@ object ProviderCatalog {
             id = OPENCODE_GO,
             name = "OpenCode Go",
             chatEndpoint = OPENCODE_GO_CHAT_ENDPOINT,
+            usageEndpoint = OPENCODE_GO_USAGE_ENDPOINT,
+            keyUrl = "https://opencode.ai/console",
             // OpenCode Go forwards to DeepSeek V4, whose gateway rejects tool_choice and requires
             // non-empty content on tool-call assistant turns.
             supportsToolChoice = false,

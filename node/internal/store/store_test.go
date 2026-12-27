@@ -922,3 +922,66 @@ func TestWorkerListImmutableCreationOrder(t *testing.T) {
 		t.Fatalf("statuses after updates = %+v, %v", list, err)
 	}
 }
+
+func TestWorkerUsageTimingContextWindowPersist(t *testing.T) {
+	dir := t.TempDir()
+	st, err := Open(dir, 100, 50, 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.StartEpoch(); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	rec := &model.WorkerRecord{
+		Worker: model.Worker{
+			ID: "w-usage", ProjectID: "p1", ProfileID: "prof", ProfileRevision: 1, Name: "Usage Worker",
+			ModelAlias: "m1", ModelName: "Model One", Effort: "high", Brief: "measure", Status: "idle",
+			CreatedAt: now, UpdatedAt: now, ContextWindow: 1_048_576,
+			StartedAt: now, FinishedAt: now, ChangedPaths: []string{}, TestEvidence: []string{},
+		},
+		ProfilePrompt: "prompt", SessionID: "session", Provider: "kimi-code", ModelID: "k3.1-pro",
+	}
+	rec.UsageState.RecordRound(100, 10, 20, true, 500)
+	rec.UsageState.RecordRound(150, 30, 30, true, 1000)
+	if _, err := st.CreateWorker(rec); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetWorker("w-usage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ContextWindow != 1_048_576 || got.StartedAt != now || got.FinishedAt != now {
+		t.Fatalf("worker timing/window = %+v", got.Worker)
+	}
+	if got.Usage.Requests != 2 || got.Usage.Input != 250 || got.Usage.Output != 40 || got.Usage.Cache != 50 {
+		t.Fatalf("public usage = %+v", got.Usage)
+	}
+	if got.Usage.Context == nil || *got.Usage.Context != 150 || got.Usage.OutputRate == nil {
+		t.Fatalf("public usage metrics = %+v", got.Usage)
+	}
+	// Round without a usage block must not change persisted totals.
+	rec = &got
+	if rec.UsageState.RecordRound(999, 999, 999, false, 5000) {
+		t.Fatal("unreported round changed usage state")
+	}
+	if _, err := st.UpdateWorker(rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(dir, 100, 50, 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	after, err := reopened.GetWorker("w-usage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.ContextWindow != 1_048_576 || after.FinishedAt != now || after.Usage.Requests != 2 ||
+		after.Usage.Context == nil || *after.Usage.Context != 150 || after.Usage.OutputRate == nil {
+		t.Fatalf("reopened worker = %+v usage=%+v", after.Worker, after.Usage)
+	}
+}

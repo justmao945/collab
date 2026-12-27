@@ -111,9 +111,16 @@ fun CollabApp(viewModel: CollabViewModel) {
                         viewModel = viewModel,
                         onBottomBarHeightChanged = { reportBottomBar(route, it) },
                     )
-                    AppRoute.Settings -> SettingsRootScreen(viewModel = viewModel)
+                    AppRoute.Settings -> SettingsRootScreen(state = state, viewModel = viewModel)
+                    AppRoute.Agents -> AgentsSettingsScreen(state = state, viewModel = viewModel)
                     AppRoute.LargeModels -> LargeModelsScreen(state = state, viewModel = viewModel)
+                    is AppRoute.ProviderDetail -> ProviderDetailScreen(
+                        providerId = route.providerId,
+                        state = state,
+                        viewModel = viewModel,
+                    )
                     AppRoute.Agent -> AgentSettingsScreen(state = state, viewModel = viewModel)
+                    AppRoute.AgentModel -> AgentModelPickerScreen(state = state, viewModel = viewModel)
                     AppRoute.ChildAgents -> ChildAgentsScreen(state = state, viewModel = viewModel)
                     is AppRoute.ChildProfileEdit -> ChildProfileEditScreen(
                         profileId = route.profileId,

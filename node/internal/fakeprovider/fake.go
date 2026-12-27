@@ -60,7 +60,8 @@ func call(id, name string, args any) provider.ToolCall {
 // Stream implements provider.Streamer.
 func (f *Fake) Stream(ctx context.Context, req provider.Request, onOutput func()) (provider.Result, error) {
 	brief := initialBrief(req)
-	usage := provider.Usage{Reported: true, PromptTokens: 100, CompletionTokens: 10}
+	usage := provider.Usage{Reported: true, PromptTokens: 100, CompletionTokens: 10, CacheHitTokens: 20}
+	generationMs := int64(500)
 
 	if strings.Contains(brief, "WAIT_ABORT") {
 		<-ctx.Done()
@@ -69,6 +70,12 @@ func (f *Fake) Stream(ctx context.Context, req provider.Request, onOutput func()
 	if strings.Contains(brief, "FAIL") {
 		return provider.Result{}, errors.New("fake provider failure")
 	}
+	if strings.Contains(brief, "NO_USAGE") {
+		usage = provider.Usage{}
+	}
+	if strings.Contains(brief, "NO_TIMING") {
+		generationMs = 0
+	}
 	if onOutput != nil {
 		onOutput()
 	}
@@ -76,6 +83,7 @@ func (f *Fake) Stream(ctx context.Context, req provider.Request, onOutput func()
 		return provider.Result{
 			Message:      provider.Message{Role: "assistant", Content: text, ReasoningContent: "fake reasoning"},
 			Usage:        usage,
+			GenerationMs: generationMs,
 			FinishReason: "stop",
 		}, nil
 	}
@@ -83,6 +91,7 @@ func (f *Fake) Stream(ctx context.Context, req provider.Request, onOutput func()
 		return provider.Result{
 			Message:      provider.Message{Role: "assistant", ReasoningContent: "fake reasoning", ToolCalls: []provider.ToolCall{c}},
 			Usage:        usage,
+			GenerationMs: generationMs,
 			FinishReason: "tool_calls",
 		}, nil
 	}

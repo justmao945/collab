@@ -17,12 +17,18 @@ import app.collab.db.WorkerDao
 import app.collab.db.WorkerEntity
 import app.collab.model.ChildProfile
 import app.collab.model.ModelInfo
+import app.collab.model.NodeIdentity
 import app.collab.model.PairedNode
 import app.collab.model.ProjectInfo
+import app.collab.model.RemoteNodeCachePolicy
 import app.collab.model.WorkerSnapshot
+import app.collab.model.WorkerUsage
 import androidx.room.withTransaction
 import java.util.UUID
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
@@ -113,43 +119,65 @@ class NodeCacheStore(
 
     fun observePaired(): Flow<PairedNode?> = pairedDao.observe().map { it?.toModel() }
 
-    fun observeModels(): Flow<List<ModelInfo>> = catalogDao.observeAll().map { rows ->
-        rows.map { it.toModel() }
-    }
+    /** Remote data is exposed only while a Node is paired; stale unpaired rows stay hidden. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun <T> observePairedCache(rows: Flow<List<T>>): Flow<List<T>> =
+        pairedDao.observe().flatMapLatest { paired ->
+            if (paired == null) flowOf(emptyList()) else rows
+        }
 
-    fun observeProfiles(): Flow<List<ChildProfile>> = profileDao.observeAll().map { rows ->
-        rows.map { it.toModel() }
-    }
+    fun observeModels(): Flow<List<ModelInfo>> = observePairedCache(
+        catalogDao.observeAll().map { rows -> rows.map { it.toModel() } },
+    )
 
-    fun observeWorkers(): Flow<List<WorkerSnapshot>> = workerDao.observeAll().map { rows ->
-        rows.map { it.toModel() }
-    }
+    fun observeProfiles(): Flow<List<ChildProfile>> = observePairedCache(
+        profileDao.observeAll().map { rows -> rows.map { it.toModel() } },
+    )
 
-    fun observeProjects(): Flow<List<ProjectInfo>> = projectDao.observeAll().map { rows ->
-        rows.map { ProjectInfo(it.id, it.name) }
-    }
+    fun observeWorkers(): Flow<List<WorkerSnapshot>> = observePairedCache(
+        workerDao.observeAll().map { rows -> rows.map { it.toModel() } },
+    )
 
-    fun observeActiveWorkerCount(): Flow<Int> = workerDao.observeActiveCount()
+    fun observeProjects(): Flow<List<ProjectInfo>> = observePairedCache(
+        projectDao.observeAll().map { rows -> rows.map { ProjectInfo(it.id, it.name) } },
+    )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeActiveWorkerCount(): Flow<Int> = pairedDao.observe().flatMapLatest { paired ->
+        if (paired == null) flowOf(0) else workerDao.observeActiveCount()
+    }
 
     override suspend fun getPaired(): PairedNode? = pairedDao.get()?.toModel()
 
+    /** Switching Nodes clears the previous Node's cache + cursor in the same transaction. */
     suspend fun savePaired(node: PairedNode) {
-        pairedDao.put(
-            PairedNodeEntity(
-                origin = node.origin,
-                nodeName = node.nodeName,
-                deviceId = node.deviceId,
-                token = node.token,
-                pairedAt = node.pairedAt,
-            ),
-        )
+        db.withTransaction {
+            val existing = pairedDao.get()?.toModel()
+            if (RemoteNodeCachePolicy.shouldClearOnPair(existing, node)) {
+                clearNodeCachesInternal()
+            }
+            pairedDao.put(
+                PairedNodeEntity(
+                    origin = node.origin,
+                    nodeName = node.nodeName,
+                    deviceId = node.deviceId,
+                    token = node.token,
+                    pairedAt = node.pairedAt,
+                ),
+            )
+        }
     }
 
+    /** Unpairing atomically removes the paired Node and all cached remote data. */
     suspend fun clearPaired() {
-        pairedDao.deleteAll()
+        db.withTransaction {
+            pairedDao.deleteAll()
+            clearNodeCachesInternal()
+        }
     }
 
-    suspend fun getModels(): List<ModelInfo> = catalogDao.getAll().map { it.toModel() }
+    suspend fun getModels(): List<ModelInfo> =
+        RemoteNodeCachePolicy.visible(getPaired(), catalogDao.getAll().map { it.toModel() })
 
     suspend fun replaceModels(models: List<ModelInfo>) {
         val now = clock()
@@ -168,9 +196,11 @@ class NodeCacheStore(
         catalogDao.insertAll(rows)
     }
 
-    suspend fun getProfiles(): List<ChildProfile> = profileDao.getAll().map { it.toModel() }
+    suspend fun getProfiles(): List<ChildProfile> =
+        RemoteNodeCachePolicy.visible(getPaired(), profileDao.getAll().map { it.toModel() })
 
-    suspend fun getProfile(id: String): ChildProfile? = profileDao.getById(id)?.toModel()
+    suspend fun getProfile(id: String): ChildProfile? =
+        if (getPaired() == null) null else profileDao.getById(id)?.toModel()
 
     override suspend fun replaceProfiles(profiles: List<ChildProfile>) {
         val now = clock()
@@ -182,9 +212,11 @@ class NodeCacheStore(
         profileDao.upsert(profile.toEntity(clock()))
     }
 
-    suspend fun getWorkers(): List<WorkerSnapshot> = workerDao.getAll().map { it.toModel() }
+    suspend fun getWorkers(): List<WorkerSnapshot> =
+        RemoteNodeCachePolicy.visible(getPaired(), workerDao.getAll().map { it.toModel() })
 
-    override suspend fun getWorker(id: String): WorkerSnapshot? = workerDao.getById(id)?.toModel()
+    override suspend fun getWorker(id: String): WorkerSnapshot? =
+        if (getPaired() == null) null else workerDao.getById(id)?.toModel()
 
     /** Replaces the cache with the Agent Node's authoritative snapshot order (index = list ordinal). */
     suspend fun replaceWorkers(workers: List<WorkerSnapshot>) {
@@ -196,11 +228,13 @@ class NodeCacheStore(
     }
 
     override suspend fun upsertWorker(worker: WorkerSnapshot) {
-        db.withTransaction {
-            val existing = workerDao.getById(worker.id)
-            val ordinal = existing?.listOrdinal ?: ((workerDao.maxOrdinal() ?: -1) + 1)
-            workerDao.upsert(worker.toEntity(clock(), ordinal))
-        }
+        db.withTransaction { upsertWorkerInternal(worker) }
+    }
+
+    private suspend fun upsertWorkerInternal(worker: WorkerSnapshot) {
+        val existing = workerDao.getById(worker.id)
+        val ordinal = existing?.listOrdinal ?: ((workerDao.maxOrdinal() ?: -1) + 1)
+        workerDao.upsert(worker.toEntity(clock(), ordinal))
     }
 
     override suspend fun insertWorkerIfAbsent(worker: WorkerSnapshot): Boolean =
@@ -222,9 +256,8 @@ class NodeCacheStore(
     @Volatile
     var requestCatchUpCallback: (() -> Unit)? = null
 
-    suspend fun getProjects(): List<ProjectInfo> = projectDao.getAll().map {
-        ProjectInfo(it.id, it.name)
-    }
+    suspend fun getProjects(): List<ProjectInfo> =
+        RemoteNodeCachePolicy.visible(getPaired(), projectDao.getAll().map { ProjectInfo(it.id, it.name) })
 
     override suspend fun replaceProjects(projects: List<ProjectInfo>) {
         val now = clock()
@@ -265,13 +298,24 @@ class NodeCacheStore(
     }
 
     suspend fun clearNodeCaches() {
-        db.withTransaction {
-            workerDao.deleteAll()
-            profileDao.deleteAll()
-            projectDao.deleteAll()
-            catalogDao.deleteAll()
-            syncStateDao.deleteAll()
+        db.withTransaction { clearNodeCachesInternal() }
+    }
+
+    /** Clears cached remote data only while [identity] still owns the paired Node slot. */
+    suspend fun clearNodeCachesOwnedBy(identity: NodeIdentity): Boolean = db.withTransaction {
+        if (!RemoteNodeCachePolicy.ownsCache(getPaired(), identity.origin, identity.deviceId)) {
+            return@withTransaction false
         }
+        clearNodeCachesInternal()
+        true
+    }
+
+    private suspend fun clearNodeCachesInternal() {
+        workerDao.deleteAll()
+        profileDao.deleteAll()
+        projectDao.deleteAll()
+        catalogDao.deleteAll()
+        syncStateDao.deleteAll()
     }
 
     suspend fun replaceSnapshot(
@@ -288,6 +332,49 @@ class NodeCacheStore(
             replaceWorkers(workers)
             saveSyncCursor(cursor)
         }
+    }
+
+    /** Returns false without writing when the pairing changed while a snapshot was in flight. */
+    suspend fun replaceSnapshotOwnedBy(
+        identity: NodeIdentity,
+        projects: List<ProjectInfo>,
+        models: List<ModelInfo>,
+        profiles: List<ChildProfile>,
+        workers: List<WorkerSnapshot>,
+        cursor: SyncCursor,
+    ): Boolean = db.withTransaction {
+        if (!RemoteNodeCachePolicy.ownsCache(getPaired(), identity.origin, identity.deviceId)) {
+            return@withTransaction false
+        }
+        replaceProjects(projects)
+        replaceModels(models)
+        replaceProfiles(profiles)
+        replaceWorkers(workers)
+        saveSyncCursor(cursor)
+        true
+    }
+
+    /** Event worker upsert guarded by the owning Node identity. */
+    suspend fun upsertWorkerOwnedBy(identity: NodeIdentity, worker: WorkerSnapshot): Boolean {
+        if (!RemoteNodeCachePolicy.ownsCache(getPaired(), identity.origin, identity.deviceId)) {
+            return false
+        }
+        return db.withTransaction {
+            if (!RemoteNodeCachePolicy.ownsCache(getPaired(), identity.origin, identity.deviceId)) {
+                return@withTransaction false
+            }
+            upsertWorkerInternal(worker)
+            true
+        }
+    }
+
+    /** Sync cursor update guarded atomically by the owning Node identity. */
+    suspend fun saveSyncCursorOwnedBy(identity: NodeIdentity, cursor: SyncCursor): Boolean = db.withTransaction {
+        if (!RemoteNodeCachePolicy.ownsCache(getPaired(), identity.origin, identity.deviceId)) {
+            return@withTransaction false
+        }
+        saveSyncCursor(cursor)
+        true
     }
 
     /**
@@ -361,6 +448,10 @@ class NodeCacheStore(
         changedPathsJson = json.encodeToString(ListSerializer(String.serializer()), changedPaths),
         testEvidenceJson = json.encodeToString(ListSerializer(String.serializer()), testEvidence),
         listOrdinal = listOrdinal,
+        contextWindow = contextWindow,
+        startedAt = startedAt,
+        finishedAt = finishedAt,
+        usageJson = json.encodeToString(WorkerUsage.serializer(), usage),
     )
 
     private fun WorkerEntity.toModel() = WorkerSnapshot(
@@ -376,8 +467,14 @@ class NodeCacheStore(
         status = status,
         currentActivity = currentActivity,
         turn = turn,
+        contextWindow = contextWindow,
         createdAt = createdAt,
         updatedAt = updatedAt,
+        startedAt = startedAt,
+        finishedAt = finishedAt,
+        usage = runCatching {
+            json.decodeFromString(WorkerUsage.serializer(), usageJson)
+        }.getOrDefault(WorkerUsage()),
         result = result,
         error = error,
         changedPaths = runCatching {

@@ -34,12 +34,23 @@ class LocalizationResourcesTest {
     fun productCopyHasNoLegacyAgentNameDocumentEntryOrDirectorStopAction() {
         val strings = listOf(stringsFile("values"), stringsFile("values-zh-rCN"))
             .flatMap { parseStrings(it).entries }
+        val removedKeys = setOf(
+            "agent_reset_context_action",
+            "agent_reset_confirm_title",
+            "agent_reset_confirm_message",
+            "agent_reset_confirm_action",
+            "tasks_profiles_entry_title",
+            "tasks_profiles_entry_summary",
+        )
         for ((key, value) in strings) {
             assertFalse("Legacy English agent name in $key", value.contains("Super Agent"))
             assertFalse("Legacy Chinese agent name in $key", value.contains("超级智能体"))
             assertFalse("Generic working indicator remains in $key", key == "director_working")
             assertFalse("Document function entry remains in $key", key == "function_documents")
             assertFalse("Director stop action remains in $key", key == "composer_stop_description")
+            assertFalse("Removed UI string remains in $key", key in removedKeys)
+            assertFalse("Visible Director wording remains in $key", value.contains("Director"))
+            assertFalse("Visible 总控 wording remains in $key", value.contains("总控"))
         }
     }
 

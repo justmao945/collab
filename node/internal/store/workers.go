@@ -8,7 +8,7 @@ import (
 	"collab/node/internal/model"
 )
 
-const workerCols = "id, project_id, profile_id, profile_revision, profile_prompt, name, model_alias, model_name, effort, brief, status, current_activity, turn, created_at, updated_at, result, error, changed_paths, test_evidence, session_id, model_provider, model_id"
+const workerCols = "id, project_id, profile_id, profile_revision, profile_prompt, name, model_alias, model_name, effort, brief, status, current_activity, turn, created_at, updated_at, result, error, changed_paths, test_evidence, session_id, model_provider, model_id, context_window, started_at, finished_at, usage_json"
 
 type scanner interface {
 	Scan(dest ...any) error
@@ -16,12 +16,13 @@ type scanner interface {
 
 func scanWorker(sc scanner) (model.WorkerRecord, error) {
 	var rec model.WorkerRecord
-	var changed, evidence string
+	var changed, evidence, usage string
 	err := sc.Scan(
 		&rec.ID, &rec.ProjectID, &rec.ProfileID, &rec.ProfileRevision, &rec.ProfilePrompt,
 		&rec.Name, &rec.ModelAlias, &rec.ModelName, &rec.Effort, &rec.Brief,
 		&rec.Status, &rec.CurrentActivity, &rec.Turn, &rec.CreatedAt, &rec.UpdatedAt,
 		&rec.Result, &rec.Error, &changed, &evidence, &rec.SessionID, &rec.Provider, &rec.ModelID,
+		&rec.ContextWindow, &rec.StartedAt, &rec.FinishedAt, &usage,
 	)
 	if err != nil {
 		return rec, err
@@ -32,11 +33,15 @@ func scanWorker(sc scanner) (model.WorkerRecord, error) {
 	if evidence != "" {
 		_ = json.Unmarshal([]byte(evidence), &rec.TestEvidence)
 	}
+	if usage != "" {
+		_ = json.Unmarshal([]byte(usage), &rec.UsageState)
+	}
+	rec.SyncUsage()
 	model.NormalizeWorker(&rec.Worker)
 	return rec, nil
 }
 
-var insertWorkerSQL = "INSERT INTO workers(" + workerCols + ") VALUES(" + placeholders(22) + ")"
+var insertWorkerSQL = "INSERT INTO workers(" + workerCols + ") VALUES(" + placeholders(26) + ")"
 
 func placeholders(n int) string {
 	s := ""
@@ -94,9 +99,11 @@ func (s *Store) listWorkersLocked() ([]model.Worker, error) {
 func (s *Store) CreateWorker(rec *model.WorkerRecord) (model.Event, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	rec.SyncUsage()
 	model.NormalizeWorker(&rec.Worker)
 	changed, _ := json.Marshal(rec.ChangedPaths)
 	evidence, _ := json.Marshal(rec.TestEvidence)
+	usage, _ := json.Marshal(rec.UsageState)
 	tx, err := s.db.Begin()
 	if err != nil {
 		return model.Event{}, err
@@ -106,7 +113,8 @@ func (s *Store) CreateWorker(rec *model.WorkerRecord) (model.Event, error) {
 		rec.ID, rec.ProjectID, rec.ProfileID, rec.ProfileRevision, rec.ProfilePrompt,
 		rec.Name, rec.ModelAlias, rec.ModelName, rec.Effort, rec.Brief,
 		rec.Status, rec.CurrentActivity, rec.Turn, rec.CreatedAt, rec.UpdatedAt,
-		rec.Result, rec.Error, string(changed), string(evidence), rec.SessionID, rec.Provider, rec.ModelID); err != nil {
+		rec.Result, rec.Error, string(changed), string(evidence), rec.SessionID, rec.Provider, rec.ModelID,
+		rec.ContextWindow, rec.StartedAt, rec.FinishedAt, string(usage)); err != nil {
 		return model.Event{}, err
 	}
 	ev, err := s.appendEventTx(tx, "worker.created", rec.ID, rec.Worker)
@@ -126,9 +134,11 @@ func (s *Store) CreateWorker(rec *model.WorkerRecord) (model.Event, error) {
 func (s *Store) CreateWorkerIdempotent(rec *model.WorkerRecord, requestID string, status int, response []byte) (model.Event, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	rec.SyncUsage()
 	model.NormalizeWorker(&rec.Worker)
 	changed, _ := json.Marshal(rec.ChangedPaths)
 	evidence, _ := json.Marshal(rec.TestEvidence)
+	usage, _ := json.Marshal(rec.UsageState)
 	tx, err := s.db.Begin()
 	if err != nil {
 		return model.Event{}, err
@@ -138,7 +148,8 @@ func (s *Store) CreateWorkerIdempotent(rec *model.WorkerRecord, requestID string
 		rec.ID, rec.ProjectID, rec.ProfileID, rec.ProfileRevision, rec.ProfilePrompt,
 		rec.Name, rec.ModelAlias, rec.ModelName, rec.Effort, rec.Brief,
 		rec.Status, rec.CurrentActivity, rec.Turn, rec.CreatedAt, rec.UpdatedAt,
-		rec.Result, rec.Error, string(changed), string(evidence), rec.SessionID, rec.Provider, rec.ModelID); err != nil {
+		rec.Result, rec.Error, string(changed), string(evidence), rec.SessionID, rec.Provider, rec.ModelID,
+		rec.ContextWindow, rec.StartedAt, rec.FinishedAt, string(usage)); err != nil {
 		return model.Event{}, err
 	}
 	ev, err := s.appendEventTx(tx, "worker.created", rec.ID, rec.Worker)

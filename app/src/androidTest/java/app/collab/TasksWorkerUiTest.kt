@@ -121,22 +121,23 @@ class TasksWorkerUiTest {
         composeRule.onNodeWithTag("function_item_tasks").performClick()
         waitForTag("tasks_screen")
 
-        waitForText("Director plan")
+        waitForTag("tasks_summary")
+        waitForText("Chat plan")
         waitForText("Ship release")
-        waitForText("Current tasks")
-        waitForText("History")
+        waitForText("Active")
         waitForTag("worker_card_w1")
-        waitForText("Model: Kimi K2 · high")
-        waitForText("Project: Collab App")
-        waitForText("Result: Partial result")
+        waitForText("Builder")
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Director plan").assertIsDisplayed()
+        composeRule.onNodeWithText("Chat plan").assertIsDisplayed()
         composeRule.onNodeWithText("Ship release").assertIsDisplayed()
-        composeRule.onNodeWithText("Current tasks").assertIsDisplayed()
-        composeRule.onNodeWithText("History").assertIsDisplayed()
-        composeRule.onNodeWithText("Model: Kimi K2 · high").assertIsDisplayed()
-        composeRule.onNodeWithText("Project: Collab App").assertIsDisplayed()
-        composeRule.onNodeWithText("Result: Partial result").assertIsDisplayed()
+        composeRule.onNodeWithText("Active").assertIsDisplayed()
+        composeRule.onNodeWithText("Builder").assertIsDisplayed()
+        assertTrue(
+            "Craft-style task cards stay compact and move model/project/result to detail",
+            composeRule.onAllNodesWithText("Model: Kimi K2 · high").fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithText("Project: Collab App").fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithText("Result: Partial result").fetchSemanticsNodes().isEmpty(),
+        )
         assertTrue(
             "manual todo input must be removed",
             composeRule.onAllNodesWithTag("todo_add_input").fetchSemanticsNodes().isEmpty(),
@@ -170,18 +171,22 @@ class TasksWorkerUiTest {
             .performScrollToNode(hasTestTag("worker_detail_model"))
         composeRule.onNodeWithTag("worker_detail_model").assertIsDisplayed()
             .assertTextContains("Kimi K2 · high")
+        composeRule.onNodeWithTag("worker_detail_activity").assertIsDisplayed()
+            .assertTextContains("Editing files")
         composeRule.onNodeWithTag("worker_detail_list")
             .performScrollToNode(hasTestTag("worker_detail_project"))
         composeRule.onNodeWithTag("worker_detail_project").assertIsDisplayed()
             .assertTextContains("Collab App")
         composeRule.onNodeWithTag("worker_detail_list")
-            .performScrollToNode(hasTestTag("worker_detail_activity"))
-        composeRule.onNodeWithTag("worker_detail_activity").assertIsDisplayed()
-            .assertTextContains("Editing files")
-        composeRule.onNodeWithTag("worker_detail_list")
             .performScrollToNode(hasTestTag("worker_detail_result"))
         composeRule.onNodeWithTag("worker_detail_result").assertIsDisplayed()
             .assertTextContains("Partial result")
+        composeRule.onNodeWithTag("worker_detail_list")
+            .performScrollToNode(hasTestTag("worker_detail_changed_paths"))
+        composeRule.onNodeWithTag("worker_detail_changed_paths").assertExists()
+        composeRule.onNodeWithTag("worker_detail_list")
+            .performScrollToNode(hasTestTag("worker_detail_test_evidence"))
+        composeRule.onNodeWithTag("worker_detail_test_evidence").assertExists()
         assertTrue(gateway.steerCalls.isEmpty())
         assertTrue(gateway.abortCalls.isEmpty())
 
@@ -211,13 +216,30 @@ class TasksWorkerUiTest {
 
         composeRule.onNodeWithTag("top_bar_back").performClick()
         waitForTag("tasks_screen")
-        composeRule.onNodeWithTag("tasks_list").performScrollToNode(hasTestTag("tasks_profiles_link"))
-        composeRule.onNodeWithTag("tasks_profiles_link").performClick()
+        assertTrue(
+            "Child agents entry must be removed from Tasks",
+            composeRule.onAllNodesWithTag("tasks_profiles_link").fetchSemanticsNodes().isEmpty(),
+        )
+        composeRule.onNodeWithTag("top_bar_back").performClick()
+        waitForTag("chat_screen")
+        composeRule.onNodeWithTag("composer_functions_button").performClick()
+        waitForTag("function_sheet")
+        composeRule.onNodeWithTag("function_item_settings").performClick()
+        waitForTag("settings_screen")
+        composeRule.onNodeWithTag("settings_agent").performClick()
+        waitForTag("settings_agents_screen")
+        composeRule.onNodeWithTag("agent_row_children").performClick()
         waitForTag("settings_child_agents_screen")
+        waitForText("Synced from Test Node")
 
         waitForTag("profile_row_p1")
+        assertTrue(
+            "Child agents must not show chat provider sign-in state",
+            composeRule.onAllNodesWithText("Signed in", substring = true)
+                .fetchSemanticsNodes().isEmpty(),
+        )
         composeRule.onNodeWithTag("profile_row_p1").assertExists()
-        composeRule.onNodeWithText("Model: Kimi K2 · low", substring = true).assertExists()
+        composeRule.onNodeWithText("Kimi K2 · low", substring = true).assertExists()
         composeRule.onNodeWithTag("profile_row_p1").performClick()
         waitForTag("child_profile_edit_screen")
         composeRule.waitUntil(10_000) {
@@ -241,7 +263,7 @@ class TasksWorkerUiTest {
 
         waitForTag("settings_child_agents_screen")
         CollabTestSupport.waitFor("updated profile row") {
-            composeRule.onAllNodesWithText("Model: Kimi K2 · high", substring = true)
+            composeRule.onAllNodesWithText("Kimi K2 · high", substring = true)
                 .fetchSemanticsNodes().isNotEmpty()
         }
     }

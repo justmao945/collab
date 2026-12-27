@@ -7,6 +7,7 @@ import app.collab.provider.ModelCatalog
 import app.collab.provider.ModelSpec
 import app.collab.provider.ProviderCatalog
 import app.collab.provider.ProviderSpec
+import app.collab.provider.ProviderUsage
 import app.collab.provider.ProviderWebBackend
 import kotlinx.serialization.json.JsonArray
 import okhttp3.OkHttpClient
@@ -14,6 +15,7 @@ import okhttp3.OkHttpClient
 /** Production Director gateway over the code-owned provider and model catalogs. */
 class HttpDirectorGateway internal constructor(
     private val providers: Map<String, ProviderRuntime>,
+    private val usage: ProviderUsageClient,
 ) : DirectorGateway {
     internal data class ProviderRuntime(
         val spec: ProviderSpec,
@@ -65,6 +67,11 @@ class HttpDirectorGateway internal constructor(
         runtime.chat.testApiKey(model, apiKey, sessionId)
     }
 
+    override suspend fun providerUsage(providerId: String, apiKey: String): ProviderUsage {
+        val runtime = runtime(providerId)
+        return usage.fetchUsage(runtime.spec.id, apiKey)
+    }
+
     companion object {
         fun create(): HttpDirectorGateway {
             val baseClient = OkHttpClient.Builder().build()
@@ -83,7 +90,7 @@ class HttpDirectorGateway internal constructor(
                 }
                 spec.id to ProviderRuntime(spec, chat, web)
             }
-            return HttpDirectorGateway(providers)
+            return HttpDirectorGateway(providers, ProviderUsageClient(baseClient))
         }
     }
 }

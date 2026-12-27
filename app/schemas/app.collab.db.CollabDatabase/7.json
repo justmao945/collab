@@ -1,8 +1,8 @@
 {
   "formatVersion": 1,
   "database": {
-    "version": 6,
-    "identityHash": "2377f4a899bc889eb67af8c97765e088",
+    "version": 7,
+    "identityHash": "911cc223b8025c33605a012c9d530537",
     "entities": [
       {
         "tableName": "timeline_messages",
@@ -495,7 +495,7 @@
       },
       {
         "tableName": "worker_cache",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `projectId` TEXT NOT NULL, `profileId` TEXT NOT NULL, `profileRevision` INTEGER NOT NULL, `name` TEXT NOT NULL, `modelAlias` TEXT NOT NULL, `modelName` TEXT NOT NULL, `effort` TEXT NOT NULL, `brief` TEXT NOT NULL, `status` TEXT NOT NULL, `currentActivity` TEXT NOT NULL, `turn` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `result` TEXT, `error` TEXT, `changedPathsJson` TEXT NOT NULL, `testEvidenceJson` TEXT NOT NULL, `listOrdinal` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `projectId` TEXT NOT NULL, `profileId` TEXT NOT NULL, `profileRevision` INTEGER NOT NULL, `name` TEXT NOT NULL, `modelAlias` TEXT NOT NULL, `modelName` TEXT NOT NULL, `effort` TEXT NOT NULL, `brief` TEXT NOT NULL, `status` TEXT NOT NULL, `currentActivity` TEXT NOT NULL, `turn` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `result` TEXT, `error` TEXT, `changedPathsJson` TEXT NOT NULL, `testEvidenceJson` TEXT NOT NULL, `listOrdinal` INTEGER NOT NULL DEFAULT 0, `contextWindow` INTEGER NOT NULL, `startedAt` INTEGER NOT NULL, `finishedAt` INTEGER NOT NULL, `usageJson` TEXT NOT NULL, PRIMARY KEY(`id`))",
         "fields": [
           {
             "fieldPath": "id",
@@ -611,6 +611,30 @@
             "affinity": "INTEGER",
             "notNull": true,
             "defaultValue": "0"
+          },
+          {
+            "fieldPath": "contextWindow",
+            "columnName": "contextWindow",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "startedAt",
+            "columnName": "startedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "finishedAt",
+            "columnName": "finishedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "usageJson",
+            "columnName": "usageJson",
+            "affinity": "TEXT",
+            "notNull": true
           }
         ],
         "primaryKey": {
@@ -877,7 +901,7 @@
     "views": [],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '2377f4a899bc889eb67af8c97765e088')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '911cc223b8025c33605a012c9d530537')"
     ]
   }
 }

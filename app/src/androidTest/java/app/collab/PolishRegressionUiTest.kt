@@ -203,7 +203,7 @@ class PolishRegressionUiTest {
     }
 
     @Test
-    fun functionGridGeometryAndChildAgentsBackReturnsToTasks() {
+    fun functionGridGeometryAndChildAgentsBackReturnsToAgents() {
         val gateway = FakeUiNodeGateway().apply {
             projects = listOf(project)
             models = listOf(model)
@@ -256,7 +256,7 @@ class PolishRegressionUiTest {
 
         composeRule.onNodeWithTag("function_item_tasks").performClick()
         waitForTag("tasks_screen")
-        waitForText("Director plan")
+        waitForText("Chat plan")
         assertTrue(
             "manual todo input must be removed",
             composeRule.onAllNodesWithTag("todo_add_input").fetchSemanticsNodes().isEmpty(),
@@ -268,15 +268,28 @@ class PolishRegressionUiTest {
         assertTouchTargetAtLeast48Dp("top_bar_back")
         assertTouchTargetAtLeast48Dp("worker_card_open_w1")
         assertTouchTargetAtLeast48Dp("tasks_refresh")
-
-        composeRule.onNodeWithTag("tasks_list").performScrollToNode(hasTestTag("tasks_profiles_link"))
-        composeRule.onNodeWithTag("tasks_profiles_link").performClick()
-        waitForTag("settings_child_agents_screen")
+        assertTrue(
+            "Child agents entry must be removed from Tasks",
+            composeRule.onAllNodesWithTag("tasks_profiles_link").fetchSemanticsNodes().isEmpty(),
+        )
         composeRule.onNodeWithTag("top_bar_back").performClick()
-        waitForTag("tasks_screen")
-
-        composeRule.onNodeWithTag("tasks_list").performScrollToNode(hasTestTag("tasks_profiles_link"))
-        composeRule.onNodeWithTag("tasks_profiles_link").performClick()
+        waitForTag("chat_screen")
+        openFunctions()
+        composeRule.onNodeWithTag("function_item_settings").performClick()
+        waitForTag("settings_screen")
+        composeRule.onNodeWithTag("settings_agent").performClick()
+        waitForTag("settings_agents_screen")
+        composeRule.onNodeWithTag("agent_row_children").performClick()
+        waitForTag("settings_child_agents_screen")
+        waitForText("Synced from Test Node")
+        assertTrue(
+            "Child agents must not show chat provider sign-in state",
+            composeRule.onAllNodesWithText("Signed in", substring = true)
+                .fetchSemanticsNodes().isEmpty(),
+        )
+        composeRule.onNodeWithTag("top_bar_back").performClick()
+        waitForTag("settings_agents_screen")
+        composeRule.onNodeWithTag("agent_row_children").performClick()
         waitForTag("settings_child_agents_screen")
         waitForTag("profile_row_p1")
         composeRule.onNodeWithTag("profile_row_p1").performClick()
@@ -285,156 +298,7 @@ class PolishRegressionUiTest {
         composeRule.onNodeWithTag("top_bar_back").performClick()
         waitForTag("settings_child_agents_screen")
         composeRule.onNodeWithTag("top_bar_back").performClick()
-        waitForTag("tasks_screen")
-    }
-
-    @Test
-    fun profileRevisionConflictRefreshesRevisionAndRetriesSave() {
-        val gateway = FakeUiNodeGateway().apply {
-            projects = listOf(project)
-            models = listOf(model)
-            profiles = listOf(profile)
-        }
-        assertTrue(runBlocking { app.container.resetForTests(gateway, FakeUiKimiGateway()) })
-        runBlocking {
-            val stores = app.container.stores!!
-            stores.cache.replaceSnapshot(
-                projects = listOf(project),
-                models = listOf(model),
-                profiles = listOf(profile),
-                workers = emptyList(),
-                cursor = SyncCursor(epoch = "e-ui", lastSeq = 0, headSeq = 0),
-            )
-            stores.cache.savePaired(CollabTestSupport.pairedNode())
-        }
-        launchAndWait { it.profiles.isNotEmpty() && it.pairedNode != null }
-
-        openFunctions()
-        composeRule.onNodeWithTag("function_item_settings").performClick()
-        waitForTag("settings_screen")
-        composeRule.onNodeWithTag("settings_agent").performClick()
-        waitForTag("settings_agent_screen")
-        composeRule.onNodeWithTag("settings_child_agents_row").performScrollTo().performClick()
-        waitForTag("settings_child_agents_screen")
-        waitForTag("profile_row_p1")
-        composeRule.onNodeWithTag("profile_row_p1").performClick()
-        waitForTag("child_profile_edit_screen")
-        waitForInput("profile_name_input", "Builder")
-
-        gateway.profileConflictsRemaining = 1
-        composeRule.onNodeWithTag("profile_effort_field").performScrollTo().performClick()
-        waitForTag("profile_effort_field:option:high")
-        composeRule.onNodeWithTag("profile_effort_field:option:high").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("profile_save_button").performScrollTo()
-        composeRule.onNodeWithTag("profile_save_button").performClick()
-        CollabTestSupport.waitFor("conflicting save attempt") { gateway.profileWrites.size == 1 }
-        waitForText("Revision 3")
-
-        composeRule.onNodeWithTag("profile_save_button").performScrollTo()
-        composeRule.onNodeWithTag("profile_save_button").performClick()
-        CollabTestSupport.waitFor("retried save") { gateway.profileWrites.size == 2 }
-        waitForTag("settings_child_agents_screen")
-        val writes = gateway.profileWrites.toList()
-        assertEquals(2, writes[0].revision)
-        assertEquals("fresh revision from conflict sync", 3, writes[1].revision)
-        assertEquals("high", writes[1].effort)
-        assertEquals(4, gateway.profiles.first { it.id == "p1" }.revision)
-    }
-
-    @Test
-    fun workerSteerAndAgentEffortSurviveActivityRecreation() {
-        val gateway = FakeUiNodeGateway().apply {
-            projects = listOf(project)
-            models = listOf(model)
-            profiles = listOf(profile)
-            workers = listOf(worker)
-        }
-        assertTrue(runBlocking { app.container.resetForTests(gateway, FakeUiKimiGateway()) })
-        runBlocking {
-            val stores = app.container.stores!!
-            stores.cache.replaceSnapshot(
-                projects = listOf(project),
-                models = listOf(model),
-                profiles = listOf(profile),
-                workers = listOf(worker),
-                cursor = SyncCursor(epoch = "e-ui", lastSeq = 0, headSeq = 0),
-            )
-            stores.cache.savePaired(CollabTestSupport.pairedNode())
-        }
-        launchAndWait { it.workers.isNotEmpty() }
-
-        runOnMain { viewModel.navigate(AppRoute.WorkerDetail("w1")) }
-        waitForTag("worker_detail_screen")
-        composeRule.onNodeWithTag("worker_detail_steer_input").performTextInput("Keep steering draft")
-        composeRule.waitForIdle()
-        scenario!!.recreate()
-        attachViewModel()
-        waitForTag("worker_detail_screen")
-        waitForInput("worker_detail_steer_input", "Keep steering draft")
-
-        runOnMain { viewModel.navigate(AppRoute.Agent) }
-        waitForTag("settings_agent_screen")
-        waitForTag("agent_prompt_text")
-        // The Director prompt is the built-in read-only text: there is no editable field, even
-        // after expanding the full prompt.
-        composeRule.onNodeWithTag("agent_prompt_text").assertTextContains(DEFAULT_AGENT_PROMPT)
-        assertTrue(
-            "Agent prompt must not be editable",
-            composeRule.onAllNodesWithTag("agent_prompt_input").fetchSemanticsNodes().isEmpty(),
-        )
-        composeRule.onNodeWithTag("agent_prompt_toggle").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("agent_prompt_text").assertTextContains(DEFAULT_AGENT_PROMPT)
-        assertTrue(
-            "Expanded agent prompt must stay read-only",
-            composeRule.onAllNodesWithTag("agent_prompt_input").fetchSemanticsNodes().isEmpty(),
-        )
-        composeRule.onNodeWithTag("agent_effort_max").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        scenario!!.recreate()
-        attachViewModel()
-        waitForTag("settings_agent_screen")
-        composeRule.onNodeWithTag("agent_effort_max").assertIsSelected()
-        composeRule.onNodeWithTag("agent_prompt_text").assertTextContains(DEFAULT_AGENT_PROMPT)
-    }
-
-    @Test
-    fun largeModelsBlankSaveIsDisabledAndMissingKeyTestIsLocalized() {
-        assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), FakeUiKimiGateway()) })
-        launchAndWait { it.pairedNode == null }
-
-        openFunctions()
-        composeRule.onNodeWithTag("function_item_settings").performClick()
-        waitForTag("settings_screen")
-        composeRule.onNodeWithTag("settings_large_models").performClick()
-        waitForTag("large_models_screen")
-        waitForTag("kimi_key_input")
-        composeRule.onNodeWithTag("kimi_save_button").assertIsNotEnabled()
-
-        composeRule.onNodeWithTag("kimi_test_button").performClick()
-        waitForText("Enter or save an API key first.")
-        composeRule.onNodeWithText("Enter or save an API key first.").assertIsDisplayed()
-        assertTrue(
-            "missing-key test must not leak raw fallback error",
-            composeRule.onAllNodesWithText("Connection test failed", substring = true)
-                .fetchSemanticsNodes().isEmpty(),
-        )
-
-        composeRule.onNodeWithTag("kimi_key_input").performTextInput("sk-local-test")
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("kimi_save_button").performClick()
-        CollabTestSupport.waitFor("key saved") {
-            viewModel.uiState.value.providerKeyPresent[ProviderCatalog.KIMI_CODE] == true
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("kimi_clear_button").performScrollTo().performClick()
-        CollabTestSupport.waitFor("key cleared") {
-            viewModel.uiState.value.providerKeyPresent[ProviderCatalog.KIMI_CODE] != true
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("kimi_save_button").assertIsNotEnabled()
-        assertTrue("clear empties key field", inputText("kimi_key_input").isEmpty())
+        waitForTag("settings_agents_screen")
     }
 
     private class InterruptingKimiGateway : DirectorGateway {

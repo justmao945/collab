@@ -104,8 +104,12 @@ type Request struct {
 
 // Result is one fully accumulated assistant completion.
 type Result struct {
-	Message      Message
-	Usage        Usage
+	Message Message
+	Usage   Usage
+	// GenerationMs is the measured output interval from the first output
+	// fragment (content, reasoning, or tool-call field) to the last one in
+	// milliseconds. It is 0 when the interval is not measurable.
+	GenerationMs int64
 	FinishReason string
 }
 

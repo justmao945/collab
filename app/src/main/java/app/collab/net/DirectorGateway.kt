@@ -3,6 +3,7 @@ package app.collab.net
 import app.collab.model.ModelCompletion
 import app.collab.model.ModelDelta
 import app.collab.model.ToolSpec
+import app.collab.provider.ProviderUsage
 import kotlinx.serialization.json.JsonArray
 
 /**
@@ -32,6 +33,11 @@ interface DirectorGateway {
     suspend fun fetch(providerId: String, apiKey: String, url: String): String
 
     suspend fun testApiKey(providerId: String, apiKey: String, sessionId: String)
+
+    /** Fetches account usage/limits through the same provider transport boundary as other calls. */
+    suspend fun providerUsage(providerId: String, apiKey: String): ProviderUsage {
+        throw UnsupportedOperationException("Provider usage is unavailable for this gateway.")
+    }
 }
 
 /** One provider's web_search/fetch backend; Kimi uses its own service, OpenCode Go the public stack. */

@@ -104,6 +104,9 @@ func (a *workerRuntime) run() {
 		a.finishFailed(err)
 		return
 	}
+	if a.rec.ContextWindow <= 0 {
+		a.rec.ContextWindow = spec.ContextWindow
+	}
 	settings := a.sup.settings()
 	toolLimits := toolLimitsFromConfig(settings.Limits)
 	registry, err := tools.New(project.Root, toolLimits)
@@ -154,6 +157,14 @@ func (a *workerRuntime) run() {
 				return
 			}
 			a.finishFailed(err)
+			return
+		}
+		if err := a.recordUsage(result); err != nil {
+			if a.ctx.Err() != nil || a.isStopping() {
+				a.finishAborted()
+				return
+			}
+			a.finishFailed(fmt.Errorf("persist usage: %w", err))
 			return
 		}
 		mc.addAssistant(result)
@@ -383,6 +394,25 @@ func normalizeToolArguments(raw string) (string, error) {
 	return args, nil
 }
 
+// recordUsage accumulates one provider-reported round and persists the public
+// usage snapshot. A round without a usage block leaves usage unchanged.
+func (a *workerRuntime) recordUsage(result provider.Result) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.finalized || a.aborting || a.shuttingDown || a.rec.Status != "running" {
+		return nil
+	}
+	u := result.Usage
+	if !a.rec.UsageState.RecordRound(u.PromptTokens, u.CompletionTokens, u.CacheHitTokens, u.Reported, result.GenerationMs) {
+		return nil
+	}
+	a.rec.SyncUsage()
+	if _, err := a.sup.st.UpdateWorker(&a.rec); err != nil {
+		return err
+	}
+	return nil
+}
+
 func (a *workerRuntime) setActivity(activity string) (bool, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -515,6 +545,7 @@ func (a *workerRuntime) finalBoundary(mc *modelContext, content string) (applied
 	}
 	a.rec.Status = "idle"
 	a.rec.CurrentActivity = ""
+	a.rec.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	a.rec.Result = strings.TrimRight(truncateResult(content), "\n")
 	a.rec.Error = ""
 	if _, err := a.sup.st.UpdateWorker(&a.rec); err != nil {
@@ -535,6 +566,9 @@ func (a *workerRuntime) finishAborted() {
 	a.rec.Result = ""
 	a.rec.CurrentActivity = ""
 	a.rec.Error = ""
+	if a.rec.StartedAt != "" {
+		a.rec.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	}
 	if a.shuttingDown {
 		a.rec.Status = "interrupted"
 		a.rec.Error = "node shutting down"
@@ -564,6 +598,9 @@ func (a *workerRuntime) finishFailed(err error) {
 	a.rec.Status = "failed"
 	a.rec.Result = ""
 	a.rec.CurrentActivity = ""
+	if a.rec.StartedAt != "" {
+		a.rec.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	}
 	a.rec.Error = message
 	if _, uerr := a.sup.st.UpdateWorker(&a.rec); uerr != nil {
 		a.log("error", "persist failure: "+uerr.Error())
@@ -673,6 +710,9 @@ func (a *workerRuntime) abort(ctx context.Context) (model.Worker, error) {
 			a.rec.CurrentActivity = ""
 			a.rec.Result = ""
 			a.rec.Error = ""
+			if a.rec.StartedAt != "" {
+				a.rec.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
+			}
 			if _, err := a.sup.st.UpdateWorker(&a.rec); err != nil {
 				a.log("error", "force persist abort: "+err.Error())
 			}
@@ -725,6 +765,9 @@ func (a *workerRuntime) shutdown() {
 			a.rec.CurrentActivity = ""
 			a.rec.Result = ""
 			a.rec.Error = "node shutting down"
+			if a.rec.StartedAt != "" {
+				a.rec.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
+			}
 			if _, err := a.sup.st.UpdateWorker(&a.rec); err != nil {
 				a.log("error", "force persist shutdown interrupt: "+err.Error())
 			}

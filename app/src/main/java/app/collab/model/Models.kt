@@ -144,6 +144,18 @@ data class ChildProfile(
     val archived: Boolean = false,
 )
 
+/** Real provider-reported usage of one Worker; absent metrics stay null rather than fabricated. */
+@Serializable
+data class WorkerUsage(
+    val input: Int = 0,
+    val output: Int = 0,
+    val cache: Int = 0,
+    val cacheRate: Double = 0.0,
+    val requests: Int = 0,
+    val context: Int? = null,
+    val outputRate: Double? = null,
+)
+
 @Serializable
 data class WorkerSnapshot(
     val id: String = "",
@@ -158,10 +170,16 @@ data class WorkerSnapshot(
     val status: String = STATUS_QUEUED,
     val currentActivity: String = "",
     val turn: Int = 0,
+    val contextWindow: Int = 0,
     @Serializable(with = Rfc3339TimestampSerializer::class)
     val createdAt: Long = 0,
     @Serializable(with = Rfc3339TimestampSerializer::class)
     val updatedAt: Long = 0,
+    @Serializable(with = Rfc3339TimestampSerializer::class)
+    val startedAt: Long = 0,
+    @Serializable(with = Rfc3339TimestampSerializer::class)
+    val finishedAt: Long = 0,
+    val usage: WorkerUsage = WorkerUsage(),
     val result: String? = null,
     val error: String? = null,
     val changedPaths: List<String> = emptyList(),

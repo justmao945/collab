@@ -176,10 +176,10 @@ class EncryptedDatabaseTest {
         val passphraseBytes = passphraseFile.readBytes()
         assertFalse(String(passphraseBytes, Charsets.ISO_8859_1).contains("SQLite"))
 
-        // One current encrypted schema is explicit and exported (Room version 6).
+        // One current encrypted schema is explicit and exported (Room version 7).
         app.container.database!!.openHelper.readableDatabase.query("PRAGMA user_version").use { cursor ->
             assertTrue(cursor.moveToFirst())
-            assertEquals(6, cursor.getInt(0))
+            assertEquals(7, cursor.getInt(0))
         }
 
         // Close and reopen with the Keystore-wrapped passphrase; all encrypted data persists.

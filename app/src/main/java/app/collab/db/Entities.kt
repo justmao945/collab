@@ -127,6 +127,10 @@ data class WorkerEntity(
     val changedPathsJson: String,
     val testEvidenceJson: String,
     @ColumnInfo(defaultValue = "0") val listOrdinal: Int = 0,
+    val contextWindow: Int = 0,
+    val startedAt: Long = 0,
+    val finishedAt: Long = 0,
+    val usageJson: String = "{}",
 )
 
 @Entity(tableName = "project_cache")

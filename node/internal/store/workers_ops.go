@@ -9,15 +9,17 @@ import (
 	"collab/node/internal/model"
 )
 
-const updateWorkerSQL = "UPDATE workers SET project_id=?, profile_id=?, profile_revision=?, profile_prompt=?, name=?, model_alias=?, model_name=?, effort=?, brief=?, status=?, current_activity=?, turn=?, updated_at=?, result=?, error=?, changed_paths=?, test_evidence=?, session_id=?, model_provider=?, model_id=? WHERE id=?"
+const updateWorkerSQL = "UPDATE workers SET project_id=?, profile_id=?, profile_revision=?, profile_prompt=?, name=?, model_alias=?, model_name=?, effort=?, brief=?, status=?, current_activity=?, turn=?, updated_at=?, result=?, error=?, changed_paths=?, test_evidence=?, session_id=?, model_provider=?, model_id=?, context_window=?, started_at=?, finished_at=?, usage_json=? WHERE id=?"
 
 // UpdateWorker persists public worker fields and appends worker.updated.
 func (s *Store) UpdateWorker(rec *model.WorkerRecord) (model.Event, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	rec.SyncUsage()
 	model.NormalizeWorker(&rec.Worker)
 	changed, _ := json.Marshal(rec.ChangedPaths)
 	evidence, _ := json.Marshal(rec.TestEvidence)
+	usage, _ := json.Marshal(rec.UsageState)
 	rec.UpdatedAt = nowUTC()
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -28,7 +30,8 @@ func (s *Store) UpdateWorker(rec *model.WorkerRecord) (model.Event, error) {
 		rec.ProjectID, rec.ProfileID, rec.ProfileRevision, rec.ProfilePrompt,
 		rec.Name, rec.ModelAlias, rec.ModelName, rec.Effort, rec.Brief,
 		rec.Status, rec.CurrentActivity, rec.Turn, rec.UpdatedAt, rec.Result, rec.Error,
-		string(changed), string(evidence), rec.SessionID, rec.Provider, rec.ModelID, rec.ID)
+		string(changed), string(evidence), rec.SessionID, rec.Provider, rec.ModelID,
+		rec.ContextWindow, rec.StartedAt, rec.FinishedAt, string(usage), rec.ID)
 	if err != nil {
 		return model.Event{}, err
 	}
@@ -53,13 +56,16 @@ func (s *Store) StartWorker(rec *model.WorkerRecord) (model.Event, bool, error) 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rec.UpdatedAt = nowUTC()
+	if rec.StartedAt == "" {
+		rec.StartedAt = rec.UpdatedAt
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return model.Event{}, false, err
 	}
 	defer tx.Rollback()
-	res, err := tx.Exec(`UPDATE workers SET status='running', current_activity=?, turn=?, error='', updated_at=? WHERE id=? AND status='queued'`,
-		rec.CurrentActivity, rec.Turn, rec.UpdatedAt, rec.ID)
+	res, err := tx.Exec(`UPDATE workers SET status='running', current_activity=?, turn=?, error='', context_window=?, started_at=?, updated_at=? WHERE id=? AND status='queued'`,
+		rec.CurrentActivity, rec.Turn, rec.ContextWindow, rec.StartedAt, rec.UpdatedAt, rec.ID)
 	if err != nil {
 		return model.Event{}, false, err
 	}
@@ -159,7 +165,10 @@ func (s *Store) ReconcileWorkers(t time.Time) ([]model.Worker, error) {
 		rec.Error = "node restarted while worker was active"
 		rec.CurrentActivity = ""
 		rec.UpdatedAt = nowUTCAt(t)
-		if _, err := tx.Exec("UPDATE workers SET status=?, error=?, current_activity='', updated_at=? WHERE id=?", rec.Status, rec.Error, rec.UpdatedAt, rec.ID); err != nil {
+		if rec.StartedAt != "" {
+			rec.FinishedAt = rec.UpdatedAt
+		}
+		if _, err := tx.Exec("UPDATE workers SET status=?, error=?, current_activity='', finished_at=?, updated_at=? WHERE id=?", rec.Status, rec.Error, rec.FinishedAt, rec.UpdatedAt, rec.ID); err != nil {
 			rows.Close()
 			return nil, err
 		}

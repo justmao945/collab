@@ -45,7 +45,7 @@ type Store struct {
 
 // currentSchemaVersion is the exact PRAGMA user_version marker for the current
 // schema. Existing databases without this exact marker are rejected unsupported.
-const currentSchemaVersion = 1
+const currentSchemaVersion = 2
 
 func unsupportedSchema(format string, args ...any) error {
 	return fmt.Errorf("unsupported database schema (start with a fresh dataDir): "+format, args...)
@@ -212,7 +212,11 @@ var schemaStatements = []string{
 			test_evidence TEXT NOT NULL DEFAULT '[]',
 			session_id TEXT NOT NULL,
 			model_provider TEXT NOT NULL DEFAULT '',
-			model_id TEXT NOT NULL DEFAULT ''
+			model_id TEXT NOT NULL DEFAULT '',
+			context_window INTEGER NOT NULL DEFAULT 0,
+			started_at TEXT NOT NULL DEFAULT '',
+			finished_at TEXT NOT NULL DEFAULT '',
+			usage_json TEXT NOT NULL DEFAULT '{}'
 		)`,
 	`CREATE TABLE IF NOT EXISTS events (
 			seq INTEGER PRIMARY KEY,
@@ -292,7 +296,7 @@ var schemaProbes = []string{
 	`SELECT key, value FROM meta LIMIT 0`,
 	`SELECT id, name, token_hash, created_at, last_seen_at, revoked_at FROM devices LIMIT 0`,
 	`SELECT id, slug, name, intended_use, prompt, model_alias, effort, revision, archived, created_at, updated_at FROM profiles LIMIT 0`,
-	`SELECT id, project_id, profile_id, profile_revision, profile_prompt, name, model_alias, model_name, effort, brief, status, current_activity, turn, created_at, updated_at, result, error, changed_paths, test_evidence, session_id, model_provider, model_id FROM workers LIMIT 0`,
+	`SELECT id, project_id, profile_id, profile_revision, profile_prompt, name, model_alias, model_name, effort, brief, status, current_activity, turn, created_at, updated_at, result, error, changed_paths, test_evidence, session_id, model_provider, model_id, context_window, started_at, finished_at, usage_json FROM workers LIMIT 0`,
 	`SELECT seq, epoch, type, worker_id, occurred_at, data FROM events LIMIT 0`,
 	`SELECT request_id, action, request_hash, status_code, response, created_at, completed_at FROM idempotency LIMIT 0`,
 	`SELECT request_id, worker_id, message, accepted_at, applied_at FROM worker_steers LIMIT 0`,

@@ -8,6 +8,7 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Error is a provider-reported or protocol error. Its message is safe to
@@ -78,27 +79,37 @@ type streamCall struct {
 
 // completion accumulates one OpenAI-compatible SSE response.
 type completion struct {
-	content      strings.Builder
-	reasoning    strings.Builder
-	calls        map[int]*streamCall
-	finishReason string
-	usage        Usage
-	onOutput     func()
-	sawOutput    bool
+	content       strings.Builder
+	reasoning     strings.Builder
+	calls         map[int]*streamCall
+	finishReason  string
+	usage         Usage
+	onOutput      func()
+	now           func() time.Time
+	sawOutput     bool
+	firstOutputAt time.Time
+	lastOutputAt  time.Time
 }
 
-func newCompletion(onOutput func()) *completion {
-	return &completion{calls: map[int]*streamCall{}, onOutput: onOutput}
+func newCompletion(onOutput func(), now func() time.Time) *completion {
+	if now == nil {
+		now = time.Now
+	}
+	return &completion{calls: map[int]*streamCall{}, onOutput: onOutput, now: now}
 }
 
 func (c *completion) markOutput() {
-	if c.sawOutput {
-		return
+	at := c.now()
+	if !c.sawOutput {
+		c.sawOutput = true
+		if c.onOutput != nil {
+			c.onOutput()
+		}
 	}
-	c.sawOutput = true
-	if c.onOutput != nil {
-		c.onOutput()
+	if c.firstOutputAt.IsZero() {
+		c.firstOutputAt = at
 	}
+	c.lastOutputAt = at
 }
 
 func (c *completion) push(payload string) (done bool, err error) {
@@ -223,9 +234,16 @@ func (c *completion) result() Result {
 		}
 		msg.ToolCalls = calls
 	}
+	var generationMs int64
+	if !c.firstOutputAt.IsZero() && !c.lastOutputAt.IsZero() {
+		if duration := c.lastOutputAt.Sub(c.firstOutputAt); duration > 0 {
+			generationMs = duration.Milliseconds()
+		}
+	}
 	return Result{
 		Message:      msg,
 		Usage:        c.usage,
+		GenerationMs: generationMs,
 		FinishReason: c.finishReason,
 	}
 }
@@ -278,9 +296,13 @@ func readSSELine(r *bufio.Reader, max int) (string, error) {
 // parseSSE consumes an SSE byte stream and builds the assistant result. It
 // requires a successful stream terminator ([DONE]) or clean EOF after data.
 func parseSSE(r io.Reader, onOutput func()) (Result, error) {
+	return parseSSEWithClock(r, onOutput, time.Now)
+}
+
+func parseSSEWithClock(r io.Reader, onOutput func(), now func() time.Time) (Result, error) {
 	limited := &boundedReader{r: r, remaining: 32 << 20}
 	reader := bufio.NewReaderSize(limited, 32<<10)
-	comp := newCompletion(onOutput)
+	comp := newCompletion(onOutput, now)
 	var data strings.Builder
 	dispatch := func() (bool, error) {
 		if data.Len() == 0 {

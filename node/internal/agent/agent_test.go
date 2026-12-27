@@ -714,3 +714,128 @@ func TestMalformedToolArgumentsFailRoundWithoutExecution(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkerUsageSpeedContextAndTimingPersist(t *testing.T) {
+	var calls int32
+	streamer := streamFunc(func(ctx context.Context, req provider.Request, onOutput func()) (provider.Result, error) {
+		n := atomic.AddInt32(&calls, 1)
+		if n == 1 {
+			result := toolResult("call-1", "read", map[string]any{"path": "missing.txt"}, "tool_calls")
+			result.Usage = provider.Usage{Reported: true, PromptTokens: 100, CompletionTokens: 10, CacheHitTokens: 20}
+			result.GenerationMs = 500
+			return result, nil
+		}
+		result := finalResult("done with metrics", "stop")
+		result.Usage = provider.Usage{Reported: true, PromptTokens: 150, CompletionTokens: 30, CacheHitTokens: 30}
+		result.GenerationMs = 1000
+		return result, nil
+	})
+	env := newAgentEnv(t, streamer, "metrics task", config.DefaultLimits())
+	env.start()
+	done := env.wait(func(w model.Worker) bool { return w.Status == "idle" }, "idle with usage")
+	if done.Usage.Input != 250 || done.Usage.Output != 40 || done.Usage.Cache != 50 ||
+		done.Usage.Requests != 2 || done.Usage.CacheRate != 20 {
+		t.Fatalf("cumulative usage = %+v", done.Usage)
+	}
+	if done.Usage.Context == nil || *done.Usage.Context != 150 {
+		t.Fatalf("latest context = %v, want 150", done.Usage.Context)
+	}
+	if done.Usage.OutputRate == nil {
+		t.Fatal("outputRate is absent after measurable rounds")
+	}
+	if rate := *done.Usage.OutputRate; rate < 26.66 || rate > 26.67 {
+		t.Fatalf("outputRate = %v, want (10+30)/(1.5s) = 26.666...", rate)
+	}
+	if done.ContextWindow != 1_000_000 {
+		t.Fatalf("contextWindow = %d", done.ContextWindow)
+	}
+	if done.StartedAt == "" || done.FinishedAt == "" {
+		t.Fatalf("timing = started %q finished %q", done.StartedAt, done.FinishedAt)
+	}
+	started, err := time.Parse(time.RFC3339Nano, done.StartedAt)
+	if err != nil {
+		t.Fatalf("startedAt = %q: %v", done.StartedAt, err)
+	}
+	finished, err := time.Parse(time.RFC3339Nano, done.FinishedAt)
+	if err != nil {
+		t.Fatalf("finishedAt = %q: %v", done.FinishedAt, err)
+	}
+	if finished.Before(started) {
+		t.Fatalf("finishedAt %v before startedAt %v", finished, started)
+	}
+	stored, err := env.st.GetWorker(done.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.UsageState.Requests != 2 || stored.UsageState.GenerationMs != 1500 ||
+		stored.UsageState.MeasuredTokens != 40 || stored.ContextWindow != 1_000_000 {
+		t.Fatalf("persisted usage state = %+v", stored.UsageState)
+	}
+	env.mu.Lock()
+	events := append([]model.Event(nil), env.events...)
+	env.mu.Unlock()
+	var sawUsageUpdate bool
+	for _, ev := range events {
+		if ev.Type != "worker.updated" {
+			continue
+		}
+		var worker model.Worker
+		if err := json.Unmarshal(ev.Data, &worker); err != nil {
+			t.Fatal(err)
+		}
+		if worker.Usage.Requests == 2 && worker.ContextWindow == 1_000_000 {
+			sawUsageUpdate = true
+		}
+	}
+	if !sawUsageUpdate {
+		t.Fatal("no worker.updated event carried the final usage snapshot")
+	}
+}
+
+func TestWorkerUsageOmittedStaysUnavailable(t *testing.T) {
+	streamer := streamFunc(func(ctx context.Context, req provider.Request, onOutput func()) (provider.Result, error) {
+		result := finalResult("no usage", "stop")
+		result.Usage = provider.Usage{}
+		result.GenerationMs = 1500
+		return result, nil
+	})
+	env := newAgentEnv(t, streamer, "omitted usage", config.DefaultLimits())
+	env.start()
+	done := env.wait(func(w model.Worker) bool { return w.Status == "idle" }, "idle without usage")
+	if done.Usage.Requests != 0 || done.Usage.Input != 0 || done.Usage.Output != 0 ||
+		done.Usage.Cache != 0 || done.Usage.Context != nil || done.Usage.OutputRate != nil {
+		t.Fatalf("usage should stay unavailable: %+v", done.Usage)
+	}
+	if done.ContextWindow != 1_000_000 || done.StartedAt == "" || done.FinishedAt == "" {
+		t.Fatalf("non-usage metrics should still be real: %+v", done)
+	}
+}
+
+func TestWorkerOutputRateIgnoresRoundsWithoutMeasurableTiming(t *testing.T) {
+	var calls int32
+	streamer := streamFunc(func(ctx context.Context, req provider.Request, onOutput func()) (provider.Result, error) {
+		n := atomic.AddInt32(&calls, 1)
+		if n == 1 {
+			result := toolResult("call-1", "read", map[string]any{"path": "missing.txt"}, "tool_calls")
+			result.Usage = provider.Usage{Reported: true, PromptTokens: 80, CompletionTokens: 10}
+			result.GenerationMs = 0
+			return result, nil
+		}
+		result := finalResult("timed", "stop")
+		result.Usage = provider.Usage{Reported: true, PromptTokens: 100, CompletionTokens: 10}
+		result.GenerationMs = 500
+		return result, nil
+	})
+	env := newAgentEnv(t, streamer, "unmeasurable first round", config.DefaultLimits())
+	env.start()
+	done := env.wait(func(w model.Worker) bool { return w.Status == "idle" }, "idle with partial timing")
+	if done.Usage.Requests != 2 || done.Usage.Input != 180 || done.Usage.Output != 20 {
+		t.Fatalf("totals = %+v", done.Usage)
+	}
+	if done.Usage.Context == nil || *done.Usage.Context != 100 {
+		t.Fatalf("context = %v, want 100", done.Usage.Context)
+	}
+	if done.Usage.OutputRate == nil || *done.Usage.OutputRate != 20 {
+		t.Fatalf("outputRate = %v, want only the measurable round's 10/0.5s = 20", done.Usage.OutputRate)
+	}
+}

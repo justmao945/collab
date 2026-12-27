@@ -2,8 +2,10 @@ package app.collab.net
 
 import app.collab.data.NodeCacheStore
 import app.collab.data.SyncCursor
-import app.collab.model.PairedNode
 import app.collab.model.NodeEvent
+import app.collab.model.NodeIdentity
+import app.collab.model.PairedNode
+import app.collab.model.RemoteNodeCachePolicy
 import app.collab.model.WorkerSnapshot
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
@@ -25,14 +27,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
-
-data class SyncStatus(
-    val syncing: Boolean = false,
-    val connected: Boolean = false,
-    val usingWebSocket: Boolean = false,
-    val lastSyncedAt: Long = 0,
-    val lastError: String? = null,
-)
 
 /**
  * Keeps the encrypted Agent Node snapshots and event cursor up to date.
@@ -207,14 +201,15 @@ class NodeSyncController(
         parsed: ParsedSyncPayload,
         connection: NodeConnection,
     ): Boolean {
+        if (!ownsCaches(connection)) return true
         return when (parsed) {
             is ParsedSyncPayload.Snapshot -> {
-                applySnapshotLocked(parsed.snapshot)
+                applySnapshotLocked(parsed.snapshot, connection)
                 false
             }
 
             is ParsedSyncPayload.Combined -> {
-                applySnapshotLocked(parsed.snapshot)
+                applySnapshotLocked(parsed.snapshot, connection)
                 applyEventsLocked(parsed.events, connection, allowResync = true)
             }
 
@@ -263,17 +258,16 @@ class NodeSyncController(
         connection: NodeConnection,
         allowResync: Boolean,
     ): Boolean {
+        if (!ownsCaches(connection)) return true
+        val identity = identityOf(connection)
         for (event in events) {
             when (val result = reducer.applyEvent(event)) {
                 is ApplySyncResult.EventApplied -> {
                     val worker = result.workerChanged
-                    if (worker != null) {
-                        cache.upsertWorker(worker)
-                    }
+                    if (worker != null && !cache.upsertWorkerOwnedBy(identity, worker)) return true
                     val state = result.state
-                    cache.saveSyncCursor(
-                        SyncCursor(epoch = state.epoch, lastSeq = state.lastSeq, headSeq = state.headSeq),
-                    )
+                    val cursor = SyncCursor(epoch = state.epoch, lastSeq = state.lastSeq, headSeq = state.headSeq)
+                    if (!cache.saveSyncCursorOwnedBy(identity, cursor)) return true
                     if (result.needsRefresh) {
                         refreshCachedListsLocked(connection)
                     }
@@ -299,15 +293,14 @@ class NodeSyncController(
         return false
     }
 
-    private suspend fun applySnapshotLocked(snapshot: SyncSnapshot) {
-        val state = reducer.applySnapshot(snapshot).state
-        cache.replaceSnapshot(
-            projects = state.projects,
-            models = state.models,
-            profiles = state.profiles,
-            workers = state.workers,
-            cursor = SyncCursor(epoch = state.epoch, lastSeq = state.lastSeq, headSeq = state.headSeq),
+    private suspend fun applySnapshotLocked(snapshot: SyncSnapshot, connection: NodeConnection): Boolean {
+        val cursor = SyncCursor(epoch = snapshot.epoch, lastSeq = snapshot.headSeq, headSeq = snapshot.headSeq)
+        val stored = cache.replaceSnapshotOwnedBy(
+            identityOf(connection), snapshot.projects.orEmpty(), snapshot.models.orEmpty(),
+            snapshot.profiles.orEmpty(), snapshot.workers.orEmpty(), cursor,
         )
+        if (!stored) return false
+        reducer.applySnapshot(snapshot)
         _status.update {
             it.copy(
                 syncing = false,
@@ -316,10 +309,11 @@ class NodeSyncController(
                 lastError = null,
             )
         }
+        return true
     }
 
     private suspend fun resetAndRefreshLocked(connection: NodeConnection) {
-        cache.clearNodeCaches()
+        if (!cache.clearNodeCachesOwnedBy(identityOf(connection))) return
         reducer.reset()
         refreshAllLocked(connection)
     }
@@ -330,11 +324,11 @@ class NodeSyncController(
             val payload = gateway.getEvents(connection, afterSeq = 0, epoch = null, limit = 200)
             when (val parsed = SyncPayloadParser.parse(payload)) {
                 is ParsedSyncPayload.Snapshot -> {
-                    applySnapshotLocked(parsed.snapshot)
+                    applySnapshotLocked(parsed.snapshot, connection)
                 }
 
                 is ParsedSyncPayload.Combined -> {
-                    applySnapshotLocked(parsed.snapshot)
+                    applySnapshotLocked(parsed.snapshot, connection)
                     applyEventsLocked(parsed.events, connection, allowResync = false)
                     if (reducer.state.epoch != parsed.snapshot.epoch) {
                         if (retriesLeft > 0) refreshAllLocked(connection, retriesLeft - 1)
@@ -343,7 +337,7 @@ class NodeSyncController(
 
                 is ParsedSyncPayload.Events -> {
                     if (parsed.reset && retriesLeft > 0) {
-                        cache.clearNodeCaches()
+                        if (!cache.clearNodeCachesOwnedBy(identityOf(connection))) return
                         reducer.reset()
                         refreshAllLocked(connection, retriesLeft - 1)
                         return
@@ -398,14 +392,7 @@ class NodeSyncController(
         val profiles = gateway.getProfiles(connection)
         val workers = gateway.getWorkers(connection)
         applySnapshotLocked(
-            SyncSnapshot(
-                epoch = epoch,
-                headSeq = headSeq,
-                projects = projects,
-                models = models,
-                profiles = profiles,
-                workers = workers,
-            ),
+            SyncSnapshot(epoch, headSeq, projects, models, profiles, workers), connection,
         )
     }
 
@@ -422,18 +409,17 @@ class NodeSyncController(
             // GET /v1/workers is authoritative immutable creation order; preserve it.
             workers = workers,
         )
-        reducer.reset(state)
-        cache.replaceSnapshot(
-            projects = projects,
-            models = models,
-            profiles = profiles,
-            workers = state.workers,
-            cursor = SyncCursor(
-                epoch = state.epoch ?: cursor.epoch,
-                lastSeq = state.lastSeq.coerceAtLeast(cursor.lastSeq),
-                headSeq = state.headSeq.coerceAtLeast(cursor.headSeq),
-            ),
+        val syncCursor = SyncCursor(
+            epoch = state.epoch ?: cursor.epoch,
+            lastSeq = state.lastSeq.coerceAtLeast(cursor.lastSeq),
+            headSeq = state.headSeq.coerceAtLeast(cursor.headSeq),
         )
+        val stored = cache.replaceSnapshotOwnedBy(
+            identityOf(connection), projects, models, profiles, state.workers, syncCursor,
+        )
+        if (stored) {
+            reducer.reset(state)
+        }
     }
 
     private suspend fun pollEventsLocked(connection: NodeConnection): Boolean {
@@ -447,12 +433,12 @@ class NodeSyncController(
         val parsed = SyncPayloadParser.parse(payload)
         return when (parsed) {
             is ParsedSyncPayload.Snapshot -> {
-                applySnapshotLocked(parsed.snapshot)
+                applySnapshotLocked(parsed.snapshot, connection)
                 false
             }
 
             is ParsedSyncPayload.Combined -> {
-                applySnapshotLocked(parsed.snapshot)
+                applySnapshotLocked(parsed.snapshot, connection)
                 applyEventsLocked(parsed.events, connection, allowResync = true)
             }
 
@@ -484,6 +470,12 @@ class NodeSyncController(
             is ParsedSyncPayload.Ready -> false
         }
     }
+
+    private suspend fun ownsCaches(connection: NodeConnection): Boolean =
+        RemoteNodeCachePolicy.ownsCache(cache.getPaired(), connection.origin, connection.deviceId)
+
+    private fun identityOf(connection: NodeConnection): NodeIdentity =
+        NodeIdentity(origin = connection.origin, deviceId = connection.deviceId)
 
     private fun closeSocket() {
         val socket = currentSocket

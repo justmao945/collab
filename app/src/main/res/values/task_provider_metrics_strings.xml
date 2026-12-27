@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="worker_metric_context">Context</string>
+    <string name="worker_metric_elapsed">Elapsed</string>
+    <string name="worker_metric_speed">Speed</string>
+    <string name="worker_metric_tokens_in_out">Tokens in / out</string>
+    <string name="worker_metric_cache_hit">Cache hit</string>
+    <string name="worker_metric_requests">Requests</string>
+    <string name="worker_metric_web_requests">Web requests</string>
+    <string name="worker_metric_cost">Cost</string>
+    <string name="provider_usage_title">Usage limits</string>
+    <string name="provider_plan_usage_title">Plan quota</string>
+    <string name="provider_usage_loading">Loading…</string>
+    <string name="provider_usage_empty">Save an API key to see usage limits</string>
+    <string name="provider_plan_usage_empty">Save a plan API key to see it</string>
+    <string name="provider_usage_error_retry">Could not load. Tap to retry</string>
+    <string name="provider_usage_refresh">Refresh usage</string>
+    <string name="provider_usage_limit_rolling">5 hours</string>
+    <string name="provider_usage_limit_weekly">7 days</string>
+    <string name="provider_usage_limit_monthly">Monthly</string>
+    <string name="provider_usage_limit_reached">Limit reached</string>
+    <string name="provider_usage_rate_limited">Rate limited</string>
+    <string name="provider_usage_reset">Resets %1$s</string>
+    <string name="provider_usage_reset_unavailable">Reset time unavailable</string>
+    <string name="provider_usage_no_limits">The provider reported no usage limits</string>
+    <string name="provider_usage_hint">From the provider, for reference</string>
+    <string name="provider_plan_usage_hint">Plan quota from the provider, for reference</string>
+</resources>

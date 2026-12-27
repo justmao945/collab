@@ -90,6 +90,10 @@ class LocalizationUiTest {
             composeRule.onAllNodesWithTag("settings_screen").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithText("智能体节点").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_agent").performClick()
+        waitForTag("settings_agents_screen")
+        composeRule.onNodeWithText("聊天").assertIsDisplayed()
+        composeRule.onNodeWithText("从智能体节点同步").assertIsDisplayed()
     }
 
     @Test

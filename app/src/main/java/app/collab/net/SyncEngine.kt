@@ -24,6 +24,14 @@ import kotlinx.serialization.json.put
 
 class SyncFormatException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
+data class SyncStatus(
+    val syncing: Boolean = false,
+    val connected: Boolean = false,
+    val usingWebSocket: Boolean = false,
+    val lastSyncedAt: Long = 0,
+    val lastError: String? = null,
+)
+
 data class SyncSnapshot(
     val epoch: String,
     val headSeq: Long,

@@ -35,6 +35,8 @@ import app.collab.net.NodeConnection
 import app.collab.net.NodeException
 import app.collab.net.NodeGateway
 import app.collab.net.NodeTransportException
+import app.collab.provider.ProviderUsage
+import app.collab.provider.ProviderUsageLimit
 import java.util.Collections
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -130,6 +132,16 @@ object CollabTestSupport {
 class FakeUiKimiGateway(
     private val scripted: MutableList<ModelCompletion> = Collections.synchronizedList(mutableListOf()),
 ) : DirectorGateway {
+    val providerUsageCalls: MutableList<Pair<String, String>> =
+        Collections.synchronizedList(mutableListOf())
+
+    @Volatile
+    var providerUsageResponder: (String, String) -> ProviderUsage = { _, _ ->
+        ProviderUsage(
+            listOf(ProviderUsageLimit("rolling", "ok", 25.0, "2026-12-27T10:00:00Z")),
+        )
+    }
+
     fun enqueue(completion: ModelCompletion) {
         scripted += completion
     }
@@ -171,6 +183,11 @@ class FakeUiKimiGateway(
         """{"content":""}"""
 
     override suspend fun testApiKey(providerId: String, apiKey: String, sessionId: String) = Unit
+
+    override suspend fun providerUsage(providerId: String, apiKey: String): ProviderUsage {
+        providerUsageCalls += providerId to apiKey
+        return providerUsageResponder(providerId, apiKey)
+    }
 }
 
 class FakeUiNodeGateway : NodeGateway {

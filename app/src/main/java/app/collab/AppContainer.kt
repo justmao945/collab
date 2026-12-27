@@ -42,6 +42,7 @@ import app.collab.net.NodeGateway
 import app.collab.net.NodeSyncController
 import app.collab.provider.ModelCatalog
 import app.collab.provider.ProviderCatalog
+import app.collab.provider.ProviderUsage
 import app.collab.session.DirectorForegroundService
 import app.collab.storage.AndroidKeystoreCipher
 import app.collab.storage.DbPassphraseStore
@@ -385,6 +386,15 @@ class AppContainer(private val app: Application) {
         providerId: String = ModelCatalog.DEFAULT_PROVIDER_ID,
     ): Result<Unit> = runSuspending {
         requireStores().settings.clearApiKey(ProviderCatalog.require(providerId).id)
+    }
+
+    suspend fun fetchProviderUsage(
+        providerId: String,
+    ): Result<ProviderUsage> = runSuspending {
+        val provider = ProviderCatalog.require(providerId)
+        val key = requireStores().settings.readApiKey(provider.id)?.trim().orEmpty()
+        if (key.isEmpty()) throw ClientError("missing_api_key", "No API key saved.")
+        directorGateway.providerUsage(provider.id, key)
     }
 
     suspend fun testApiKey(

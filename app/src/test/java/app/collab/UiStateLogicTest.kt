@@ -82,6 +82,21 @@ class UiStateLogicTest {
     }
 
     @Test
+    fun historyPaginationUsesCraftFiveRecordPagesAndClampsOutOfRangePages() {
+        val history = (1..12).map { index ->
+            WorkerSnapshot(id = "w$index", status = "idle", createdAt = index.toLong())
+        }
+        assertEquals(3, UiLogic.historyPageCount(history))
+        assertEquals(listOf("w1", "w2", "w3", "w4", "w5"), UiLogic.historyPage(history, 1).map { it.id })
+        assertEquals(listOf("w6", "w7", "w8", "w9", "w10"), UiLogic.historyPage(history, 2).map { it.id })
+        assertEquals(listOf("w11", "w12"), UiLogic.historyPage(history, 3).map { it.id })
+        assertEquals(listOf("w1", "w2", "w3", "w4", "w5"), UiLogic.historyPage(history, 0).map { it.id })
+        assertEquals(listOf("w11", "w12"), UiLogic.historyPage(history, 99).map { it.id })
+        assertEquals(1, UiLogic.historyPageCount(emptyList()))
+        assertEquals(emptyList<WorkerSnapshot>(), UiLogic.historyPage(emptyList(), 1))
+    }
+
+    @Test
     fun profilesFilterArchivedAndModelEffortDisplayIncludesBoth() {
         val profiles = listOf(
             ChildProfile(id = "z", name = "zeta", modelAlias = "kimi", effort = "high"),
@@ -112,8 +127,12 @@ class UiStateLogicTest {
             AppRoute.Tasks,
             AppRoute.WorkerDetail("w1"),
             AppRoute.Settings,
+            AppRoute.Agents,
             AppRoute.LargeModels,
+            AppRoute.ProviderDetail("kimi-code"),
+            AppRoute.ProviderDetail("opencode-go"),
             AppRoute.Agent,
+            AppRoute.AgentModel,
             AppRoute.ChildAgents,
             AppRoute.ChildProfileEdit(null),
             AppRoute.ChildProfileEdit("p1"),
@@ -137,9 +156,12 @@ class UiStateLogicTest {
         assertEquals(AppRoute.Chat, RouteCodec.parent(AppRoute.Tasks))
         assertEquals(AppRoute.Tasks, RouteCodec.parent(AppRoute.WorkerDetail("w1")))
         assertEquals(AppRoute.Chat, RouteCodec.parent(AppRoute.Settings))
+        assertEquals(AppRoute.Settings, RouteCodec.parent(AppRoute.Agents))
         assertEquals(AppRoute.Settings, RouteCodec.parent(AppRoute.LargeModels))
-        assertEquals(AppRoute.Settings, RouteCodec.parent(AppRoute.Agent))
-        assertEquals(AppRoute.Agent, RouteCodec.parent(AppRoute.ChildAgents))
+        assertEquals(AppRoute.LargeModels, RouteCodec.parent(AppRoute.ProviderDetail("kimi-code")))
+        assertEquals(AppRoute.Agents, RouteCodec.parent(AppRoute.Agent))
+        assertEquals(AppRoute.Agent, RouteCodec.parent(AppRoute.AgentModel))
+        assertEquals(AppRoute.Agents, RouteCodec.parent(AppRoute.ChildAgents))
         assertEquals(AppRoute.ChildAgents, RouteCodec.parent(AppRoute.ChildProfileEdit(null)))
         assertEquals(AppRoute.Settings, RouteCodec.parent(AppRoute.Node))
         assertEquals(AppRoute.Node, RouteCodec.parent(AppRoute.NodeProjects))

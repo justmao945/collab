@@ -16,6 +16,7 @@ import (
 	"collab/node/internal/config"
 	"collab/node/internal/idgen"
 	"collab/node/internal/model"
+	"collab/node/internal/provider"
 	"collab/node/internal/store"
 )
 
@@ -281,6 +282,10 @@ func (s *Node) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	workerID := idgen.UUID()
+	contextWindow := 0
+	if spec, ok := provider.Lookup(mc.Provider, mc.ModelID); ok {
+		contextWindow = spec.ContextWindow
+	}
 	rec := model.WorkerRecord{
 		Worker: model.Worker{
 			ID:              workerID,
@@ -297,6 +302,7 @@ func (s *Node) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 			Turn:            0,
 			CreatedAt:       now,
 			UpdatedAt:       now,
+			ContextWindow:   contextWindow,
 			Result:          "",
 			Error:           "",
 			ChangedPaths:    []string{},
