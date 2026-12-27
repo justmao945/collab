@@ -20,6 +20,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.collab.db.TimelineMessageEntity
 import app.collab.model.AgentSettings
 import app.collab.model.NodeAgent
+import app.collab.model.NodeAgentDetail
+import app.collab.model.NodeAgentTool
 import app.collab.model.ProjectInfo
 import app.collab.model.WorkerCounts
 import app.collab.model.WorkerSummary
@@ -57,8 +59,8 @@ class ScreenshotFixtureTest {
     )
     private val agents = listOf(
         NodeAgent(
-            id = "p-builder",
-            name = "Builder",
+            id = "task",
+            name = "Task",
             description = "Implementation and UI polish",
             provider = "kimi",
             modelAlias = "k3.1-pro",
@@ -67,16 +69,24 @@ class ScreenshotFixtureTest {
             effort = "high",
             revision = 3,
         ),
-        NodeAgent(
-            id = "p-research",
-            name = "Researcher",
-            description = "Research and synthesis",
-            provider = "opencode-go",
-            modelAlias = "deepseek-v4.1-flash",
-            modelName = "DeepSeek V4.1 Flash",
-            modelId = "deepseek-v4.1-flash",
-            effort = "low",
-            revision = 2,
+    )
+    private val agentDetails = mapOf(
+        "task" to NodeAgentDetail(
+            id = "task",
+            name = "Task",
+            description = "Implementation and UI polish",
+            provider = "kimi",
+            modelAlias = "k3.1-pro",
+            modelName = "Kimi K3.1 Pro",
+            modelId = "k3.1-pro",
+            effort = "high",
+            revision = 3,
+            contextWindow = 1_048_576,
+            prompt = "Built-in read-only child agent prompt.",
+            tools = listOf(
+                NodeAgentTool("read", "Read a file"),
+                NodeAgentTool("bash", "Run a command"),
+            ),
         ),
     )
     private val workers = listOf(
@@ -222,10 +232,22 @@ class ScreenshotFixtureTest {
         waitForTag("settings_agents_screen")
         composeRule.onNodeWithTag("agent_row_children").performClick()
         waitForTag("settings_child_agents_screen")
-        waitForText("Builder")
+        waitForText("Task")
         capture("09b-child-agents-light")
+        composeRule.onNodeWithTag("child_agent_row_task").performClick()
+        waitForTag("settings_child_agent_detail_screen")
+        waitForTag("child_agent_detail_summary")
+        capture("09c-child-agent-detail-light")
+        back()
+        waitForTag("settings_child_agents_screen")
         back()
         waitForTag("settings_agents_screen")
+        back()
+        waitForTag("settings_screen")
+
+        composeRule.onNodeWithTag("settings_wallpaper").performClick()
+        waitForTag("settings_wallpaper_screen")
+        capture("09d-wallpaper-light")
         back()
         waitForTag("settings_screen")
 
@@ -329,6 +351,7 @@ class ScreenshotFixtureTest {
         val gateway = FakeUiNodeGateway().apply {
             this.projects = this@ScreenshotFixtureTest.projects
             this.agents = this@ScreenshotFixtureTest.agents
+            this.agentDetails = this@ScreenshotFixtureTest.agentDetails
             this.workers = this@ScreenshotFixtureTest.workers
         }
         assertTrue(runBlocking { app.container.resetForTests(gateway, FakeUiKimiGateway()) })

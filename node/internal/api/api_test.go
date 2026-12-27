@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"collab/node/internal/store"
+	"collab/node/internal/tools"
 )
 
 func TestHealthPairCatalogsNodeAndRemovedRoutes(t *testing.T) {
@@ -86,29 +87,78 @@ func TestHealthPairCatalogsNodeAndRemovedRoutes(t *testing.T) {
 	ar := decodeBody[struct {
 		Agents []map[string]any `json:"agents"`
 	}](t, raw)
-	if len(ar.Agents) != 2 {
+	if len(ar.Agents) != 1 {
 		t.Fatalf("agents = %v", ar.Agents)
 	}
-	byID := map[string]map[string]any{}
 	for _, a := range ar.Agents {
-		byID[a["id"].(string)] = a
-		if len(a) != 9 {
-			t.Fatalf("agent fields leaked/unexpected: %v", a)
+		if a["id"] != "task" || len(a) != 9 {
+			t.Fatalf("agent list fields = %v", a)
 		}
 	}
-	task := byID["task"]
+	task := ar.Agents[0]
 	if task["description"] != "General coding, debugging, refactoring, tests, and docs" ||
 		task["provider"] != "opencode-go" || task["modelAlias"] != "deepseek-v4.1-flash" ||
 		task["modelName"] != "DeepSeek V4.1 Flash" || task["modelId"] != "deepseek-v4.1-flash" ||
 		task["effort"] != "max" || task["revision"] != float64(1) {
 		t.Fatalf("task agent = %v", task)
 	}
-	designer := byID["designer"]
-	if designer["description"] != "UI/UX, visual and interaction design and implementation" ||
-		designer["provider"] != "kimi-code" || designer["modelAlias"] != "k3.1-pro" ||
-		designer["modelName"] != "Kimi K3.1 Pro" || designer["modelId"] != "k3.1-pro" ||
-		designer["effort"] != "max" || designer["revision"] != float64(1) {
-		t.Fatalf("designer agent = %v", designer)
+	if _, ok := task["prompt"]; ok {
+		t.Fatalf("agent list exposed prompt: %v", task)
+	}
+
+	status, raw = env.do(http.MethodGet, "/v1/agents/task", nil, env.token)
+	if status != 200 {
+		t.Fatalf("agent detail status=%d body=%s", status, raw)
+	}
+	detail := decodeBody[map[string]any](t, raw)
+	detailKeys := map[string]bool{
+		"id": true, "name": true, "description": true, "provider": true,
+		"modelAlias": true, "modelName": true, "modelId": true, "effort": true,
+		"revision": true, "contextWindow": true, "prompt": true, "tools": true,
+	}
+	if len(detail) != len(detailKeys) {
+		t.Fatalf("agent detail fields = %v", detail)
+	}
+	for k := range detailKeys {
+		if _, ok := detail[k]; !ok {
+			t.Fatalf("agent detail missing %q: %v", k, detail)
+		}
+	}
+	if detail["id"] != "task" || detail["name"] != "General Worker" ||
+		detail["description"] != "General coding, debugging, refactoring, tests, and docs" ||
+		detail["provider"] != "opencode-go" || detail["modelAlias"] != "deepseek-v4.1-flash" ||
+		detail["modelName"] != "DeepSeek V4.1 Flash" || detail["modelId"] != "deepseek-v4.1-flash" ||
+		detail["effort"] != "max" || detail["revision"] != float64(1) ||
+		detail["contextWindow"] != float64(1000000) ||
+		detail["prompt"] != "You are a general-purpose coding worker. Follow the user's requested scope exactly. Inspect the relevant files and current project state before editing. Implement root-cause fixes rather than symptoms. Keep changes small, coherent, and maintainable. Run focused verification for the changes and report exact changes, commands run, and results. Do not commit or push unless the user explicitly requests it. Never expose secrets, credentials, or private data." {
+		t.Fatalf("agent detail = %v", detail)
+	}
+	if strings.Contains(string(raw), "fake-opencode-secret-key") || strings.Contains(string(raw), "fake-kimi-secret-key") {
+		t.Fatalf("agent detail leaked provider key: %s", raw)
+	}
+	defs := tools.Definitions()
+	toolList, ok := detail["tools"].([]any)
+	if !ok || len(toolList) != len(defs) {
+		t.Fatalf("agent tools = %v", detail["tools"])
+	}
+	for i, def := range defs {
+		tool, ok := toolList[i].(map[string]any)
+		if !ok || len(tool) != 2 || tool["name"] != def.Function.Name || tool["description"] != def.Function.Description {
+			t.Fatalf("agent tool %d = %v, want %s", i, toolList[i], def.Function.Name)
+		}
+	}
+	for _, path := range []string{"/v1/agents/designer", "/v1/agents/missing", "/v1/agents/", "/v1/agents/task/extra"} {
+		if status, raw := env.do(http.MethodGet, path, nil, env.token); status != 404 {
+			t.Fatalf("GET %s status=%d body=%s", path, status, raw)
+		}
+	}
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
+		if status, raw := env.do(method, "/v1/agents/task", map[string]any{}, env.token); status != 405 {
+			t.Fatalf("%s /v1/agents/task status=%d body=%s", method, status, raw)
+		}
+	}
+	if status, _ := env.do(http.MethodGet, "/v1/agents/task", nil, ""); status != 401 {
+		t.Fatalf("unauthenticated agent detail status = %d", status)
 	}
 
 	status, raw = env.do(http.MethodGet, "/v1/providers", nil, env.token)

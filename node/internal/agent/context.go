@@ -30,10 +30,13 @@ type modelContext struct {
 	LastPromptTokens int
 }
 
-func newModelContext(profilePrompt, brief string) *modelContext {
+func newModelContext(profilePrompt, brief, projectInstructions string) *modelContext {
 	system := baseSystemPrompt
 	if strings.TrimSpace(profilePrompt) != "" {
 		system += "\n\n## Worker profile prompt\n\n" + profilePrompt
+	}
+	if strings.TrimSpace(projectInstructions) != "" {
+		system += "\n\n" + projectInstructions
 	}
 	return &modelContext{Messages: []provider.Message{
 		{Role: "system", Content: system},

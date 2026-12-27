@@ -155,6 +155,8 @@ internal fun AgentListCard(
     notReadyLabel: String = stringResource(R.string.provider_api_key_missing_state),
     statusText: String? = null,
     neutralStatus: Boolean = false,
+    hintMaxLines: Int = 1,
+    metaMaxLines: Int = 2,
 ) {
     QuietCard(modifier = modifier) {
         Row(
@@ -209,7 +211,7 @@ internal fun AgentListCard(
                             lineHeight = 15.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f, fill = false),
-                            maxLines = 1,
+                            maxLines = hintMaxLines,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -235,7 +237,7 @@ internal fun AgentListCard(
                         lineHeight = 16.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
-                        maxLines = 2,
+                        maxLines = metaMaxLines,
                         overflow = TextOverflow.Ellipsis,
                     )
                     CollabStatusPill(
@@ -271,9 +273,10 @@ internal val directorToolSpecs: List<Pair<String, Int>> = listOf(
     "fetch" to R.string.agent_tool_fetch,
     "project_list" to R.string.agent_tool_project_list,
     "project_read" to R.string.agent_tool_project_read,
-    "worker_profile_list" to R.string.agent_tool_worker_profile_list,
-    "delegate_task" to R.string.agent_tool_delegate_task,
+    "agent_list" to R.string.agent_tool_agent_list,
+    "task" to R.string.agent_tool_task,
     "task_status" to R.string.agent_tool_task_status,
+    "task_wait" to R.string.agent_tool_task_wait,
     "task_steer" to R.string.agent_tool_task_steer,
     "task_cancel" to R.string.agent_tool_task_cancel,
 )
@@ -291,61 +294,37 @@ internal fun AgentAutoSaveRow(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (state != AgentSaveState.ERROR) return
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 24.dp)
-            .testTag("agent_autosave"),
+            .testTag("agent_autosave_error"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        when (state) {
-            AgentSaveState.SAVING -> AutoSaveText(stringResource(R.string.agent_saving))
-            AgentSaveState.SAVED -> {
-                Text(
-                    text = "✓",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                AutoSaveText(stringResource(R.string.agent_saved_inline))
-            }
-            AgentSaveState.ERROR -> {
-                Text(
-                    text = stringResource(R.string.agent_save_failed),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontSize = 11.5.sp,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(
-                    onClick = onRetry,
-                    modifier = Modifier
-                        .heightIn(min = 44.dp)
-                        .testTag("agent_autosave_retry"),
-                    contentPadding = PaddingValues(horizontal = 6.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.agent_retry),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            }
-            AgentSaveState.IDLE -> AutoSaveText(stringResource(R.string.agent_auto_save))
+        Text(
+            text = stringResource(R.string.agent_save_failed),
+            style = MaterialTheme.typography.bodySmall,
+            fontSize = 11.5.sp,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(
+            onClick = onRetry,
+            modifier = Modifier
+                .heightIn(min = 44.dp)
+                .testTag("agent_autosave_retry"),
+            contentPadding = PaddingValues(horizontal = 6.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.agent_retry),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold,
+            )
         }
     }
-}
-
-@Composable
-private fun AutoSaveText(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.bodySmall,
-        fontSize = 11.5.sp,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 4.dp),
-    )
 }
 
 @Composable

@@ -17,6 +17,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -115,23 +116,30 @@ fun CraftFunctionIcon(
     }
 }
 
+/** Craft AppsGlyph: four outlined rounded tiles in a 24-unit viewBox. */
 @Composable
-fun FunctionGridGlyph(
+fun AppsGlyph(
     modifier: Modifier = Modifier,
     size: Dp = 20.dp,
     color: Color = Color.White,
 ) {
     Canvas(modifier = modifier.size(size)) {
-        val dot = this.size.width * 0.28f
-        val gap = this.size.width * 0.16f
-        val start = (this.size.width - dot * 2 - gap) / 2f
+        val unit = this.size.minDimension / 24f
+        val stroke = Stroke(
+            width = 2.2f * unit,
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round,
+        )
+        val tile = 7f * unit
+        val radius = CornerRadius(2f * unit, 2f * unit)
         for (row in 0 until 2) {
             for (col in 0 until 2) {
                 drawRoundRect(
                     color = color,
-                    topLeft = Offset(start + col * (dot + gap), start + row * (dot + gap)),
-                    size = Size(dot, dot),
-                    cornerRadius = CornerRadius(dot * 0.3f, dot * 0.3f),
+                    topLeft = Offset((3f + col * 11f) * unit, (3f + row * 11f) * unit),
+                    size = Size(tile, tile),
+                    cornerRadius = radius,
+                    style = stroke,
                 )
             }
         }

@@ -2,9 +2,13 @@ package app.collab.data
 
 import app.collab.FakeSettingsDao
 import app.collab.db.SettingEntity
+import app.collab.director.DirectorPrompt
+import app.collab.director.directorToolSpecs
 import app.collab.model.AgentSettings
 import app.collab.model.DEFAULT_AGENT_PROMPT
 import app.collab.model.DEFAULT_EFFORT
+import app.collab.model.ToolSpec
+import kotlinx.serialization.json.JsonObject
 import app.collab.provider.ProviderCatalog
 import app.collab.storage.JvmAesGcmCipher
 import app.collab.storage.SecretBox
@@ -24,10 +28,9 @@ class SettingsPromptTest {
     )
 
     @Test
-    fun builtInPromptDeclaresExplorationDelegationPolicy() {
+    fun builtInBehaviorPromptDeclaresDelegationSafetyAndOwnershipPolicy() {
         val prompt = DEFAULT_AGENT_PROMPT
         // Delegation is the default for substantial implementation and broad exploration.
-        assertTrue(prompt.contains("delegate_task"))
         assertTrue(prompt.contains("substantial implementation"))
         assertTrue(prompt.contains("multi-file"))
         assertTrue(prompt.contains("architecture"))
@@ -35,7 +38,6 @@ class SettingsPromptTest {
         assertTrue(prompt.contains("do not duplicate"))
         assertTrue(prompt.contains("parallel"))
         // Direct reads are limited to trivial bounded lookups and targeted verification.
-        assertTrue(prompt.contains("project_read"))
         assertTrue(prompt.contains("trivial bounded lookups"))
         assertTrue(prompt.contains("targeted verification"))
         // Self-contained briefs and exploration-only briefs.
@@ -48,11 +50,40 @@ class SettingsPromptTest {
         assertTrue(prompt.contains("non-overlapping work"))
         assertTrue(prompt.contains("duplicate workers"))
         assertTrue(prompt.contains("final synthesis"))
-        // Honest capability statement and no invented limits or session claims.
+        // Honest capability statement, Node-vs-local boundary and no invented claims.
         assertTrue(prompt.contains("no shell"))
+        assertTrue(prompt.contains("paired Agent Node runs child agents"))
+        assertTrue(prompt.contains("provider API keys stay on this device"))
+        assertTrue(prompt.contains("never request or expose secrets"))
+        assertFalse(prompt.contains("delegate_task"))
+        assertFalse(prompt.contains("project_read"))
+        assertFalse(prompt.contains("worker_profile_list"))
         assertFalse(prompt.contains("200 lines"))
         assertFalse(prompt.lowercase().contains("persistent session"))
         assertFalse(prompt.lowercase().contains("omp"))
+    }
+
+    @Test
+    fun wirePromptAppendsManifestFromCurrentRegisteredToolSpecs() {
+        val specs = directorToolSpecs()
+        val system = DirectorPrompt.systemPrompt(specs)
+        assertTrue(system.startsWith(DEFAULT_AGENT_PROMPT))
+        assertTrue(system.contains("<available_tools total=\"${specs.size}\">"))
+        for (spec in specs) {
+            assertTrue("manifest must include current tool ${spec.name}", system.contains("- ${spec.name}: "))
+        }
+        assertTrue(system.contains("- agent_list: "))
+        assertTrue(system.contains("- task: "))
+        assertTrue(system.contains("- task_wait: "))
+        assertFalse(system.contains("worker_profile_list"))
+        assertFalse(system.contains("delegate_task"))
+
+        val dynamic = DirectorPrompt.systemPrompt(
+            listOf(ToolSpec("renamed_tool", "Does the new thing", JsonObject(emptyMap()))),
+        )
+        assertTrue(dynamic.contains("<available_tools total=\"1\">"))
+        assertTrue(dynamic.contains("- renamed_tool: Does the new thing"))
+        assertFalse(dynamic.contains("- task: "))
     }
 
     @Test

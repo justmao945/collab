@@ -1,6 +1,7 @@
 package app.collab
 
 import android.app.Application
+import android.net.Uri
 import androidx.annotation.VisibleForTesting
 import app.collab.data.ChatStore
 import app.collab.data.ContextStore
@@ -16,7 +17,9 @@ import app.collab.director.DirectorEngine
 import app.collab.director.DirectorTools
 import app.collab.director.TaskCancelConfirmationCoordinator
 import app.collab.model.AgentSettings
+import app.collab.model.NodeAgentDetail
 import app.collab.model.PairedNode
+import app.collab.model.WallpaperIds
 import app.collab.model.WorkerSummary
 import app.collab.net.DirectorGateway
 import app.collab.net.HttpDirectorGateway
@@ -30,6 +33,7 @@ import app.collab.session.DirectorForegroundService
 import app.collab.storage.AndroidKeystoreCipher
 import app.collab.storage.DbPassphraseStore
 import app.collab.storage.SecretBox
+import app.collab.storage.WallpaperImageStore
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -109,6 +113,8 @@ class AppContainer(private val app: Application) {
     fun setAppForeground(value: Boolean) {
         appForeground.value = value
     }
+
+    private val wallpaperImageStore = WallpaperImageStore(app)
 
     @VisibleForTesting
     var nodeGateway: NodeGateway = HttpNodeClient.create()
@@ -429,6 +435,27 @@ class AppContainer(private val app: Application) {
     suspend fun syncNow(): Result<Unit> {
         val session = nodeSession ?: return Result.failure(ClientError("not_ready", "Sync is not ready."))
         return session.syncNow()
+    }
+
+    suspend fun fetchAgentDetail(agentId: String): Result<NodeAgentDetail> = runSuspending {
+        requireNodeSession().getAgent(agentId)
+    }
+
+    fun hasCustomWallpaper(): Boolean = wallpaperImageStore.hasImage()
+
+    suspend fun selectWallpaper(id: String): Result<String> = runSuspending {
+        val normalized = WallpaperIds.normalize(id)
+        require(normalized != WallpaperIds.CUSTOM || wallpaperImageStore.hasImage()) {
+            "No device wallpaper has been selected yet."
+        }
+        requireStores().settings.setWallpaper(normalized)
+        normalized
+    }
+
+    suspend fun importCustomWallpaper(uri: Uri): Result<Unit> = runSuspending {
+        val stores = requireStores()
+        wallpaperImageStore.saveSelected(uri).getOrThrow()
+        stores.settings.setWallpaper(WallpaperIds.CUSTOM)
     }
 
     suspend fun steerWorker(

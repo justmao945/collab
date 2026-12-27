@@ -8,6 +8,7 @@ import app.collab.director.PendingTaskCancelRequest
 import app.collab.model.ACTIVE_WORKER_STATUSES
 import app.collab.model.AgentSettings
 import app.collab.model.NodeAgent
+import app.collab.model.NodeAgentDetail
 import app.collab.model.NodeInfo
 import app.collab.model.PairedNode
 import app.collab.model.ProjectInfo
@@ -30,10 +31,12 @@ sealed interface AppRoute {
     data object Settings : AppRoute
     data object Agents : AppRoute
     data object ChildAgents : AppRoute
+    data class ChildAgentDetail(val agentId: String) : AppRoute
     data object LargeModels : AppRoute
     data class ProviderDetail(val providerId: String) : AppRoute
     data object Agent : AppRoute
     data object AgentModel : AppRoute
+    data object Wallpaper : AppRoute
     data object Node : AppRoute
     data object PairScanner : AppRoute
 }
@@ -46,10 +49,12 @@ object RouteCodec {
         AppRoute.Settings -> "settings"
         AppRoute.Agents -> "settings:agents"
         AppRoute.ChildAgents -> "settings:agents:children"
+        is AppRoute.ChildAgentDetail -> "settings:agents:children:${route.agentId}"
         AppRoute.LargeModels -> "settings:models"
         is AppRoute.ProviderDetail -> "settings:provider:${route.providerId}"
         AppRoute.Agent -> "settings:agent"
         AppRoute.AgentModel -> "settings:agent-model"
+        AppRoute.Wallpaper -> "settings:wallpaper"
         AppRoute.Node -> "settings:node"
         AppRoute.PairScanner -> "pair"
     }
@@ -62,12 +67,16 @@ object RouteCodec {
             raw == "settings" -> AppRoute.Settings
             raw == "settings:agents" -> AppRoute.Agents
             raw == "settings:agents:children" -> AppRoute.ChildAgents
+            raw.startsWith("settings:agents:children:") -> AppRoute.ChildAgentDetail(
+                raw.removePrefix("settings:agents:children:"),
+            )
             raw == "settings:models" -> AppRoute.LargeModels
             raw.startsWith("settings:provider:") -> AppRoute.ProviderDetail(
                 raw.removePrefix("settings:provider:"),
             )
             raw == "settings:agent" -> AppRoute.Agent
             raw == "settings:agent-model" -> AppRoute.AgentModel
+            raw == "settings:wallpaper" -> AppRoute.Wallpaper
             raw == "settings:node" -> AppRoute.Node
             raw == "pair" -> AppRoute.PairScanner
             // Saved routes from removed Node config/child-editor screens fall back safely.
@@ -92,13 +101,30 @@ object RouteCodec {
         AppRoute.Settings -> AppRoute.Chat
         AppRoute.Agents -> AppRoute.Settings
         AppRoute.ChildAgents -> AppRoute.Agents
+        is AppRoute.ChildAgentDetail -> AppRoute.ChildAgents
         AppRoute.LargeModels -> AppRoute.Settings
         is AppRoute.ProviderDetail -> AppRoute.LargeModels
         AppRoute.Agent -> AppRoute.Agents
         AppRoute.AgentModel -> AppRoute.Agent
+        AppRoute.Wallpaper -> AppRoute.Settings
         AppRoute.Node -> AppRoute.Settings
         AppRoute.PairScanner -> AppRoute.Node
     }
+
+    /** Saved Back origin for a child-agent detail opened from ChildAgents or Capabilities/Node. */
+    fun childAgentOriginFor(previous: AppRoute, savedOrigin: String?): String = when (previous) {
+        is AppRoute.ChildAgentDetail ->
+            savedOrigin?.takeIf(::isChildAgentOrigin) ?: encode(AppRoute.ChildAgents)
+        AppRoute.Node -> encode(AppRoute.Node)
+        else -> encode(AppRoute.ChildAgents)
+    }
+
+    private fun isChildAgentOrigin(encoded: String): Boolean =
+        encoded == encode(AppRoute.Node) || encoded == encode(AppRoute.ChildAgents)
+
+    /** Missing or invalid saved origin restores safely to the child-agents list. */
+    fun childAgentBackParent(savedOrigin: String?): AppRoute =
+        if (savedOrigin == encode(AppRoute.Node)) AppRoute.Node else AppRoute.ChildAgents
 }
 
 data class TimelineItem(
@@ -217,6 +243,22 @@ object UiLogic {
     const val STREAMING_ITEM_ID = "__streaming__"
 }
 
+/** Collapses identical UI-visible sync states even when the internal poll clock advanced. */
+internal fun mergeUiSyncStatus(
+    previousPaired: PairedNode?,
+    previous: SyncStatus,
+    nextPaired: PairedNode?,
+    next: SyncStatus,
+): SyncStatus {
+    val sameIdentity = previousPaired?.nodeId == nextPaired?.nodeId &&
+        previousPaired?.deviceId == nextPaired?.deviceId
+    if (!sameIdentity) return next
+    val sameVisibleState = previous.syncing == next.syncing &&
+        previous.connected == next.connected &&
+        previous.lastError == next.lastError
+    return if (sameVisibleState) previous else next
+}
+
 data class CollabUiState(
     val loading: Boolean = true,
     val databaseFailure: String? = null,
@@ -233,6 +275,13 @@ data class CollabUiState(
     val pairedNode: PairedNode? = null,
     val nodeInfo: NodeInfo? = null,
     val syncStatus: SyncStatus = SyncStatus(),
+    val lastPromptTokens: Long? = null,
+    val childAgentDetail: NodeAgentDetail? = null,
+    val childAgentDetailLoading: Boolean = false,
+    val childAgentDetailError: UiText? = null,
+    val wallpaper: String = "default",
+    val customWallpaperAvailable: Boolean = false,
+    val wallpaperImporting: Boolean = false,
     val agentSettings: AgentSettings = AgentSettings(),
     val providerKeyPresent: Map<String, Boolean> = emptyMap(),
     val providerKeyLoaded: Map<String, String> = emptyMap(),

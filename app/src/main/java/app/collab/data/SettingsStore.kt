@@ -7,6 +7,7 @@ import app.collab.model.DEFAULT_AGENT_PROMPT
 import app.collab.model.DEFAULT_THRESHOLD_PERCENT
 import app.collab.model.MAX_THRESHOLD_PERCENT
 import app.collab.model.MIN_THRESHOLD_PERCENT
+import app.collab.model.WallpaperIds
 import app.collab.provider.ModelCatalog
 import app.collab.provider.ProviderCatalog
 import app.collab.storage.SecretBox
@@ -28,6 +29,14 @@ class SettingsStore(
     /** Presence of each catalog provider's encrypted API key. */
     fun observeProviderKeyPresence(): Flow<Map<String, Boolean>> =
         dao.observeAll().map(::toProviderKeyPresence)
+
+    fun observeWallpaper(): Flow<String> = dao.observeAll().map(::toWallpaperId)
+
+    suspend fun getWallpaper(): String = toWallpaperId(dao.observeAll().first())
+
+    suspend fun setWallpaper(id: String) {
+        dao.put(SettingEntity(KEY_CHAT_WALLPAPER, WallpaperIds.normalize(id)))
+    }
 
     fun observePairingResetNotice(): Flow<Boolean> = dao.observeAll().map { list ->
         list.any { it.key == KEY_PAIRING_RESET_FOR_HTTP && it.value == "1" }
@@ -108,6 +117,9 @@ class SettingsStore(
         }
     }
 
+    private fun toWallpaperId(settings: List<SettingEntity>): String =
+        WallpaperIds.normalize(settings.firstOrNull { it.key == KEY_CHAT_WALLPAPER }?.value)
+
     private fun toAgentSettings(settings: List<SettingEntity>): AgentSettings {
         val byKey = settings.associate { it.key to it.value }
         val provider = ProviderCatalog.resolve(byKey[KEY_DIRECTOR_PROVIDER])
@@ -132,6 +144,7 @@ class SettingsStore(
         const val KEY_DIRECTOR_MODEL = "director_model"
         const val KEY_DIRECTOR_SESSION_ID = "director_session_id"
         const val KEY_PAIRING_RESET_FOR_HTTP = "pairing_reset_for_http"
+        const val KEY_CHAT_WALLPAPER = "chat_wallpaper"
 
         /**
          * Legacy key for a user-edited Director prompt. It is never written and always ignored:

@@ -76,17 +76,18 @@ class LocalizationUiTest {
         composeRule.onNodeWithText("设置").assertIsDisplayed()
         composeRule.onNodeWithTag("function_item_settings").performClick()
         waitForTag("settings_screen")
-        composeRule.onNodeWithText("智能体节点").assertIsDisplayed()
+        composeRule.onNodeWithText("能力").assertIsDisplayed()
+        composeRule.onNodeWithText("壁纸").assertIsDisplayed()
 
         // Settings -> Agents holds the Chat card and the read-only built-in child agent card.
         composeRule.onNodeWithTag("settings_agent").performClick()
         waitForTag("settings_agents_screen")
         composeRule.onNodeWithText("聊天").assertIsDisplayed()
         composeRule.onNodeWithText("日常对话、任务协调与子智能体调度").assertIsDisplayed()
-        composeRule.onNodeWithText("来自智能体节点（只读）").assertIsDisplayed()
+        composeRule.onNodeWithText("只读子智能体").assertIsDisplayed()
         composeRule.onNodeWithTag("agent_row_children").performClick()
         waitForTag("settings_child_agents_screen")
-        composeRule.onNodeWithText("配对智能体节点后可加载其内置子智能体。").assertIsDisplayed()
+        composeRule.onNodeWithText("请在「能力」中配对节点以加载其内置子智能体。").assertIsDisplayed()
         composeRule.onNodeWithTag("top_bar_back").performClick()
         waitForTag("settings_agents_screen")
         composeRule.onNodeWithTag("top_bar_back").performClick()
@@ -125,15 +126,23 @@ class LocalizationUiTest {
         waitForTag("settings_screen")
         composeRule.onNodeWithTag("settings_node").performScrollTo().performClick()
         waitForTag("settings_node_screen")
+        composeRule.onNodeWithText("能力").assertIsDisplayed()
         composeRule.onNodeWithTag("node_sync_state").assertIsDisplayed()
-        composeRule.onNodeWithText("立即同步").assertIsDisplayed()
+        assertTrue(
+            "Sync now must be removed from Capabilities",
+            composeRule.onAllNodesWithText("立即同步").fetchSemanticsNodes().isEmpty(),
+        )
         composeRule.onNodeWithTag("node_rescan_button").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("node_unpair_button").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("取消本机配对").assertIsDisplayed()
-        composeRule.onAllNodesWithText("此应用为只读", substring = true)
+        composeRule.onAllNodesWithText("此应用只显示只读能力", substring = true)
             .fetchSemanticsNodes().isNotEmpty()
-        composeRule.onAllNodesWithText("只读缓存", substring = true)
+        composeRule.onAllNodesWithText("只读状态", substring = true)
             .fetchSemanticsNodes().isNotEmpty()
+        assertTrue(
+            "Visible old Agent Node wording must be gone",
+            composeRule.onAllNodesWithText("智能体节点", substring = true).fetchSemanticsNodes().isEmpty(),
+        )
 
         // Removed Node config subpages must not be reachable or referenced.
         assertTrue(

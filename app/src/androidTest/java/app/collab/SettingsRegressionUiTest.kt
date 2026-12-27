@@ -23,6 +23,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.collab.model.AgentSettings
 import app.collab.model.DEFAULT_AGENT_PROMPT
 import app.collab.model.NodeAgent
+import app.collab.model.NodeAgentDetail
+import app.collab.model.NodeAgentTool
 import app.collab.model.ProjectInfo
 import app.collab.model.WorkerSummary
 import app.collab.provider.ProviderCatalog
@@ -54,6 +56,20 @@ class SettingsRegressionUiTest {
         modelId = "k2",
         effort = "low",
         revision = 2,
+    )
+    private val agentDetail = NodeAgentDetail(
+        id = "p1",
+        name = "Builder",
+        description = "Implementation",
+        provider = "kimi",
+        modelAlias = "kimi",
+        modelName = "Kimi K2",
+        modelId = "k2",
+        effort = "low",
+        revision = 2,
+        contextWindow = 1_000_000,
+        prompt = "Read-only child prompt",
+        tools = listOf(NodeAgentTool("read", "Read files")),
     )
     private val project = ProjectInfo(id = "proj", name = "Collab App", root = "/work", activeWorkers = 1)
     private val worker = WorkerSummary(
@@ -136,6 +152,7 @@ class SettingsRegressionUiTest {
         val gateway = FakeUiNodeGateway().apply {
             projects = listOf(project)
             agents = listOf(agent)
+            agentDetails = mapOf("p1" to agentDetail)
         }
         assertTrue(runBlocking { app.container.resetForTests(gateway, FakeUiKimiGateway()) })
         runBlocking { app.container.stores!!.cache.savePaired(CollabTestSupport.pairedNode()) }
@@ -161,16 +178,25 @@ class SettingsRegressionUiTest {
         CollabTestSupport.waitFor("manual refresh fetches agents") {
             gateway.calls.count { it == "getAgents" } > beforeRefresh
         }
+        composeRule.onNodeWithTag("child_agent_row_p1").performClick()
+        waitForTag("settings_child_agent_detail_screen")
+        waitForTag("child_agent_detail_summary")
+        waitForText("Implementation")
+        composeRule.onNodeWithTag("child_agent_prompt_toggle").performClick()
+        waitForText("Read-only child prompt")
+        composeRule.onNodeWithTag("child_agent_tools_toggle").performScrollTo().performClick()
+        waitForText("Read files")
         assertTrue(
-            "read-only agent rows have no click action",
-            composeRule.onNodeWithTag("child_agent_row_p1")
-                .fetchSemanticsNode().config.getOrNull(SemanticsActions.OnClick) == null,
+            "read-only agent detail never shows edit/archive/autosave/threshold controls",
+            listOf(
+                "profile_save_button", "child_profile_edit_screen", "agent_autosave",
+                "agent_autosave_retry", "agent_threshold_input",
+            ).all { tag -> composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty() } &&
+                composeRule.onAllNodesWithText("Archive").fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithText("Edit").fetchSemanticsNodes().isEmpty(),
         )
-        assertTrue(
-            "read-only agent rows never open an editor",
-            composeRule.onAllNodesWithTag("child_profile_edit_screen").fetchSemanticsNodes().isEmpty() &&
-                composeRule.onAllNodesWithTag("profile_save_button").fetchSemanticsNodes().isEmpty(),
-        )
+        composeRule.onNodeWithTag("top_bar_back").performClick()
+        waitForTag("settings_child_agents_screen")
         assertTrue("no profile write API calls", gateway.calls.none { it.contains("Profile") })
     }
 
@@ -233,8 +259,8 @@ class SettingsRegressionUiTest {
         composeRule.onNodeWithTag("agent_row_director").assertIsDisplayed()
         composeRule.onNodeWithTag("agent_row_children").performClick()
         waitForTag("settings_child_agents_screen")
-        waitForText("Pair an Agent Node to load its built-in child agents.")
-        waitForText("Pair with the QR code shown by collab-node on your computer.", substring = true)
+        waitForText("Pair a node in Capabilities to load its built-in child agents.")
+        waitForText("Add a built-in child agent by pairing with the QR code shown by collab-node on your computer.", substring = true)
         waitForText("Not paired")
         assertTrue(
             "read-only unpaired child list has no create control",
@@ -293,6 +319,11 @@ class SettingsRegressionUiTest {
             inputBounds.width >= fieldBounds.width * 0.7f,
         )
 
+        assertTrue(
+            "obsolete auto-save label/row must be gone",
+            composeRule.onAllNodesWithText("Changes save automatically").fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithTag("agent_autosave").fetchSemanticsNodes().isEmpty(),
+        )
         composeRule.onNodeWithTag("agent_threshold_input").performTextReplacement("99")
         waitForText("Enter a whole number from 10 to 95")
         assertEquals(50, viewModel.uiState.value.agentSettings.contextThresholdPercent)

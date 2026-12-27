@@ -17,6 +17,7 @@
     <string name="composer_placeholder">给 Collab 发消息</string>
     <string name="composer_functions_description">打开功能</string>
     <string name="composer_send_description">发送消息</string>
+    <string name="composer_context_usage_description">上下文用量：%1$d%%（%2$d / %3$d 个令牌）</string>
     <string name="message_error_label">出错了：%1$s</string>
     <string name="message_error_generic">发生错误。</string>
     <string name="message_stopped">已中断</string>
@@ -28,7 +29,7 @@
 
     <string name="task_cancel_dialog_title">取消子任务？</string>
     <string name="task_cancel_dialog_worker">子任务：%1$s</string>
-    <string name="task_cancel_dialog_message">智能体节点将中止此子智能体，后续将无法继续指导。</string>
+    <string name="task_cancel_dialog_message">节点将中止此子智能体，后续将无法继续指导。</string>
     <string name="task_cancel_confirm">确认取消</string>
     <string name="task_cancel_decline">继续运行</string>
     <string name="function_tasks">任务</string>
@@ -36,7 +37,7 @@
     <string name="function_badge_description">运行中的任务：%1$d</string>
 
     <string name="error_no_api_key">请先在设置的「大模型」中为所选模型添加 API 密钥，再与 Collab 对话。</string>
-    <string name="error_not_paired">请先在设置中配对智能体节点。</string>
+    <string name="error_not_paired">请先在「能力」中配对节点。</string>
     <string name="error_request_failed">请求失败：%1$s</string>
     <string name="error_not_found">未找到该项。</string>
     <string name="error_message_too_long">消息内容过长。</string>
@@ -76,17 +77,17 @@
     <string name="worker_abort_action">停止子智能体</string>
     <string name="worker_abort_sent">已请求停止子智能体。</string>
     <string name="worker_abort_confirm_title">停止此子智能体？</string>
-    <string name="worker_abort_confirm_message">智能体节点将中止此子智能体。指导操作保持独立。</string>
+    <string name="worker_abort_confirm_message">节点将中止此子智能体。指导操作保持独立。</string>
     <string name="worker_abort_confirm_action">停止</string>
     <string name="worker_overflow_description">子智能体操作</string>
     <string name="worker_none">—</string>
-    <string name="worker_unpaired_hint">请先在设置中配对智能体节点以管理子智能体。</string>
-    <string name="node_unpaired_hint">使用电脑上 collab-node 显示的二维码配对。节点与模型服务密钥在电脑端的 config.json 中配置；此应用为只读。</string>
+    <string name="worker_unpaired_hint">请先在「能力」中配对节点以管理子智能体。</string>
+    <string name="node_unpaired_hint">使用电脑上 collab-node 显示的二维码添加内置子智能体。节点配置与模型服务密钥保留在电脑端；此应用为只读。</string>
 
     <string name="settings_title">设置</string>
     <string name="settings_large_models">大模型</string>
     <string name="settings_agent">智能体</string>
-    <string name="settings_node">智能体节点</string>
+    <string name="settings_node">能力</string>
     <string name="settings_large_models_title">大模型</string>
     <string name="settings_provider_keys_hint">已登录表示本机已保存 API 密钥；密钥仅加密保存在本机。</string>
     <string name="settings_agent_title">聊天</string>
@@ -121,25 +122,23 @@
     <string name="agent_threshold_hint">上下文达到 %1$d%%（约 %2$s 个令牌）时压缩较早内容。</string>
     <string name="agent_reset_done">模型上下文已重置。</string>
     <string name="child_agents_title">子智能体</string>
-    <string name="child_agents_empty">智能体节点上还没有子智能体。</string>
-    <string name="child_agents_empty_hint">在电脑端智能体节点上配置的内置子智能体会在同步后显示在这里。</string>
+    <string name="child_agents_empty">节点上还没有子智能体。</string>
+    <string name="child_agents_empty_hint">在电脑端节点上配置的内置子智能体会在同步后显示在这里。</string>
     <string name="child_agents_refresh_description">刷新子智能体</string>
-    <string name="child_agents_unpaired">配对智能体节点后可加载其内置子智能体。</string>
-    <string name="node_title">智能体节点</string>
+    <string name="child_agents_unpaired">请在「能力」中配对节点以加载其内置子智能体。</string>
+    <string name="node_title">能力</string>
+    <string name="node_add_child_agent_action">添加子智能体</string>
     <string name="node_status_label">状态</string>
     <string name="node_not_paired">未配对</string>
     <string name="node_paired">已配对</string>
-    <string name="node_name_label">智能体节点：%1$s</string>
+    <string name="node_name_label">节点：%1$s</string>
     <string name="node_origin_label">地址：%1$s</string>
     <string name="node_device_label">设备：%1$s</string>
     <string name="node_sync_state_polling">已连接 · 前台轮询</string>
     <string name="node_sync_state_offline">离线 / 未同步</string>
-    <string name="node_sync_state_syncing">正在同步…</string>
-    <string name="node_sync_now_action">立即同步</string>
-    <string name="node_pair_action">扫描二维码配对</string>
     <string name="node_pair_success">已与 %1$s 配对。</string>
-    <string name="node_pair_invalid_qr">这不是有效的 collab 配对二维码。智能体节点地址必须是明文 http:// 局域网地址。</string>
-    <string name="node_pairing_reset_notice">此智能体节点需要使用最新的节点身份重新配对。请扫描节点上的新二维码；本机聊天会保留。</string>
+    <string name="node_pair_invalid_qr">这不是有效的 collab 配对二维码。节点地址必须是明文 http:// 局域网地址。</string>
+    <string name="node_pairing_reset_notice">此节点需要使用最新的身份重新配对。请扫描节点上的新二维码；本机聊天会保留。</string>
     <string name="node_pair_failed">配对失败：%1$s</string>
     <string name="node_synced">同步完成。</string>
     <string name="node_sync_failed">同步失败：%1$s</string>
@@ -150,10 +149,10 @@
 
 
     <string name="pair_scanner_title">扫描配对二维码</string>
-    <string name="pair_scanner_instruction">将智能体节点配对二维码放入取景框</string>
-    <string name="pair_http_warning">仅在受信任的局域网中使用明文 HTTP。collab 通信和设备令牌未加密，局域网内的其他设备可以看到。切勿将智能体节点暴露到公网。</string>
-    <string name="pair_http_origin_hint">智能体节点地址应为：http://&lt;LAN-IP&gt;:7443（明文 HTTP）</string>
-    <string name="pair_http_origin_label">智能体节点地址：%1$s（明文 HTTP）</string>
+    <string name="pair_scanner_instruction">将节点配对二维码放入取景框</string>
+    <string name="pair_http_warning">仅在受信任的局域网中使用明文 HTTP。collab 通信和设备令牌未加密，局域网内的其他设备可以看到。切勿将节点暴露到公网。</string>
+    <string name="pair_http_origin_hint">节点地址应为：http://&lt;LAN-IP&gt;:7443（明文 HTTP）</string>
+    <string name="pair_http_origin_label">节点地址：%1$s（明文 HTTP）</string>
     <string name="pairing_in_progress">正在配对…</string>
 
     <string name="camera_not_found_title">未检测到相机</string>
@@ -174,13 +173,10 @@
     <string name="settings_agents_summary">聊天 + %1$d 个子智能体 · %2$s</string>
     <string name="settings_models_summary">%1$d/%2$d 已登录</string>
     <string name="settings_node_paired_summary">已配对 · %1$s</string>
-    <string name="settings_node_unpaired_summary">未配对 · 扫码连接</string>
+    <string name="settings_node_unpaired_summary">未配对 · 添加子智能体</string>
     <string name="settings_footnote">Collab · 本机应用</string>
     <string name="agent_not_signed_in">未登录，此智能体无法运行</string>
     <string name="agent_sign_in">去登录</string>
-    <string name="agent_auto_save">更改自动保存</string>
-    <string name="agent_saving">正在保存…</string>
-    <string name="agent_saved_inline">已保存</string>
     <string name="agent_save_failed">保存失败，请点击重试。</string>
     <string name="agent_retry">重试</string>
     <string name="agent_model_picker_title">选择模型</string>
@@ -194,8 +190,9 @@
     <string name="agent_tool_fetch">抓取网页并转为可读文本</string>
     <string name="agent_tool_project_list">列出已配对节点上的项目</string>
     <string name="agent_tool_project_read">读取限定范围的目录或文件片段</string>
-    <string name="agent_tool_worker_profile_list">列出节点上的内置子智能体</string>
-    <string name="agent_tool_delegate_task">将独立任务委派给子智能体</string>
+    <string name="agent_tool_agent_list">列出节点上的内置子智能体</string>
+    <string name="agent_tool_task">将独立任务委派给子智能体</string>
+    <string name="agent_tool_task_wait">等待一个或多个子智能体任务并读取状态与用量</string>
     <string name="agent_tool_task_status">读取子智能体的状态、用量与计数</string>
     <string name="agent_tool_task_steer">向运行中的子智能体发送指导</string>
     <string name="agent_tool_task_cancel">通过节点停止子智能体</string>
@@ -215,8 +212,14 @@
     <string name="provider_copy_key">复制 API 密钥</string>
     <string name="provider_copied">已复制 API 密钥</string>
     <string name="provider_clear_input">清空</string>
-    <string name="child_agents_hint">内置子智能体为只读，来自已配对的智能体节点；请在电脑端 config.json 中修改。</string>
+    <string name="child_agents_hint">内置子智能体为只读，来自已配对节点；请在电脑端 config.json 中修改。</string>
     <string name="child_agents_sync_unavailable">节点同步不可用——当前显示上次同步的子智能体，请刷新重试。</string>
+    <string name="child_agent_detail_unavailable_title">无法加载子智能体</string>
+    <string name="child_agent_not_found">节点上已不存在此子智能体。</string>
+    <string name="child_agent_load_failed">无法加载此子智能体：%1$s</string>
+    <string name="child_agent_offline">节点离线，请连接后重试以加载此子智能体。</string>
+    <string name="child_agent_detail_prompt_title">提示词</string>
+    <string name="child_agent_detail_tools_title">工具</string>
     <string name="tasks_summary_eyebrow">任务总览</string>
     <string name="tasks_summary_active">%1$d 个进行中</string>
     <string name="tasks_summary_all_done">全部已完成</string>
@@ -237,22 +240,34 @@
     <string name="node_node_id_label">节点 ID：%1$s</string>
     <string name="node_version_label">版本：%1$s</string>
     <string name="node_started_label">启动时间：%1$s</string>
-    <string name="node_readonly_summary">只读缓存 · %1$d 个项目 · %2$d 个子智能体</string>
+    <string name="node_readonly_summary">只读状态 · %1$d 个项目 · %2$d 个子智能体</string>
     <string name="node_rescan_action">更新地址 / 重新配对</string>
     <string name="node_unpair_action">取消本机配对</string>
     <string name="node_unpair_confirm_title">取消本机配对？</string>
-    <string name="node_unpair_confirm_message">仅从此设备移除智能体节点地址、节点 ID 和令牌，并清除只读远程缓存；本机聊天、文档与待办会保留。</string>
+    <string name="node_unpair_confirm_message">仅从此设备移除节点地址、节点 ID 和令牌，并清除只读远程缓存；本机聊天、文档与待办会保留。</string>
     <string name="node_unpair_confirm_action">取消配对</string>
     <string name="node_unpair_done">已取消本机配对，本机聊天会保留。</string>
-    <string name="node_desktop_config_hint">节点设置与模型服务密钥只能在电脑端 config.json 中修改；此应用为只读。</string>
-    <string name="node_pair_invalid_code">智能体节点拒绝了此配对码。请重新扫描节点上的新二维码。</string>
-    <string name="node_pair_device_limit">此智能体节点已达到配对设备上限。</string>
-    <string name="node_pair_identity_mismatch">智能体节点身份不匹配；已保留原配对设置，请扫描正确节点的二维码。</string>
+    <string name="node_desktop_config_hint">节点配置与模型服务密钥仅在电脑端 config.json 中管理；此应用只显示只读能力。</string>
+    <string name="node_pair_invalid_code">节点拒绝了此配对码。请重新扫描节点上的新二维码。</string>
+    <string name="node_pair_device_limit">此节点已达到配对设备上限。</string>
+    <string name="node_pair_identity_mismatch">节点身份不匹配；已保留原配对设置，请扫描正确节点的二维码。</string>
     <string name="settings_agents_title">智能体</string>
-    <string name="settings_agents_page_hint">配置本机的聊天，并查看从已配对智能体节点同步的内置子智能体。</string>
+    <string name="settings_agents_page_hint">配置本机的聊天，并查看从已配对节点同步的内置子智能体。</string>
     <string name="agent_director_hint">日常对话、任务协调与子智能体调度</string>
-    <string name="agent_child_hint">来自智能体节点（只读）</string>
+    <string name="agent_child_hint">只读子智能体</string>
     <string name="agent_child_count">%1$d 个子智能体</string>
-    <string name="agent_child_none">暂无子智能体 · 请配对智能体节点</string>
+    <string name="agent_child_none">暂无子智能体 · 请配对节点</string>
     <string name="child_agents_synced_from">同步自 %1$s</string>
+
+    <string name="wallpaper_title">壁纸</string>
+    <string name="wallpaper_hint">选择预设或手机图片作为聊天背景</string>
+    <string name="wallpaper_default">默认</string>
+    <string name="wallpaper_mist">薄雾</string>
+    <string name="wallpaper_sunset">晚霞</string>
+    <string name="wallpaper_forest">森林</string>
+    <string name="wallpaper_aurora">极光</string>
+    <string name="wallpaper_drift">流光</string>
+    <string name="wallpaper_image">手机图片</string>
+    <string name="wallpaper_picker_unavailable">无法打开图片选择器。</string>
+    <string name="wallpaper_import_failed">无法使用这张图片：%1$s</string>
 </resources>

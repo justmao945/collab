@@ -1,6 +1,7 @@
 package app.collab.net
 
 import app.collab.model.NodeAgent
+import app.collab.model.NodeAgentDetail
 import app.collab.model.NodeInfo
 import app.collab.model.NodeProvider
 import app.collab.model.PairRequest
@@ -95,6 +96,16 @@ class HttpNodeClient internal constructor(
         val request = authorized(connection, url(connection, "v1", "agents")).get().build()
         val element = executeJson(clientFor(connection), request, retryTransport = true)
         return decodeList(element, "agents", NodeAgent.serializer())
+    }
+
+    override suspend fun getAgent(connection: NodeConnection, id: String): NodeAgentDetail {
+        val request = authorized(connection, url(connection, "v1", "agents", id)).get().build()
+        val element = executeJson(clientFor(connection), request, retryTransport = true)
+        val detail = decode(NodeAgentDetail.serializer(), requireObject(element, "agent"))
+        if (detail.id != id) {
+            throw NodeException(0, null, "Agent detail id did not match the requested agent.")
+        }
+        return detail
     }
 
     override suspend fun getProviders(connection: NodeConnection): List<NodeProvider> {

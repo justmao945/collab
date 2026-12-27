@@ -1,6 +1,7 @@
 package app.collab.data
 
 import app.collab.model.ACTIVE_WORKER_STATUSES
+import app.collab.model.TERMINAL_WORKER_STATUSES
 import app.collab.model.WorkerSummary
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,6 +53,27 @@ class WorkerSummaryStore {
     }
 
     /**
+     * Observed direct-GET merge: a terminal summary is never replaced by a stale active one, a
+     * terminal observation replaces active, and otherwise the newer/equal updatedAt wins.
+     */
+    fun mergeObserved(worker: WorkerSummary): WorkerSummary {
+        synchronized(lock) {
+            val list = _workers.value
+            val index = list.indexOfFirst { it.id == worker.id }
+            if (index < 0) {
+                _workers.value = list + worker
+                return worker
+            }
+            val existing = list[index]
+            val merged = mergeObservedWorker(existing, worker)
+            if (merged != existing) {
+                _workers.value = list.toMutableList().also { it[index] = merged }
+            }
+            return merged
+        }
+    }
+
+    /**
      * Mutation-response merge: inserts only when absent and never overwrites authoritative list
      * state with a potentially stale idempotent replay; a differing existing entry requests catch-up.
      */
@@ -72,4 +94,13 @@ class WorkerSummaryStore {
         if (shouldCatchUp) requestCatchUpCallback?.invoke()
         return current
     }
+}
+
+internal fun mergeObservedWorker(existing: WorkerSummary?, incoming: WorkerSummary): WorkerSummary {
+    if (existing == null) return incoming
+    val existingTerminal = existing.status in TERMINAL_WORKER_STATUSES
+    val incomingTerminal = incoming.status in TERMINAL_WORKER_STATUSES
+    if (existingTerminal && !incomingTerminal) return existing
+    if (!existingTerminal && incomingTerminal) return incoming
+    return if (incoming.updatedAt >= existing.updatedAt) incoming else existing
 }

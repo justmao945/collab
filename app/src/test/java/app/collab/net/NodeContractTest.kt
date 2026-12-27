@@ -1,6 +1,8 @@
 package app.collab.net
 
 import app.collab.model.NodeAgent
+import app.collab.model.NodeAgentDetail
+import app.collab.model.NodeAgentTool
 import app.collab.model.NodeInfo
 import app.collab.model.NodeProvider
 import app.collab.model.PairRequest
@@ -208,6 +210,36 @@ class NodeContractTest {
 
         server.enqueue(
             MockResponse().setBody(
+                """{"id":"task","name":"Task","description":"Builds", """ +
+                    """"provider":"kimi","modelAlias":"k3","modelName":"Kimi","modelId":"k3.1-pro", """ +
+                    """"effort":"high","revision":3,"contextWindow":1000000, """ +
+                    """"prompt":"Read-only prompt","tools":[{"name":"read","description":"Read files"}]}""",
+            ),
+        )
+        val detail = client().getAgent(connection(), "task")
+        assertEquals(
+            NodeAgentDetail(
+                id = "task",
+                name = "Task",
+                description = "Builds",
+                provider = "kimi",
+                modelAlias = "k3",
+                modelName = "Kimi",
+                modelId = "k3.1-pro",
+                effort = "high",
+                revision = 3,
+                contextWindow = 1_000_000,
+                prompt = "Read-only prompt",
+                tools = listOf(NodeAgentTool("read", "Read files")),
+            ),
+            detail,
+        )
+        val detailRequest = server.takeRequest()
+        assertEquals("/v1/agents/task", detailRequest.path)
+        assertEquals("Bearer device-token", detailRequest.getHeader("Authorization"))
+
+        server.enqueue(
+            MockResponse().setBody(
                 """{"providers":[{"id":"kimi-code","name":"Kimi Code","configured":true}, """ +
                     """{"id":"opencode-go","name":"OpenCode Go","configured":false}]}""",
             ),
@@ -223,6 +255,24 @@ class NodeContractTest {
         val providersRequest = server.takeRequest()
         assertEquals("/v1/providers", providersRequest.path)
         assertEquals("Bearer device-token", providersRequest.getHeader("Authorization"))
+    }
+
+    @Test
+    fun agentDetailPropagatesUnknownAgentError() = runTest {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(404)
+                .setBody("""{"error":{"code":"not_found","message":"Unknown child agent"}}"""),
+        )
+        val error = try {
+            client().getAgent(connection(), "missing")
+            null
+        } catch (e: NodeException) {
+            e
+        }
+        assertEquals(404, error?.status)
+        assertEquals("not_found", error?.code)
+        assertEquals("/v1/agents/missing", server.takeRequest().path)
     }
 
     @Test

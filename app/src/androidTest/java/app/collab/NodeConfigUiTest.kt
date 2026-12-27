@@ -13,6 +13,8 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.collab.db.TimelineMessageEntity
 import app.collab.model.NodeAgent
+import app.collab.model.NodeAgentDetail
+import app.collab.model.NodeAgentTool
 import app.collab.model.NodeInfo
 import app.collab.model.ProjectInfo
 import app.collab.model.WorkerSummary
@@ -99,13 +101,18 @@ class NodeConfigUiTest {
         }
         runOnMain { viewModel.navigate(AppRoute.Node) }
         waitForTag("settings_node_screen")
-        waitForText("Agent Node: Test Node")
+        waitForText("Capabilities")
+        waitForText("Node: Test Node")
         waitForText("Node ID: ${CollabTestSupport.TEST_NODE_ID}")
         waitForText("Origin: ${CollabTestSupport.TEST_ORIGIN}")
         waitForText("Device: ${CollabTestSupport.TEST_DEVICE_ID}")
         waitForText("Version: 0.2.0")
-        waitForText("Read-only cache · 1 projects · 1 child agents")
-        composeRule.onNodeWithTag("node_sync_button").assertIsDisplayed()
+        waitForText("Read-only status · 1 projects · 1 child agents")
+        assertTrue(
+            "Sync now must not exist in Capabilities",
+            composeRule.onAllNodesWithTag("node_sync_button").fetchSemanticsNodes().isEmpty(),
+        )
+        waitForTag("child_agent_row_task")
         composeRule.onNodeWithTag("node_rescan_button").assertIsDisplayed()
         composeRule.onNodeWithTag("node_unpair_button").performScrollTo().assertIsDisplayed()
 
@@ -121,12 +128,6 @@ class NodeConfigUiTest {
             composeRule.onAllNodesWithText("desktop config.json", substring = true)
                 .fetchSemanticsNodes().isNotEmpty(),
         )
-
-        val nodeCallsBeforeSync = gateway.calls.count { it.startsWith("getNode:") }
-        composeRule.onNodeWithTag("node_sync_button").performClick()
-        CollabTestSupport.waitFor("manual sync refreshes node") {
-            gateway.calls.count { it.startsWith("getNode:") } > nodeCallsBeforeSync
-        }
 
         // Unpair is local-only: no network mutation, remote caches cleared, local chat preserved.
         val callsBeforeUnpair = gateway.calls.size
@@ -152,6 +153,77 @@ class NodeConfigUiTest {
         assertNotNull(runBlocking { app.container.stores!!.database.timelineDao().getById("keep-local-chat") })
         waitForText("Not paired")
         composeRule.onNodeWithTag("node_pair_button").assertIsDisplayed()
+        composeRule.onNodeWithText("Add child agent").assertIsDisplayed()
+    }
+
+    @Test
+    fun unpairedCapabilitiesOffersAddChildAgentFlowOnly() {
+        val gateway = configuredGateway()
+        assertTrue(runBlocking { app.container.resetForTests(gateway, FakeUiKimiGateway()) })
+        val viewModel = launch()
+        runOnMain { viewModel.navigate(AppRoute.Node) }
+        waitForTag("settings_node_screen")
+        waitForText("Capabilities")
+        waitForText("Not paired")
+        composeRule.onNodeWithTag("node_pair_button").assertIsDisplayed()
+        composeRule.onNodeWithText("Add child agent").assertIsDisplayed()
+        assertTrue(
+            "Paired-only actions must stay hidden while unpaired",
+            composeRule.onAllNodesWithTag("node_rescan_button").fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithTag("node_unpair_button").fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithTag("node_sync_button").fetchSemanticsNodes().isEmpty(),
+        )
+        assertTrue(
+            "No Agent Node config editors may be introduced",
+            listOf(
+                "node_projects_row", "node_models_row", "node_providers_row",
+                "node_config_row", "node_devices_row", "node_logs_row",
+            ).all { tag -> composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty() },
+        )
+        composeRule.onNodeWithTag("node_pair_button").performClick()
+        CollabTestSupport.waitFor("Add child agent starts QR pairing") {
+            viewModel.uiState.value.route == AppRoute.PairScanner
+        }
+        waitForTag("pair_scanner_screen")
+    }
+
+    @Test
+    fun childAgentDetailBackReturnsToEntryOriginAndPreservesDetailChain() {
+        val gateway = configuredGateway()
+        assertTrue(runBlocking { app.container.resetForTests(gateway, FakeUiKimiGateway()) })
+        runBlocking { app.container.stores!!.cache.savePaired(CollabTestSupport.pairedNode()) }
+        val viewModel = launch()
+
+        runOnMain { viewModel.navigate(AppRoute.Node) }
+        waitForTag("settings_node_screen")
+        waitForTag("child_agent_row_task")
+        runOnMain { viewModel.navigate(AppRoute.ChildAgentDetail("task")) }
+        waitForTag("settings_child_agent_detail_screen")
+
+        // Opening another detail from detail must preserve the original Capabilities origin.
+        runOnMain { viewModel.navigate(AppRoute.ChildAgentDetail("second")) }
+        CollabTestSupport.waitFor("second detail route active") {
+            viewModel.uiState.value.route == AppRoute.ChildAgentDetail("second")
+        }
+        runOnMain { viewModel.back() }
+        CollabTestSupport.waitFor("detail back returns to Capabilities") {
+            viewModel.uiState.value.route == AppRoute.Node
+        }
+        waitForTag("settings_node_screen")
+
+        runOnMain { viewModel.navigate(AppRoute.ChildAgents) }
+        waitForTag("settings_child_agents_screen")
+        runOnMain { viewModel.navigate(AppRoute.ChildAgentDetail("task")) }
+        waitForTag("settings_child_agent_detail_screen")
+        runOnMain { viewModel.navigate(AppRoute.ChildAgentDetail("second")) }
+        CollabTestSupport.waitFor("second detail route active from child list") {
+            viewModel.uiState.value.route == AppRoute.ChildAgentDetail("second")
+        }
+        runOnMain { viewModel.back() }
+        CollabTestSupport.waitFor("detail back returns to child agents list") {
+            viewModel.uiState.value.route == AppRoute.ChildAgents
+        }
+        waitForTag("settings_child_agents_screen")
     }
 
     @Test
@@ -246,6 +318,22 @@ class NodeConfigUiTest {
     private fun configuredGateway() = FakeUiNodeGateway().apply {
         projects = listOf(project)
         agents = listOf(agent)
+        agentDetails = mapOf(
+            "task" to NodeAgentDetail(
+                id = "task",
+                name = "Task",
+                description = "Implementation",
+                provider = "kimi-code",
+                modelAlias = "k3.1-pro",
+                modelName = "Kimi K3.1 Pro",
+                modelId = "k3.1-pro",
+                effort = "high",
+                revision = 2,
+                contextWindow = 1_000_000,
+                prompt = "Read-only child prompt",
+                tools = listOf(NodeAgentTool("read", "Read files")),
+            ),
+        )
         workers = listOf(worker)
         nodeInfo = NodeInfo(
             nodeId = CollabTestSupport.TEST_NODE_ID,

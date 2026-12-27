@@ -1,6 +1,7 @@
 package app.collab.net
 
 import app.collab.model.NodeAgent
+import app.collab.model.NodeAgentDetail
 import app.collab.model.NodeInfo
 import app.collab.model.NodeProvider
 import app.collab.model.PairRequest
@@ -64,6 +65,8 @@ interface NodeGateway {
     suspend fun getProjects(connection: NodeConnection): List<ProjectInfo>
 
     suspend fun getAgents(connection: NodeConnection): List<NodeAgent>
+
+    suspend fun getAgent(connection: NodeConnection, id: String): NodeAgentDetail
 
     suspend fun getProviders(connection: NodeConnection): List<NodeProvider>
 

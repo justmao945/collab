@@ -210,23 +210,32 @@ func TestDerivePairingOrigin(t *testing.T) {
 
 func TestFixedBuiltins(t *testing.T) {
 	ag := BuiltinAgents()
-	if len(ag) != 2 {
+	if len(ag) != 1 {
 		t.Fatalf("agents = %+v", ag)
 	}
-	byID := map[string]AgentDef{}
-	for _, a := range ag {
-		byID[a.ID] = a
+	task := ag[0]
+	if task.ID != "task" || task.Name != "General Worker" || task.Provider != "opencode-go" ||
+		task.ModelAlias != "deepseek-v4.1-flash" || task.ModelName != "DeepSeek V4.1 Flash" ||
+		task.Effort != "max" || task.Prompt == "" {
+		t.Fatalf("task agent = %+v", task)
 	}
-	if byID["task"].Provider != "opencode-go" || byID["task"].ModelAlias != "deepseek-v4.1-flash" || byID["task"].Effort != "max" || byID["task"].Prompt == "" {
-		t.Fatalf("task agent = %+v", byID["task"])
+	if _, ok := LookupAgent("designer"); ok {
+		t.Fatal("removed designer agent still has an alias")
 	}
-	if byID["designer"].Provider != "kimi-code" || byID["designer"].ModelAlias != "k3.1-pro" || byID["designer"].Effort != "max" || byID["designer"].Prompt == "" {
-		t.Fatalf("designer agent = %+v", byID["designer"])
+	if _, ok := LookupAgent("missing"); ok {
+		t.Fatal("unknown agent lookup unexpectedly succeeded")
 	}
+	kimi := false
 	for _, m := range BuiltinModels() {
 		if m.DefaultEffort != "max" {
 			t.Fatalf("model default effort = %+v", m)
 		}
+		if m.Alias == "k3.1-pro" && m.Provider == "kimi-code" && m.ModelID == "k3.1-pro" {
+			kimi = true
+		}
+	}
+	if !kimi {
+		t.Fatal("fixed Kimi model definition should remain available internally")
 	}
 }
 

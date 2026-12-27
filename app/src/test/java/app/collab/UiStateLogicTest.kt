@@ -5,7 +5,9 @@ import app.collab.db.TimelineMessageEntity
 import app.collab.director.DirectorPhase
 import app.collab.director.DirectorState
 import app.collab.model.NodeAgent
+import app.collab.model.PairedNode
 import app.collab.model.WorkerSummary
+import app.collab.net.SyncStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -73,10 +75,9 @@ class UiStateLogicTest {
     fun builtInAgentsKeepNodeOrderAndBlankIdsAreHidden() {
         val agents = listOf(
             NodeAgent(id = "task", name = "Task"),
-            NodeAgent(id = "designer", name = "Designer"),
             NodeAgent(id = "", name = "Invalid"),
         )
-        assertEquals(listOf("task", "designer"), UiLogic.visibleAgents(agents).map { it.id })
+        assertEquals(listOf("task"), UiLogic.visibleAgents(agents).map { it.id })
     }
 
     @Test
@@ -88,11 +89,13 @@ class UiStateLogicTest {
             AppRoute.Settings,
             AppRoute.Agents,
             AppRoute.ChildAgents,
+            AppRoute.ChildAgentDetail("task"),
             AppRoute.LargeModels,
             AppRoute.ProviderDetail("kimi-code"),
             AppRoute.ProviderDetail("opencode-go"),
             AppRoute.Agent,
             AppRoute.AgentModel,
+            AppRoute.Wallpaper,
             AppRoute.Node,
             AppRoute.PairScanner,
         )
@@ -103,23 +106,81 @@ class UiStateLogicTest {
         assertEquals(AppRoute.Chat, RouteCodec.parent(AppRoute.Settings))
         assertEquals(AppRoute.Settings, RouteCodec.parent(AppRoute.Agents))
         assertEquals(AppRoute.Agents, RouteCodec.parent(AppRoute.ChildAgents))
+        assertEquals(AppRoute.ChildAgents, RouteCodec.parent(AppRoute.ChildAgentDetail("task")))
         assertEquals(AppRoute.Settings, RouteCodec.parent(AppRoute.LargeModels))
         assertEquals(AppRoute.LargeModels, RouteCodec.parent(AppRoute.ProviderDetail("kimi-code")))
         assertEquals(AppRoute.Agents, RouteCodec.parent(AppRoute.Agent))
         assertEquals(AppRoute.Agent, RouteCodec.parent(AppRoute.AgentModel))
+        assertEquals(AppRoute.Settings, RouteCodec.parent(AppRoute.Wallpaper))
         assertEquals(AppRoute.Settings, RouteCodec.parent(AppRoute.Node))
         assertEquals(AppRoute.Node, RouteCodec.parent(AppRoute.PairScanner))
         assertEquals(AppRoute.Chat, RouteCodec.decode("unknown-route"))
         assertEquals(AppRoute.ChildAgents, RouteCodec.decode("settings:child-agents"))
-        assertEquals(AppRoute.Agents, RouteCodec.decode("settings:agent-edit:designer"))
+        assertEquals(AppRoute.Agents, RouteCodec.decode("settings:agent-edit:custom"))
         assertEquals(AppRoute.Agents, RouteCodec.decode("settings:agents"))
         assertEquals(AppRoute.ChildAgents, RouteCodec.decode("settings:agents:children"))
+        assertEquals(AppRoute.ChildAgentDetail("task"), RouteCodec.decode("settings:agents:children:task"))
+        assertEquals(AppRoute.Wallpaper, RouteCodec.decode("settings:wallpaper"))
         assertEquals(AppRoute.Node, RouteCodec.decode("settings:node-config"))
         assertEquals(AppRoute.Node, RouteCodec.decode("settings:node-projects"))
         assertEquals(AppRoute.Node, RouteCodec.decode("settings:node-project:p1"))
         assertEquals(AppRoute.Node, RouteCodec.decode("settings:node-models"))
         assertEquals(AppRoute.Node, RouteCodec.decode("settings:node-devices"))
         assertEquals(AppRoute.Node, RouteCodec.decode("settings:node-logs"))
+    }
+
+    @Test
+    fun childAgentDetailBackOriginFollowsEntryPageAndPreservesDetailChain() {
+        assertEquals("settings:node", RouteCodec.childAgentOriginFor(AppRoute.Node, null))
+        assertEquals(
+            "settings:node",
+            RouteCodec.childAgentOriginFor(AppRoute.ChildAgentDetail("task"), "settings:node"),
+        )
+        assertEquals(
+            "settings:agents:children",
+            RouteCodec.childAgentOriginFor(AppRoute.ChildAgents, "settings:node"),
+        )
+        assertEquals(
+            "settings:agents:children",
+            RouteCodec.childAgentOriginFor(AppRoute.ChildAgentDetail("task"), null),
+        )
+        assertEquals(
+            "settings:agents:children",
+            RouteCodec.childAgentOriginFor(AppRoute.ChildAgentDetail("task"), "chat"),
+        )
+        assertEquals(AppRoute.Node, RouteCodec.childAgentBackParent("settings:node"))
+        assertEquals(AppRoute.ChildAgents, RouteCodec.childAgentBackParent("settings:agents:children"))
+        // Missing or invalid saved origin restores safely to the child-agents list.
+        assertEquals(AppRoute.ChildAgents, RouteCodec.childAgentBackParent(null))
+        assertEquals(AppRoute.ChildAgents, RouteCodec.childAgentBackParent("chat"))
+        // Existing route-codec wire strings remain unchanged.
+        assertEquals("settings:agents:children:task", RouteCodec.encode(AppRoute.ChildAgentDetail("task")))
+        assertEquals("settings:node", RouteCodec.encode(AppRoute.Node))
+        assertEquals(AppRoute.ChildAgentDetail("task"), RouteCodec.decode("settings:agents:children:task"))
+        assertEquals(AppRoute.Node, RouteCodec.decode("settings:node"))
+    }
+
+    @Test
+    fun uiSyncStatusIgnoresClockOnlyTicksUntilVisibleStateOrIdentityChanges() {
+        val paired = PairedNode(
+            nodeId = "node-1",
+            origin = "http://192.168.1.20:7443",
+            nodeName = "Node One",
+            deviceId = "device-1",
+            token = "token-1",
+            pairedAt = 1,
+        )
+        val base = SyncStatus(syncing = false, connected = true, lastSyncedAt = 100, lastError = null)
+        val clockTick = base.copy(lastSyncedAt = 200)
+        assertEquals(base, mergeUiSyncStatus(paired, base, paired, clockTick))
+        assertEquals(clockTick.copy(connected = false), mergeUiSyncStatus(paired, base, paired, clockTick.copy(connected = false)))
+        assertEquals(clockTick.copy(syncing = true), mergeUiSyncStatus(paired, base, paired, clockTick.copy(syncing = true)))
+        assertEquals(clockTick.copy(lastError = "offline"), mergeUiSyncStatus(paired, base, paired, clockTick.copy(lastError = "offline")))
+        assertEquals(
+            clockTick,
+            mergeUiSyncStatus(paired, base, paired.copy(deviceId = "device-2"), clockTick),
+        )
+        assertEquals(clockTick, mergeUiSyncStatus(null, base, paired, clockTick))
     }
 
     @Test

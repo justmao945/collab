@@ -89,8 +89,8 @@ func contextMessagesToProvider(messages []model.ContextMessage) []provider.Messa
 	return out
 }
 
-func initialWorkerMessages(profilePrompt, brief string) []model.ContextMessage {
-	return providerMessagesToContext(newModelContext(profilePrompt, brief).Messages)
+func initialWorkerMessages(profilePrompt, brief, projectInstructions string) []model.ContextMessage {
+	return providerMessagesToContext(newModelContext(profilePrompt, brief, projectInstructions).Messages)
 }
 
 func modelContextFromWorkerContext(wc model.WorkerContext) *modelContext {

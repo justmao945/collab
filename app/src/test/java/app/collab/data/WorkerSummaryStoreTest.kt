@@ -53,6 +53,42 @@ class WorkerSummaryStoreTest {
     }
 
     @Test
+    fun observedMergeProtectsTerminalAndPrefersNewerTimestamp() {
+        val store = WorkerSummaryStore()
+        val terminal = WorkerSummary(id = "w1", status = "failed", updatedAt = 100)
+        store.replaceAuthoritative(listOf(terminal))
+        val staleActive = WorkerSummary(id = "w1", status = "running", updatedAt = 9999)
+        assertEquals(terminal, store.mergeObserved(staleActive))
+        assertEquals(terminal, store.get("w1"))
+
+        val active = WorkerSummary(id = "w1", status = "running", updatedAt = 5000)
+        store.replaceAuthoritative(listOf(active))
+        val directTerminal = WorkerSummary(id = "w1", status = "idle", updatedAt = 1000)
+        assertEquals(directTerminal, store.mergeObserved(directTerminal))
+        assertEquals(directTerminal, store.get("w1"))
+
+        val newerActive = WorkerSummary(id = "w1", status = "queued", updatedAt = 6000)
+        assertEquals(
+            "terminal must not regress to newer-timestamped active",
+            directTerminal,
+            store.mergeObserved(newerActive),
+        )
+        assertEquals(directTerminal, store.get("w1"))
+
+        val active2 = WorkerSummary(id = "w2", status = "running", updatedAt = 5000)
+        store.mergeObserved(active2)
+        val newerActive2 = WorkerSummary(id = "w2", status = "queued", updatedAt = 6000)
+        assertEquals(newerActive2, store.mergeObserved(newerActive2))
+        val olderActive = WorkerSummary(id = "w2", status = "running", updatedAt = 5500)
+        assertEquals(newerActive2, store.mergeObserved(olderActive))
+        val newerTerminal = WorkerSummary(id = "w2", status = "failed", updatedAt = 7000)
+        assertEquals(newerTerminal, store.mergeObserved(newerTerminal))
+        val olderTerminal = WorkerSummary(id = "w2", status = "idle", updatedAt = 6500)
+        assertEquals(newerTerminal, store.mergeObserved(olderTerminal))
+        assertEquals(listOf(directTerminal, newerTerminal), store.snapshot())
+    }
+
+    @Test
     fun detailUpsertReplacesInPlaceOrAppendsAtEnd() {
         val store = WorkerSummaryStore()
         store.replaceAuthoritative(

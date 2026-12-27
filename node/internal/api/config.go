@@ -8,6 +8,7 @@ import (
 	"collab/node/internal/model"
 	"collab/node/internal/provider"
 	"collab/node/internal/store"
+	"collab/node/internal/tools"
 )
 
 func (s *Node) handleListProjects(w http.ResponseWriter, r *http.Request) {
@@ -45,6 +46,52 @@ func (s *Node) handleListAgents(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	writeJSON(w, 200, map[string]any{"agents": out})
+}
+
+type agentToolInfo struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+type agentDetail struct {
+	ID            string          `json:"id"`
+	Name          string          `json:"name"`
+	Description   string          `json:"description"`
+	Provider      string          `json:"provider"`
+	ModelAlias    string          `json:"modelAlias"`
+	ModelName     string          `json:"modelName"`
+	ModelID       string          `json:"modelId"`
+	Effort        string          `json:"effort"`
+	Revision      int             `json:"revision"`
+	ContextWindow int             `json:"contextWindow"`
+	Prompt        string          `json:"prompt"`
+	Tools         []agentToolInfo `json:"tools"`
+}
+
+func (s *Node) handleGetAgent(w http.ResponseWriter, r *http.Request, id string) {
+	agent, ok := config.LookupAgent(id)
+	if !ok {
+		writeError(w, 404, "agent_not_found", "agent not found")
+		return
+	}
+	spec, ok := provider.Lookup(agent.Provider, agent.ModelID)
+	if !ok {
+		writeError(w, 500, "internal_error", "built-in agent model is not supported")
+		return
+	}
+	defs := tools.Definitions()
+	toolInfos := make([]agentToolInfo, 0, len(defs))
+	for _, def := range defs {
+		toolInfos = append(toolInfos, agentToolInfo{
+			Name: def.Function.Name, Description: def.Function.Description,
+		})
+	}
+	writeJSON(w, 200, agentDetail{
+		ID: agent.ID, Name: agent.Name, Description: agent.IntendedUse, Provider: agent.Provider,
+		ModelAlias: agent.ModelAlias, ModelName: agent.ModelName, ModelID: agent.ModelID,
+		Effort: agent.Effort, Revision: agent.Revision, ContextWindow: spec.ContextWindow,
+		Prompt: agent.Prompt, Tools: toolInfos,
+	})
 }
 
 type providerStatus struct {

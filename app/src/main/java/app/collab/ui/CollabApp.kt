@@ -38,6 +38,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +54,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.collab.AppRoute
 import app.collab.CollabViewModel
 import app.collab.R
+import app.collab.RouteCodec
 
 @Composable
 fun CollabApp(viewModel: CollabViewModel) {
@@ -63,6 +65,7 @@ fun CollabApp(viewModel: CollabViewModel) {
     var bottomBarHeightPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val bottomBarHeight = with(density) { bottomBarHeightPx.toDp() }
+    val saveableStateHolder = rememberSaveableStateHolder()
     val reportBottomBar: (AppRoute, Int) -> Unit = { route, heightPx ->
         bottomBarRoute = route
         bottomBarHeightPx = heightPx
@@ -98,32 +101,41 @@ fun CollabApp(viewModel: CollabViewModel) {
                 BackHandler(enabled = state.route != AppRoute.Chat) {
                     viewModel.back()
                 }
-                when (val route = state.route) {
-                    AppRoute.Chat -> ChatScreen(
-                        state = state,
-                        viewModel = viewModel,
-                        onComposerHeightChanged = { reportBottomBar(AppRoute.Chat, it) },
-                    )
-                    AppRoute.Tasks -> TasksScreen(state = state, viewModel = viewModel)
-                    is AppRoute.WorkerDetail -> WorkerDetailScreen(
-                        workerId = route.workerId,
-                        state = state,
-                        viewModel = viewModel,
-                        onBottomBarHeightChanged = { reportBottomBar(route, it) },
-                    )
-                    AppRoute.Settings -> SettingsRootScreen(state = state, viewModel = viewModel)
-                    AppRoute.Agents -> AgentsSettingsScreen(state = state, viewModel = viewModel)
-                    AppRoute.ChildAgents -> ChildAgentsScreen(state = state, viewModel = viewModel)
-                    AppRoute.LargeModels -> LargeModelsScreen(state = state, viewModel = viewModel)
-                    is AppRoute.ProviderDetail -> ProviderDetailScreen(
-                        providerId = route.providerId,
-                        state = state,
-                        viewModel = viewModel,
-                    )
-                    AppRoute.Agent -> AgentSettingsScreen(state = state, viewModel = viewModel)
-                    AppRoute.AgentModel -> AgentModelPickerScreen(state = state, viewModel = viewModel)
-                    AppRoute.Node -> NodeSettingsScreen(state = state, viewModel = viewModel)
-                    AppRoute.PairScanner -> PairScannerScreen(state = state, viewModel = viewModel)
+                val routeKey = RouteCodec.encode(state.route)
+                saveableStateHolder.SaveableStateProvider(routeKey) {
+                    when (val route = state.route) {
+                        AppRoute.Chat -> ChatScreen(
+                            state = state,
+                            viewModel = viewModel,
+                            onComposerHeightChanged = { reportBottomBar(AppRoute.Chat, it) },
+                        )
+                        AppRoute.Tasks -> TasksScreen(state = state, viewModel = viewModel)
+                        is AppRoute.WorkerDetail -> WorkerDetailScreen(
+                            workerId = route.workerId,
+                            state = state,
+                            viewModel = viewModel,
+                            onBottomBarHeightChanged = { reportBottomBar(route, it) },
+                        )
+                        AppRoute.Settings -> SettingsRootScreen(state = state, viewModel = viewModel)
+                        AppRoute.Agents -> AgentsSettingsScreen(state = state, viewModel = viewModel)
+                        AppRoute.ChildAgents -> ChildAgentsScreen(state = state, viewModel = viewModel)
+                        is AppRoute.ChildAgentDetail -> ChildAgentDetailScreen(
+                            agentId = route.agentId,
+                            state = state,
+                            viewModel = viewModel,
+                        )
+                        AppRoute.LargeModels -> LargeModelsScreen(state = state, viewModel = viewModel)
+                        is AppRoute.ProviderDetail -> ProviderDetailScreen(
+                            providerId = route.providerId,
+                            state = state,
+                            viewModel = viewModel,
+                        )
+                        AppRoute.Agent -> AgentSettingsScreen(state = state, viewModel = viewModel)
+                        AppRoute.AgentModel -> AgentModelPickerScreen(state = state, viewModel = viewModel)
+                        AppRoute.Wallpaper -> WallpaperScreen(state = state, viewModel = viewModel)
+                        AppRoute.Node -> NodeSettingsScreen(state = state, viewModel = viewModel)
+                        AppRoute.PairScanner -> PairScannerScreen(state = state, viewModel = viewModel)
+                    }
                 }
             }
         }

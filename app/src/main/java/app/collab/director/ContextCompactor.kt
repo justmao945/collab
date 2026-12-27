@@ -27,8 +27,9 @@ object ContextCompactor {
         "fetch",
         "project_list",
         "project_read",
-        "worker_profile_list",
+        "agent_list",
         "task_status",
+        "task_wait",
     )
 
     const val SHAKEN_TOOL_RESULT =

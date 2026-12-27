@@ -1,5 +1,6 @@
 package app.collab.director
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -33,6 +34,29 @@ internal fun JsonObject.optionalInt(name: String): Int? {
             ?: throw IllegalArgumentException("$name must be an integer.")
         return primitive.intOrNull ?: throw IllegalArgumentException("$name must be an integer.")
     }
+
+internal fun JsonObject.requireStringArray(name: String, maxItems: Int = Int.MAX_VALUE): List<String> {
+    val element = raw(name) ?: throw IllegalArgumentException("$name is required.")
+    val array = element as? JsonArray ?: throw IllegalArgumentException("$name must be an array.")
+    if (array.size > maxItems) throw IllegalArgumentException("$name must have at most $maxItems items.")
+    return array.mapIndexed { index, item ->
+        val primitive = item as? JsonPrimitive
+            ?: throw IllegalArgumentException("$name[$index] must be a string.")
+        if (item is JsonNull || !primitive.isString) {
+            throw IllegalArgumentException("$name[$index] must be a string.")
+        }
+        primitive.content
+    }
+}
+
+internal fun JsonObject.optionalStrictInt(name: String): Int? {
+    val element = raw(name) ?: return null
+    if (element is JsonNull) return null
+    val primitive = element as? JsonPrimitive
+        ?: throw IllegalArgumentException("$name must be an integer.")
+    if (primitive.isString) throw IllegalArgumentException("$name must be an integer.")
+    return primitive.intOrNull ?: throw IllegalArgumentException("$name must be an integer.")
+}
 
 internal fun JsonObject.optionalBoolean(name: String): Boolean? {
         val element = raw(name) ?: return null

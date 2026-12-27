@@ -80,9 +80,10 @@ class DirectorTools(
         "fetch",
         "project_list",
         "project_read",
-        "worker_profile_list",
-        "delegate_task",
+        "agent_list",
+        "task",
         "task_status",
+        "task_wait",
         "task_steer",
         "task_cancel",
     )
@@ -104,9 +105,10 @@ class DirectorTools(
                 "fetch" -> fetchTool(args)
                 "project_list" -> projectListTool()
                 "project_read" -> projectReadTool(args)
-                "worker_profile_list" -> workerProfileListTool()
-                "delegate_task" -> delegateTaskTool(args, toolCall, assistantLocalId)
+                "agent_list" -> agentListTool()
+                "task" -> taskTool(args, toolCall, assistantLocalId)
                 "task_status" -> taskStatusTool(args)
+                "task_wait" -> taskWaitTool(args)
                 "task_steer" -> taskSteerTool(args, toolCall, assistantLocalId)
                 "task_cancel" -> taskCancelTool(args, toolCall, assistantLocalId)
                 else -> error("unknown_tool", "Tool is not allowed.")
@@ -239,13 +241,13 @@ class DirectorTools(
         return result.toString()
     }
 
-    private suspend fun workerProfileListTool(): String {
+    private suspend fun agentListTool(): String {
         val connection = connection()
         val agents = gateway.getAgents(connection)
         cache.replaceAgents(agents)
         return buildJsonObject {
             put(
-                "profiles",
+                "agents",
                 buildJsonArray {
                     for (agent in agents) add(agentJson(agent))
                 },
@@ -253,7 +255,7 @@ class DirectorTools(
         }.toString()
     }
 
-    private suspend fun delegateTaskTool(
+    private suspend fun taskTool(
         args: JsonObject,
         call: ModelToolCall,
         assistantLocalId: String,
@@ -263,7 +265,7 @@ class DirectorTools(
         val profileId = args.requireString("profileId")
         val brief = args.requireString("brief").trim()
         require(brief.isNotEmpty() && brief.length <= 8000) { "Brief must be 1..8000 characters." }
-        val key = "director:delegate:$assistantLocalId:${call.id}:$projectId:$profileId"
+        val key = "director:task:$assistantLocalId:${call.id}:$projectId:$profileId"
         val requestId = cache.requestIdForKey(key, "worker_create")
         val worker = gateway.createWorker(
             connection = connection,
@@ -291,8 +293,17 @@ class DirectorTools(
             cache.trackWorkerMutation(cache.getPaired(), current)
         }
         chat.upsertWorkerCard(current)
-        return workerJson(worker)
+        return workerJson(current)
     }
+
+    private suspend fun taskWaitTool(args: JsonObject): String = executeTaskWaitTool(
+        args = args,
+        workers = workers,
+        gateway = gateway,
+        cache = cache,
+        chat = chat,
+        openConnection = ::connection,
+    )
 
     private suspend fun taskSteerTool(
         args: JsonObject,

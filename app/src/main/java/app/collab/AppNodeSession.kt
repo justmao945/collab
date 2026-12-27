@@ -7,6 +7,7 @@ import app.collab.data.NodeCacheStore
 import app.collab.data.SettingsStore
 import app.collab.data.WorkerSummaryStore
 import app.collab.data.trackWorkerMutation
+import app.collab.model.NodeAgentDetail
 import app.collab.model.PairedNode
 import app.collab.model.WorkerSummary
 import app.collab.net.NodeConnection
@@ -47,6 +48,11 @@ class AppNodeSession(
     }
 
     suspend fun syncNow(): Result<Unit> = sync.refreshNow()
+
+    suspend fun getAgent(agentId: String): NodeAgentDetail {
+        val connection = pairedConnection()
+        return gateway.getAgent(connection, agentId)
+    }
 
     suspend fun steerWorker(
         workerId: String,

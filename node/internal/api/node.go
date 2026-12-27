@@ -252,6 +252,19 @@ func (s *Node) routeDevice(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 405, "method_not_allowed", "method not allowed")
 		}
 	default:
+		if strings.HasPrefix(path, "/v1/agents/") {
+			rest := strings.TrimPrefix(path, "/v1/agents/")
+			if rest == "" || strings.Contains(rest, "/") {
+				writeError(w, 404, "not_found", "not found")
+				return
+			}
+			if r.Method != http.MethodGet {
+				writeError(w, 405, "method_not_allowed", "method not allowed")
+				return
+			}
+			s.handleGetAgent(w, r, rest)
+			return
+		}
 		const prefix = "/v1/workers/"
 		if strings.HasPrefix(path, prefix) {
 			rest := strings.TrimPrefix(path, prefix)

@@ -35,6 +35,8 @@ import app.collab.model.DEFAULT_AGENT_PROMPT
 import app.collab.model.ModelCompletion
 import app.collab.model.ModelDelta
 import app.collab.model.NodeAgent
+import app.collab.model.NodeAgentDetail
+import app.collab.model.NodeAgentTool
 import app.collab.model.ProjectInfo
 import app.collab.model.ToolSpec
 import app.collab.model.WorkerCounts
@@ -76,6 +78,20 @@ class PolishRegressionUiTest {
         modelId = "k2",
         effort = "low",
         revision = 2,
+    )
+    private val agentDetail = NodeAgentDetail(
+        id = "p1",
+        name = "Builder",
+        description = "Implementation",
+        provider = "kimi",
+        modelAlias = "kimi",
+        modelName = "Kimi K2",
+        modelId = "k2",
+        effort = "low",
+        revision = 2,
+        contextWindow = 1_000_000,
+        prompt = "Read-only child prompt",
+        tools = listOf(NodeAgentTool("read", "Read files")),
     )
     private val project = ProjectInfo(id = "proj", name = "Collab App", root = "/work", activeWorkers = 1)
     private val worker = WorkerSummary(
@@ -200,6 +216,7 @@ class PolishRegressionUiTest {
         val gateway = FakeUiNodeGateway().apply {
             projects = listOf(project)
             agents = listOf(agent)
+            agentDetails = mapOf("p1" to agentDetail)
             workers = listOf(worker)
         }
         assertTrue(runBlocking { app.container.resetForTests(gateway, FakeUiKimiGateway()) })
@@ -272,15 +289,20 @@ class PolishRegressionUiTest {
             composeRule.onAllNodesWithText("Signed in", substring = true)
                 .fetchSemanticsNodes().isEmpty(),
         )
+        composeRule.onNodeWithTag("child_agent_row_p1").performClick()
+        waitForTag("settings_child_agent_detail_screen")
+        waitForTag("child_agent_detail_summary")
+        composeRule.onNodeWithTag("child_agent_prompt_toggle").performClick()
+        waitForText("Read-only child prompt")
         assertTrue(
-            "Built-in child agent rows have no click action",
-            composeRule.onNodeWithTag("child_agent_row_p1")
-                .fetchSemanticsNode().config.getOrNull(SemanticsActions.OnClick) == null,
+            "Built-in child agent detail is read-only with no editor/archive controls",
+            composeRule.onAllNodesWithTag("child_profile_edit_screen").fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithTag("profile_save_button").fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithTag("agent_autosave").fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithText("Archive").fetchSemanticsNodes().isEmpty(),
         )
-        assertTrue(
-            "Built-in child agents are read-only with no editor route",
-            composeRule.onAllNodesWithTag("child_profile_edit_screen").fetchSemanticsNodes().isEmpty(),
-        )
+        composeRule.onNodeWithTag("top_bar_back").performClick()
+        waitForTag("settings_child_agents_screen")
         composeRule.onNodeWithTag("top_bar_back").performClick()
         waitForTag("settings_agents_screen")
         composeRule.onNodeWithTag("top_bar_back").performClick()

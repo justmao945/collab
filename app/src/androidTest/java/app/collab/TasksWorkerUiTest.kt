@@ -18,6 +18,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.collab.model.NodeAgent
+import app.collab.model.NodeAgentDetail
+import app.collab.model.NodeAgentTool
 import app.collab.model.ProjectInfo
 import app.collab.model.WorkerCounts
 import app.collab.model.WorkerSummary
@@ -49,6 +51,20 @@ class TasksWorkerUiTest {
         modelId = "k2",
         effort = "low",
         revision = 2,
+    )
+    private val agentDetail = NodeAgentDetail(
+        id = "p1",
+        name = "Builder",
+        description = "Implementation",
+        provider = "kimi",
+        modelAlias = "kimi",
+        modelName = "Kimi K2",
+        modelId = "k2",
+        effort = "low",
+        revision = 2,
+        contextWindow = 1_000_000,
+        prompt = "Read-only child prompt",
+        tools = listOf(NodeAgentTool("read", "Read files")),
     )
     private val project = ProjectInfo(id = "proj", name = "Collab App", root = "/work", activeWorkers = 1)
     private val worker = WorkerSummary(
@@ -98,6 +114,7 @@ class TasksWorkerUiTest {
         val gateway = FakeUiNodeGateway().apply {
             projects = listOf(project)
             agents = listOf(agent)
+            agentDetails = mapOf("p1" to agentDetail)
             workers = listOf(worker)
         }
         assertTrue(runBlocking { app.container.resetForTests(gateway, FakeUiKimiGateway()) })
@@ -221,15 +238,17 @@ class TasksWorkerUiTest {
         )
         composeRule.onNodeWithTag("child_agent_row_p1").assertExists()
         composeRule.onAllNodesWithText("Kimi K2", substring = true).fetchSemanticsNodes().isNotEmpty()
+        composeRule.onNodeWithTag("child_agent_row_p1").performClick()
+        waitForTag("settings_child_agent_detail_screen")
+        waitForTag("child_agent_detail_summary")
         assertTrue(
-            "read-only built-in agent rows have no click action",
-            composeRule.onNodeWithTag("child_agent_row_p1")
-                .fetchSemanticsNode().config.getOrNull(SemanticsActions.OnClick) == null,
+            "read-only built-in agent detail never opens an editor",
+            composeRule.onAllNodesWithTag("child_profile_edit_screen").fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithTag("profile_save_button").fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithTag("agent_autosave").fetchSemanticsNodes().isEmpty(),
         )
-        assertTrue(
-            "read-only built-in agents never open an editor",
-            composeRule.onAllNodesWithTag("child_profile_edit_screen").fetchSemanticsNodes().isEmpty(),
-        )
+        composeRule.onNodeWithTag("top_bar_back").performClick()
+        waitForTag("settings_child_agents_screen")
     }
 
     private fun waitForLoaded(scenario: ActivityScenario<MainActivity>): CollabViewModel {

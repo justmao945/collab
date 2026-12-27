@@ -110,7 +110,7 @@ class NodeSyncController(
     suspend fun refreshNow(): Result<Unit> {
         val paired = cache.getPaired() ?: return Result.failure(IllegalStateException("Not paired"))
         val result = try {
-            mutex.withLock { refreshLocked(paired) }
+            mutex.withLock { refreshLocked(paired, markSyncing = true) }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -157,7 +157,7 @@ class NodeSyncController(
     private suspend fun runPollLoop(paired: PairedNode) {
         while (currentCoroutineContext().isActive) {
             try {
-                mutex.withLock { refreshLocked(paired) }
+                mutex.withLock { refreshLocked(paired, markSyncing = false) }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -173,8 +173,12 @@ class NodeSyncController(
         }
     }
 
-    private suspend fun refreshLocked(target: PairedNode) {
-        _status.update { it.copy(syncing = true) }
+    private suspend fun refreshLocked(target: PairedNode, markSyncing: Boolean) {
+        if (markSyncing) {
+            _status.update { current ->
+                if (current.syncing) current else current.copy(syncing = true)
+            }
+        }
         try {
             val connection = target.toConnection()
             val identity = RemoteNodeCachePolicy.identity(target)

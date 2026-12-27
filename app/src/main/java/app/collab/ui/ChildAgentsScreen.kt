@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
@@ -12,17 +11,19 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import app.collab.AppRoute
 import app.collab.CollabUiState
 import app.collab.CollabViewModel
 import app.collab.R
 import app.collab.UiLogic
 import app.collab.model.NodeAgent
 
-/** Read-only list of built-in static child agents returned by the paired Agent Node. */
+/** Read-only list of built-in static child agents returned by the paired Node. */
 @Composable
 fun ChildAgentsScreen(
     state: CollabUiState,
@@ -57,7 +58,7 @@ fun ChildAgentsScreen(
         SettingsScrollContent(
             modifier = Modifier
                 .weight(1f)
-                .align(androidx.compose.ui.Alignment.CenterHorizontally)
+                .align(Alignment.CenterHorizontally)
                 .fillMaxWidth(),
         ) {
             if (paired == null) {
@@ -82,22 +83,39 @@ fun ChildAgentsScreen(
                         modifier = Modifier.testTag("child_agents_empty"),
                     )
                 } else {
-                    QuietCard {
-                        Column(modifier = Modifier.padding(6.dp)) {
-                            agents.forEachIndexed { index, agent ->
-                                if (index > 0) Hairline(Modifier.padding(start = 64.dp, end = 14.dp))
-                                AgentReadOnlyRow(agent)
-                            }
-                        }
-                    }
+                    ChildAgentList(
+                        agents = agents,
+                        onOpen = { agentId -> viewModel.navigate(AppRoute.ChildAgentDetail(agentId)) },
+                    )
                 }
             }
         }
     }
 }
 
+/** Shared frame-less read-only child agent cards with even spacing between rows. */
 @Composable
-private fun AgentReadOnlyRow(agent: NodeAgent) {
+internal fun ChildAgentList(
+    agents: List<NodeAgent>,
+    onOpen: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        agents.forEach { agent ->
+            ChildAgentCard(agent = agent, onClick = { onOpen(agent.id) })
+        }
+    }
+}
+
+@Composable
+internal fun ChildAgentCard(
+    agent: NodeAgent,
+    onClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
     val model = listOf(agent.modelName, agent.modelAlias)
         .firstOrNull { it.isNotBlank() }
         .orEmpty()
@@ -119,7 +137,8 @@ private fun AgentReadOnlyRow(agent: NodeAgent) {
         ready = true,
         statusText = agent.id,
         neutralStatus = true,
-        onClick = null,
+        onClick = onClick,
         testTag = "child_agent_row_${agent.id}",
+        modifier = modifier,
     )
 }

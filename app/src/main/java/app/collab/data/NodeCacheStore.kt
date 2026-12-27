@@ -236,8 +236,13 @@ class NodeCacheStore(
         agents: List<NodeAgent>,
     ): Boolean = db.withTransaction {
         if (!owns(identity)) return@withTransaction false
-        replaceProjects(projects)
-        replaceAgents(agents)
+        // Polling must not rewrite identical read-only rows or emit needless Room invalidations.
+        val currentProjects = projectDao.getAll().map { it.id to it.name }
+        val nextProjects = projects.filter { it.id.isNotBlank() }.map { it.id to it.name }
+        if (currentProjects != nextProjects) replaceProjects(projects)
+        val currentAgents = profileDao.getAll().map { it.toModel().copy(modelId = "") }
+        val nextAgents = agents.filter { it.id.isNotBlank() }.map { it.copy(modelId = "") }
+        if (currentAgents != nextAgents) replaceAgents(agents)
         true
     }
 

@@ -18,12 +18,12 @@ collab-node serve (Go, single process)
 Node host filesystem / configured project roots / allowlisted provider HTTPS endpoints
 ```
 
-`docs/node-api.md` is the precise contract for config fields, CLI, files, routes, DTOs, and recovery rules. Android cannot edit Node configuration or provider keys; Node and Android are latest-only and older clients are incompatible.
+`docs/node-api.md` is the precise contract for config fields, CLI, files, routes, DTOs, and recovery rules. Implementation architecture is in [`node-agent-loop.md`](node-agent-loop.md) (Node Worker loop/context/JSONL recovery) and [`director-agent-context.md`](director-agent-context.md) (Android Director prompt/context/compaction). Android cannot edit Node configuration or provider keys; Node and Android are latest-only and older clients are incompatible.
 
 ## Ownership
 
 - **Desktop/Node:** `config.json` is the only persistent Node configuration (desktop-authored; Android cannot write it); `devices.json` and pairing state are Node-owned.
-- **Static code:** built-in Agents, fixed provider/model allowlist, prompts, safe internal limits, and tool definitions; there are no Models/Profiles or config-write APIs.
+- **Static code:** built-in Agent catalog (`task`; fixed Kimi model/provider support retained internally), fixed provider/model allowlist, prompts, safe internal limits, and tool definitions; there are no Models/Profiles or config-write APIs.
 - **Worker authority:** each Worker owns one `tasks/<workerId>.jsonl` journal containing its frozen snapshot, context/messages, tool ledger, steers, result/usage, and completed idempotency records. No shared context journal, global event stream, or WebSocket exists.
 - **Android:** local Room v7 Chat/Director state and local Director provider accounts remain phone-owned. Node pairing stores `nodeId + deviceId` as cache identity and `origin` only as the last-working connection address; Node provider keys never reach the phone.
 
@@ -37,10 +37,10 @@ Node host filesystem / configured project roots / allowlisted provider HTTPS end
 ## Android boundary
 
 - **Pairing/rescan:** QR origin is only a reachability hint. Rescanning a QR for the same `nodeId` verifies the existing token at the scanned origin and updates origin/name without consuming the QR or creating a device (fallback/error details are in `docs/node-api.md`). Different or legacy no-nodeId pairing re-pairs and clears only remote caches; local unpair clears only phone state.
-- **Polling/UI:** Android polls foreground-only, fetches summary detail for an open Worker, and reconciles fully on foreground/resume, relevant route entry, pairing changes, and manual sync. Poll cadence and API details are in `docs/node-api.md`; there is no background push, event replay, or epoch.
+- **Polling/UI:** Android polls foreground-only, fetches summary detail for an open Worker, and reconciles fully on foreground/resume, relevant route entry, pairing changes, and internal refresh triggers. Poll cadence and API details are in `docs/node-api.md`; there is no background push, event replay, or epoch. `task_wait` performs its own bounded call-local direct poll of requested worker IDs; no Sync now button exists.
 - **Summary-only history:** `WorkerSummary` exposes stats/status/frozen names only; result text, prompts, messages, tool output, paths/evidence, and internal fields stay in Node task JSONL. Android keeps summaries in memory only, clears/ignores legacy remote Worker cache rows, preserves Room v7 local Chat, and caches projects/agents read-only.
 - **Restart completion tracking:** only active Worker IDs (bound to `nodeId`+`deviceId`) are persisted in settings so a completion that happened while the app was gone can be detected; completion triggers store only the deduped stats summary, never output.
-- **Screens:** Settings → Agents has local Chat/Director settings plus read-only child agents; Models is local Director provider accounts only; Agent Node is read-only connection/status/pairing help (sync, rescan/re-pair, local unpair). There are no mobile Node config/provider-key/project/device/log editors.
+- **Screens:** Settings → Agents has local Chat/Director settings plus read-only child agent catalog/detail (only built-in `task`); Models is local Director provider accounts only; Capabilities is read-only connection/status with Add child agent pairing, rescan/re-pair, and local unpair. There are no Sync now button or mobile Node config/provider-key/project/device/log editors.
 
 ## Trust and security limits
 

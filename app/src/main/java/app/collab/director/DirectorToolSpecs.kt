@@ -55,7 +55,7 @@ internal fun directorToolSpecs(): List<ToolSpec> = listOf(
             name = "project_read",
             description = "Read one bounded directory listing or one line range of a project file through " +
                 "the paired Agent Node. A single bounded lookup only: use it for trivial lookups of a known " +
-                "directory, file and range, and for targeted verification. Use delegate_task for multi-file " +
+                "directory, file and range, and for targeted verification. Use task for multi-file " +
                 "or cross-module exploration.",
             parameters = objectSchema(
                 properties = buildJsonObject {
@@ -68,12 +68,12 @@ internal fun directorToolSpecs(): List<ToolSpec> = listOf(
             ),
         ),
         ToolSpec(
-            name = "worker_profile_list",
-            description = "List built-in child agent profiles available on the paired Agent Node.",
+            name = "agent_list",
+            description = "List built-in child agents available on the paired Agent Node.",
             parameters = objectSchema(buildJsonObject {}, emptyList()),
         ),
         ToolSpec(
-            name = "delegate_task",
+            name = "task",
             description = "Create a child agent worker on the paired Agent Node for a project and profile. " +
                 "This is the default for substantial implementation and for multi-file or cross-module " +
                 "exploration, architecture analysis and broad symbol or search work. The brief must be " +
@@ -94,6 +94,33 @@ internal fun directorToolSpecs(): List<ToolSpec> = listOf(
             parameters = objectSchema(
                 properties = buildJsonObject { put("workerId", stringProp("Worker id.")) },
                 required = listOf("workerId"),
+            ),
+        ),
+        ToolSpec(
+            name = "task_wait",
+            description = "Wait for one or more child-agent tasks to finish and return only their " +
+                "WorkerSummary stats/status (never result, brief or output text). Returns immediately " +
+                "for terminal tasks, waits for all requested tasks, and never cancels workers. Default " +
+                "timeout ${TASK_WAIT_DEFAULT_TIMEOUT_SECONDS}s, max ${TASK_WAIT_MAX_TIMEOUT_SECONDS}s. " +
+                "On timeout returns each task's current status and a timedOut flag.",
+            parameters = objectSchema(
+                properties = buildJsonObject {
+                    put(
+                        "taskIds",
+                        stringArrayProp(
+                            "Task ids in desired output order; duplicates are removed " +
+                                "(1..$TASK_WAIT_MAX_IDS ids).",
+                        ),
+                    )
+                    put(
+                        "timeoutSeconds",
+                        integerProp(
+                            "Wait limit in seconds 1..$TASK_WAIT_MAX_TIMEOUT_SECONDS " +
+                                "(default $TASK_WAIT_DEFAULT_TIMEOUT_SECONDS).",
+                        ),
+                    )
+                },
+                required = listOf("taskIds"),
             ),
         ),
         ToolSpec(
@@ -140,4 +167,16 @@ private fun booleanProp(description: String): JsonObject = buildJsonObject {
         put("type", "boolean")
         put("description", description)
     }
+
+private fun stringArrayProp(description: String): JsonObject = buildJsonObject {
+    put("type", "array")
+    put("description", description)
+    put("items", buildJsonObject { put("type", "string") })
+    put("minItems", 1)
+    put("maxItems", TASK_WAIT_MAX_IDS)
+}
+
+internal const val TASK_WAIT_DEFAULT_TIMEOUT_SECONDS = 30
+internal const val TASK_WAIT_MAX_TIMEOUT_SECONDS = 120
+internal const val TASK_WAIT_MAX_IDS = 20
 

@@ -84,12 +84,20 @@ func (a *workerRuntime) runFresh() error {
 		return err
 	}
 	defer setup.Close()
+	instructionFiles, err := loadProjectInstructions(setup.root)
+	if err != nil {
+		return err
+	}
+	projectInstructions, err := formatProjectInstructions(instructionFiles)
+	if err != nil {
+		return err
+	}
 	a.mu.Lock()
 	if a.finalized || a.aborting || a.shuttingDown || a.rec.Status != "queued" {
 		a.mu.Unlock()
 		return errStopped
 	}
-	initial := initialWorkerMessages(a.rec.ProfilePrompt, a.rec.Brief)
+	initial := initialWorkerMessages(a.rec.ProfilePrompt, a.rec.Brief, projectInstructions)
 	a.rec.CurrentActivity = "Thinking"
 	a.rec.Turn = 1
 	a.rec.Error = ""

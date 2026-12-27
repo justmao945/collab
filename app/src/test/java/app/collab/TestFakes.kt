@@ -31,6 +31,8 @@ import app.collab.model.ProjectInfo
 import app.collab.model.WorkerCreateRequest
 import app.collab.model.WorkerSummary
 import app.collab.net.NodeConnection
+import app.collab.net.NodeException
+import app.collab.model.NodeAgentDetail
 import app.collab.net.NodeGateway
 import app.collab.net.WorkerPage
 import kotlinx.coroutines.flow.Flow
@@ -251,8 +253,10 @@ class FakeNodeGateway : NodeGateway {
     var getNodeHandler: (NodeConnection) -> NodeInfo = { nodeInfo }
     var projects: List<ProjectInfo> = emptyList()
     var agents: List<NodeAgent> = emptyList()
+    var agentDetails: Map<String, NodeAgentDetail> = emptyMap()
     var providers: List<NodeProvider> = emptyList()
     var workers: List<WorkerSummary> = emptyList()
+    var getWorkerHandler: (suspend (String) -> WorkerSummary?)? = null
     var workerPages: List<WorkerPage>? = null
     var readProjectResult: JsonObject = JsonObject(emptyMap())
     var pairHandler: (app.collab.net.QrPayload, String) -> NodeConnection = { qr, deviceName ->
@@ -308,6 +312,12 @@ class FakeNodeGateway : NodeGateway {
         return agents
     }
 
+    override suspend fun getAgent(connection: NodeConnection, id: String): NodeAgentDetail {
+        calls += "getAgent:$id"
+        return agentDetails[id]
+            ?: throw NodeException(404, "not_found", "Unknown child agent: $id")
+    }
+
     override suspend fun getProviders(connection: NodeConnection): List<NodeProvider> {
         calls += "getProviders"
         return providers
@@ -343,7 +353,9 @@ class FakeNodeGateway : NodeGateway {
 
     override suspend fun getWorker(connection: NodeConnection, id: String): WorkerSummary {
         calls += "getWorker:$id"
-        return workers.firstOrNull { it.id == id } ?: WorkerSummary(id = id)
+        getWorkerHandler?.let { handler -> handler(id)?.let { return it } }
+        return workers.firstOrNull { it.id == id }
+            ?: throw NodeException(404, "not_found", "Unknown worker: $id")
     }
 
     override suspend fun createWorker(

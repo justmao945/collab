@@ -36,8 +36,9 @@ import app.collab.AppRoute
 import app.collab.CollabUiState
 import app.collab.CollabViewModel
 import app.collab.R
+import app.collab.UiLogic
 
-/** Agent Node connection/status is strictly read-only; configuration lives in desktop config.json. */
+/** Capabilities: read-only Node status/pair help plus built-in child agents. */
 @Composable
 fun NodeSettingsScreen(
     state: CollabUiState,
@@ -47,6 +48,7 @@ fun NodeSettingsScreen(
     val paired = state.pairedNode
     val info = state.nodeInfo
     val syncStatus = state.syncStatus
+    val agents = if (paired == null) emptyList() else UiLogic.visibleAgents(state.agents)
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -74,7 +76,7 @@ fun NodeSettingsScreen(
                 QuietCard {
                     Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             StatusDot(
@@ -118,12 +120,9 @@ fun NodeSettingsScreen(
                                 text = stringResource(R.string.node_unpaired_hint),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .padding(top = 2.dp)
-                                    .testTag("node_unpaired_hint"),
+                                modifier = Modifier.testTag("node_unpaired_hint"),
                             )
                         } else {
-                            Hairline(Modifier.padding(vertical = 4.dp))
                             NodeInfoLine(
                                 text = stringResource(
                                     R.string.node_name_label,
@@ -158,11 +157,10 @@ fun NodeSettingsScreen(
                                     )
                                 }
                             }
-                            Hairline(Modifier.padding(vertical = 4.dp))
-                            val syncStateText = when {
-                                syncStatus.syncing -> stringResource(R.string.node_sync_state_syncing)
-                                syncStatus.connected -> stringResource(R.string.node_sync_state_polling)
-                                else -> stringResource(R.string.node_sync_state_offline)
+                            val syncStateText = if (syncStatus.connected) {
+                                stringResource(R.string.node_sync_state_polling)
+                            } else {
+                                stringResource(R.string.node_sync_state_offline)
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 StatusDot(
@@ -201,9 +199,7 @@ fun NodeSettingsScreen(
                                 ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .padding(top = 2.dp)
-                                    .testTag("node_readonly_summary"),
+                                modifier = Modifier.testTag("node_readonly_summary"),
                             )
                         }
                     }
@@ -211,21 +207,27 @@ fun NodeSettingsScreen(
 
                 if (paired == null) {
                     CollabPrimaryButton(
-                        text = stringResource(R.string.node_pair_action),
+                        text = stringResource(R.string.node_add_child_agent_action),
                         onClick = { viewModel.navigate(AppRoute.PairScanner) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("node_pair_button"),
                     )
                 } else {
-                    CollabPrimaryButton(
-                        text = stringResource(R.string.node_sync_now_action),
-                        onClick = { viewModel.syncNow() },
-                        enabled = !syncStatus.syncing,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("node_sync_button"),
-                    )
+                    if (agents.isEmpty()) {
+                        SettingsNotice(
+                            title = stringResource(R.string.child_agents_empty),
+                            message = stringResource(R.string.child_agents_empty_hint),
+                            modifier = Modifier.testTag("capabilities_agents_empty"),
+                        )
+                    } else {
+                        ChildAgentList(
+                            agents = agents,
+                            onOpen = { agentId ->
+                                viewModel.navigate(AppRoute.ChildAgentDetail(agentId))
+                            },
+                        )
+                    }
                     CollabSecondaryButton(
                         text = stringResource(R.string.node_rescan_action),
                         onClick = { viewModel.navigate(AppRoute.PairScanner) },
@@ -233,7 +235,6 @@ fun NodeSettingsScreen(
                             .fillMaxWidth()
                             .testTag("node_rescan_button"),
                     )
-                    Hairline(Modifier.padding(vertical = 4.dp))
                     CollabSecondaryButton(
                         text = stringResource(R.string.node_unpair_action),
                         onClick = { showUnpairConfirm = true },

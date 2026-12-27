@@ -36,4 +36,6 @@ cd node && go test ./... && go vet ./...
 
 - [docs/node-api.md](docs/node-api.md) — exact config/CLI, pairing, routes, WorkerSummary, recovery.
 - [docs/architecture.md](docs/architecture.md) — components, ownership, Android boundary, security limits.
+- [docs/node-agent-loop.md](docs/node-agent-loop.md) — Node Worker lifecycle, context/compaction, JSONL recovery, known limits.
+- [docs/director-agent-context.md](docs/director-agent-context.md) — Android Director prompt, context store, compaction, recovery, known limits.
 - [AGENTS.md](AGENTS.md) — contributor rules and commands.

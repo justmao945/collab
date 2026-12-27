@@ -101,6 +101,11 @@ func TestWorkerCreateValidationPrecheckSummaryAndPolling(t *testing.T) {
 	}, env.token); status != 404 || !strings.Contains(string(raw), "profile_not_found") {
 		t.Fatalf("missing profile = %d %s", status, raw)
 	}
+	if status, raw := env.do(http.MethodPost, "/v1/workers", map[string]any{
+		"requestId": "r-designer", "projectId": "demo", "profileId": "designer", "brief": "hello",
+	}, env.token); status != 404 || !strings.Contains(string(raw), "profile_not_found") {
+		t.Fatalf("removed designer profile = %d %s", status, raw)
+	}
 
 	brief := "Secret result detail\nTOP-SECRET-BRIEF-DETAIL"
 	createBody := map[string]any{"requestId": "create-1", "projectId": "demo", "profileId": "task", "brief": brief}
@@ -151,7 +156,7 @@ func TestWorkerCreateValidationPrecheckSummaryAndPolling(t *testing.T) {
 
 	// NO_USAGE counts the successful round in requests but keeps token values null.
 	status, raw = env.do(http.MethodPost, "/v1/workers", map[string]any{
-		"requestId": "create-2", "projectId": "demo", "profileId": "designer", "brief": "NO_USAGE display name\nsecond line",
+		"requestId": "create-2", "projectId": "demo", "profileId": "task", "brief": "NO_USAGE display name\nsecond line",
 	}, env.token)
 	if status != 201 {
 		t.Fatalf("create NO_USAGE = %d %s", status, raw)

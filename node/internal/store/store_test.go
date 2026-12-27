@@ -77,6 +77,32 @@ func TestBootstrapLockLegacyAndConfigValidation(t *testing.T) {
 	}
 }
 
+func TestHistoricalDesignerWorkerSnapshotLoads(t *testing.T) {
+	env := newTestStoreEnv(t, nil)
+	rec := testWorkerRecord("w-designer-history", "idle", "historical designer task")
+	rec.ProfileID = "designer"
+	rec.ProfileName = "Designer"
+	rec.ProfileRevision = 1
+	rec.ModelAlias = "k3.1-pro"
+	rec.ModelName = "Kimi K3.1 Pro"
+	rec.Provider = "kimi-code"
+	rec.ModelID = "k3.1-pro"
+	if err := env.st.CreateWorker(&rec); err != nil {
+		t.Fatalf("write historical snapshot: %v", err)
+	}
+	st := env.reopen()
+	summaries, _, err := st.ListWorkerSummaries(false, "", 10)
+	if err != nil || len(summaries) != 1 {
+		t.Fatalf("historical summaries = %+v err=%v", summaries, err)
+	}
+	got := summaries[0]
+	if got.ID != "w-designer-history" || got.ProfileID != "designer" || got.ProfileName != "Designer" ||
+		got.ProfileRevision != 1 || got.ModelAlias != "k3.1-pro" || got.ModelName != "Kimi K3.1 Pro" ||
+		got.Effort != "max" || got.Status != "idle" {
+		t.Fatalf("historical designer summary = %+v", got)
+	}
+}
+
 func TestWorkerStatusContractRejectsDead(t *testing.T) {
 	env := newTestStoreEnv(t, nil)
 	rec := testWorkerRecord("w-invalid-dead", "dead", "invalid status")

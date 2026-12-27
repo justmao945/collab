@@ -1,16 +1,15 @@
 package app.collab
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import app.collab.director.DirectorEngine
 import app.collab.model.NodeInfo
 import app.collab.model.PairedNode
-import app.collab.net.NodeException
+import app.collab.model.WallpaperIds
 import app.collab.net.NodeSyncController
-import app.collab.net.NodeTransportException
-import app.collab.net.QrFormatException
 import app.collab.net.QrPayloadParser
 import app.collab.net.SyncStatus
 import java.util.UUID
@@ -38,6 +37,7 @@ class CollabViewModel(
     val uiState: StateFlow<CollabUiState> = _uiState.asStateFlow()
 
     private val collectorJobs = mutableListOf<Job>()
+    private var childAgentDetailJob: Job? = null
     private val providerSettings: ProviderSettingsController by lazy {
         ProviderSettingsController(
             container = container,
@@ -45,7 +45,16 @@ class CollabViewModel(
             state = { _uiState.value },
             update = { transform -> _uiState.update(transform) },
             setMessage = ::setMessage,
-            errorText = ::errorText,
+            errorText = ::uiErrorText,
+        )
+    }
+
+    private val wallpaper: WallpaperController by lazy {
+        WallpaperController(
+            container = container,
+            scope = viewModelScope,
+            update = { transform -> _uiState.update(transform) },
+            setMessage = ::setMessage,
         )
     }
 
@@ -57,7 +66,7 @@ class CollabViewModel(
             state = { _uiState.value },
             update = { transform -> _uiState.update(transform) },
             setMessage = ::setMessage,
-            errorText = ::errorText,
+            errorText = ::uiErrorText,
             navigate = ::navigate,
         )
     }
@@ -89,7 +98,9 @@ class CollabViewModel(
         if (stores != null && director != null && sync != null) {
             attachCollectors(director, sync)
         }
+        _uiState.update { it.copy(customWallpaperAvailable = container.hasCustomWallpaper()) }
         if (_uiState.value.route.isProviderRoute()) loadApiKeysForEditing()
+        (_uiState.value.route as? AppRoute.ChildAgentDetail)?.let { loadChildAgentDetail(it.agentId) }
         maybeRefreshRoute(_uiState.value.route)
     }
 
@@ -125,6 +136,7 @@ class CollabViewModel(
                         directorActive = directorState.active,
                         directorPhase = directorState.phase,
                         streamingText = directorState.streamingText,
+                        lastPromptTokens = directorState.lastPromptTokens,
                     )
                 }
             }
@@ -156,12 +168,11 @@ class CollabViewModel(
             ) { paired, status, info, legacy, reset ->
                 NodeCollectorState(paired, status, info, legacy || reset)
             }.collect { node ->
-                _uiState.update {
-                    it.copy(
-                        pairedNode = node.paired,
-                        syncStatus = node.status,
-                        nodeInfo = node.info,
-                        pairingResetRequired = node.resetRequired,
+                _uiState.update { current ->
+                    val sync = mergeUiSyncStatus(current.pairedNode, current.syncStatus, node.paired, node.status)
+                    current.copy(
+                        pairedNode = node.paired, syncStatus = sync,
+                        nodeInfo = node.info, pairingResetRequired = node.resetRequired,
                     )
                 }
             }
@@ -176,6 +187,16 @@ class CollabViewModel(
                         it.copy(agentSettings = settings, providerKeyPresent = keyPresence)
                     }
                 }
+        }
+        launchCollector {
+            stores.settings.observeWallpaper().collect { wallpaper ->
+                _uiState.update {
+                    it.copy(
+                        wallpaper = wallpaper,
+                        customWallpaperAvailable = container.hasCustomWallpaper(),
+                    )
+                }
+            }
         }
     }
 
@@ -204,7 +225,7 @@ class CollabViewModel(
         viewModelScope.launch {
             val result = container.sendPrompt(text)
             if (result.isFailure) {
-                val message = errorText(result.exceptionOrNull())
+                val message = uiErrorText(result.exceptionOrNull())
                 _uiState.update { current ->
                     if (current.draft.isBlank()) {
                         savedStateHandle[KEY_DRAFT] = text
@@ -247,9 +268,32 @@ class CollabViewModel(
         } else if (route !is AppRoute.ProviderDetail) {
             savedStateHandle.remove<String>(KEY_PROVIDER_PARENT)
         }
+        if (route is AppRoute.ChildAgentDetail) {
+            savedStateHandle[KEY_CHILD_AGENT_PARENT] = RouteCodec.childAgentOriginFor(
+                previousRoute,
+                savedStateHandle.get<String>(KEY_CHILD_AGENT_PARENT),
+            )
+        } else {
+            savedStateHandle.remove<String>(KEY_CHILD_AGENT_PARENT)
+        }
+        if (route !is AppRoute.ChildAgentDetail) {
+            childAgentDetailJob?.cancel()
+            childAgentDetailJob = null
+        }
         _uiState.update {
             it.copy(
                 route = route,
+                childAgentDetail = if (route is AppRoute.ChildAgentDetail) it.childAgentDetail else null,
+                childAgentDetailLoading = if (route is AppRoute.ChildAgentDetail) {
+                    it.childAgentDetailLoading
+                } else {
+                    false
+                },
+                childAgentDetailError = if (route is AppRoute.ChildAgentDetail) {
+                    it.childAgentDetailError
+                } else {
+                    null
+                },
                 providerKeyLoaded = if (leavingProviders) emptyMap() else it.providerKeyLoaded,
                 providerKeysLoadedReady = if (leavingProviders) false else it.providerKeysLoadedReady,
                 providerUsage = if (leavingProviders) emptyMap() else it.providerUsage,
@@ -264,8 +308,48 @@ class CollabViewModel(
         if (route is AppRoute.ProviderDetail && _uiState.value.providerKeysLoadedReady) {
             loadProviderUsage(route.providerId)
         }
+        if (route is AppRoute.ChildAgentDetail) loadChildAgentDetail(route.agentId)
         maybeRefreshRoute(route)
     }
+
+    fun loadChildAgentDetail(agentId: String) {
+        childAgentDetailJob?.cancel()
+        _uiState.update {
+            it.copy(
+                childAgentDetail = null,
+                childAgentDetailLoading = true,
+                childAgentDetailError = null,
+            )
+        }
+        childAgentDetailJob = viewModelScope.launch {
+            val result = container.fetchAgentDetail(agentId)
+            if (_uiState.value.route != AppRoute.ChildAgentDetail(agentId)) return@launch
+            val detail = result.getOrNull()
+            if (detail != null) {
+                _uiState.update {
+                    it.copy(
+                        childAgentDetail = detail,
+                        childAgentDetailLoading = false,
+                        childAgentDetailError = null,
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        childAgentDetail = null,
+                        childAgentDetailLoading = false,
+                        childAgentDetailError = childAgentDetailErrorText(result.exceptionOrNull()),
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectWallpaper(id: String) = wallpaper.select(id)
+
+    fun importWallpaper(uri: Uri) = wallpaper.import(uri)
+
+    fun notifyWallpaperPickerError() = wallpaper.notifyPickerError()
 
     private fun AppRoute.isProviderRoute(): Boolean =
         this == AppRoute.LargeModels || this is AppRoute.ProviderDetail
@@ -283,12 +367,13 @@ class CollabViewModel(
 
     fun back(): Boolean {
         val current = _uiState.value.route
-        val parent = if (current is AppRoute.ProviderDetail) {
-            savedStateHandle.get<String>(KEY_PROVIDER_PARENT)
-                ?.let { RouteCodec.decode(it) }
-                ?: RouteCodec.parent(current)
-        } else {
-            RouteCodec.parent(current)
+        val parent = when (current) {
+            is AppRoute.ProviderDetail -> savedStateHandle.get<String>(KEY_PROVIDER_PARENT)
+                ?.let { RouteCodec.decode(it) } ?: RouteCodec.parent(current)
+            is AppRoute.ChildAgentDetail -> RouteCodec.childAgentBackParent(
+                savedStateHandle.get<String>(KEY_CHILD_AGENT_PARENT),
+            )
+            else -> RouteCodec.parent(current)
         } ?: return false
         navigate(parent)
         return true
@@ -362,6 +447,13 @@ class CollabViewModel(
                         pairedNode = null,
                         nodeInfo = null,
                         syncStatus = SyncStatus(),
+                        lastPromptTokens = null,
+                        childAgentDetail = null,
+                        childAgentDetailLoading = false,
+                        childAgentDetailError = null,
+                        wallpaper = WallpaperIds.DEFAULT,
+                        customWallpaperAvailable = container.hasCustomWallpaper(),
+                        wallpaperImporting = false,
                         pairingOrigin = null,
                         pairingResetRequired = false,
                         pendingTaskCancel = null,
@@ -390,41 +482,10 @@ class CollabViewModel(
         _uiState.update { it.copy(message = message) }
     }
 
-    private fun errorText(error: Throwable?): UiText = when (error) {
-        null -> UiText(R.string.error_request_failed, listOf(""))
-        is ClientError -> when (error.code) {
-            "missing_api_key" -> UiText(R.string.error_no_api_key)
-            "not_paired" -> UiText(R.string.error_not_paired)
-            "invalid_qr" -> UiText(R.string.node_pair_invalid_qr)
-            else -> UiText(R.string.error_request_failed, listOf(error.message.take(200)))
-        }
-        is QrFormatException -> UiText(R.string.node_pair_invalid_qr)
-        is NodeException -> UiText(R.string.error_request_failed, listOf(error.message.take(200)))
-        is CancellationException -> UiText(R.string.error_request_failed, listOf(""))
-        is IllegalArgumentException -> {
-            val message = error.message.orEmpty()
-            when {
-                message.contains("Message is too long", ignoreCase = true) ->
-                    UiText(R.string.error_message_too_long)
-                message.contains("Unsupported thinking effort", ignoreCase = true) ->
-                    UiText(R.string.error_unsupported_effort)
-                else -> UiText(R.string.error_request_failed, listOf(message.take(200)))
-            }
-        }
-        is IllegalStateException -> if (error.message == "Not paired") {
-            UiText(R.string.error_not_paired)
-        } else {
-            UiText(R.string.error_request_failed, listOf(error.message?.take(200).orEmpty()))
-        }
-        else -> UiText(
-            R.string.error_request_failed,
-            listOf(error.message?.take(200)?.ifBlank { error.javaClass.simpleName } ?: error.javaClass.simpleName),
-        )
-    }
-
     override fun onCleared() {
         collectorJobs.forEach { it.cancel() }
         collectorJobs.clear()
+        childAgentDetailJob?.cancel()
         container.sync?.watchWorker(null)
         super.onCleared()
     }
@@ -433,5 +494,6 @@ class CollabViewModel(
         const val KEY_ROUTE = "route"
         const val KEY_DRAFT = "draft"
         private const val KEY_PROVIDER_PARENT = "provider_parent"
+        private const val KEY_CHILD_AGENT_PARENT = "child_agent_parent"
     }
 }

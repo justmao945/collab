@@ -114,7 +114,8 @@ class RealNodeIntegrationTest {
         assertTrue(agent.modelName.isNotBlank())
         assertTrue(agent.modelId.isNotBlank())
         assertTrue(agent.effort.isNotBlank())
-        assertTrue(stateAfterPair.agents.any { it.id == "designer" })
+        assertTrue(stateAfterPair.agents.any { it.id == "task" })
+        assertFalse("designer must not be exposed as a built-in child agent", stateAfterPair.agents.any { it.id == "designer" })
 
         val stores = app.container.stores!!
         val gateway = app.container.nodeGateway
@@ -125,6 +126,10 @@ class RealNodeIntegrationTest {
             deviceId = paired.deviceId,
             token = paired.token,
         )
+        val taskDetail = runBlocking { gateway.getAgent(connection, "task") }
+        assertEquals("task", taskDetail.id)
+        assertTrue(taskDetail.prompt.isNotBlank())
+        assertTrue(taskDetail.tools.isNotEmpty())
 
         // Read-only project read and providers endpoints on the real Node.
         val read = runBlocking { gateway.readProject(connection, projectId, "README.md", 0, 200) }
@@ -299,13 +304,13 @@ class RealNodeIntegrationTest {
             .toString()
         val raw = runBlocking {
             stores.tools.execute(
-                ModelToolCall(id = callId, name = "delegate_task", arguments = args),
+                ModelToolCall(id = callId, name = "task", arguments = args),
                 assistantId,
             )
         }
         val summary = decodeSummary(raw)
-        assertTrue("delegate_task failed: $raw", summary.id.isNotBlank())
-        assertNotNull("delegate_task must merge the created worker into memory", stores.workers.get(summary.id))
+        assertTrue("task failed: $raw", summary.id.isNotBlank())
+        assertNotNull("task must merge the created worker into memory", stores.workers.get(summary.id))
         return summary
     }
 

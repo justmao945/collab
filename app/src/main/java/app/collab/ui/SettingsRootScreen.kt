@@ -23,6 +23,7 @@ import app.collab.AppRoute
 import app.collab.CollabUiState
 import app.collab.CollabViewModel
 import app.collab.R
+import app.collab.model.WallpaperIds
 import app.collab.provider.ProviderCatalog
 
 @Composable
@@ -48,6 +49,12 @@ fun SettingsRootScreen(
     } else {
         stringResource(R.string.settings_node_paired_summary, paired.nodeName)
     }
+    val wallpaperDisplayId = if (state.wallpaper == WallpaperIds.CUSTOM && !state.customWallpaperAvailable) {
+        WallpaperIds.DEFAULT
+    } else {
+        state.wallpaper
+    }
+    val wallpaperSummary = wallpaperLabel(wallpaperDisplayId)
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -87,6 +94,14 @@ fun SettingsRootScreen(
                             iconRes = R.drawable.ic_models,
                             onClick = { viewModel.navigate(AppRoute.LargeModels) },
                             testTag = "settings_large_models",
+                        )
+                        Hairline(Modifier.padding(start = 66.dp, end = 14.dp))
+                        SettingsRow(
+                            title = stringResource(R.string.wallpaper_title),
+                            subtitle = wallpaperSummary,
+                            iconRes = R.drawable.ic_wallpaper,
+                            onClick = { viewModel.navigate(AppRoute.Wallpaper) },
+                            testTag = "settings_wallpaper",
                         )
                         Hairline(Modifier.padding(start = 66.dp, end = 14.dp))
                         SettingsRow(

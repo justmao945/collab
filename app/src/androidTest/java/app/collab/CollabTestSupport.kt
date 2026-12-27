@@ -11,6 +11,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.collab.model.ModelCompletion
 import app.collab.model.ModelDelta
 import app.collab.model.NodeAgent
+import app.collab.model.NodeAgentDetail
 import app.collab.model.NodeInfo
 import app.collab.model.NodeProvider
 import app.collab.model.PairedNode
@@ -20,6 +21,7 @@ import app.collab.model.WorkerCreateRequest
 import app.collab.model.WorkerSummary
 import app.collab.net.DirectorGateway
 import app.collab.net.NodeConnection
+import app.collab.net.NodeException
 import app.collab.net.NodeGateway
 import app.collab.net.NodeTransportException
 import app.collab.net.QrPayload
@@ -203,6 +205,9 @@ class FakeUiNodeGateway : NodeGateway {
     var agents: List<NodeAgent> = emptyList()
 
     @Volatile
+    var agentDetails: Map<String, NodeAgentDetail> = emptyMap()
+
+    @Volatile
     var workers: List<WorkerSummary> = emptyList()
 
     @Volatile
@@ -251,6 +256,12 @@ class FakeUiNodeGateway : NodeGateway {
     override suspend fun getAgents(connection: NodeConnection): List<NodeAgent> {
         calls += "getAgents"
         return agents
+    }
+
+    override suspend fun getAgent(connection: NodeConnection, id: String): NodeAgentDetail {
+        calls += "getAgent:$id"
+        return agentDetails[id]
+            ?: throw NodeException(404, "not_found", "Unknown child agent: $id")
     }
 
     override suspend fun getProviders(connection: NodeConnection): List<NodeProvider> {

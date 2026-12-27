@@ -73,6 +73,9 @@ class ContextManagementTest {
 
     @Test
     fun compactionShakesOldReadOnlyResultsBeforeDigesting() {
+        assertTrue("agent_list" in ContextCompactor.READ_ONLY_TOOL_NAMES)
+        assertTrue("task_wait" in ContextCompactor.READ_ONLY_TOOL_NAMES)
+        assertTrue("task" !in ContextCompactor.READ_ONLY_TOOL_NAMES)
         val oldRead = ModelMessage(
             localId = "a1",
             role = "assistant",
@@ -100,9 +103,9 @@ class ContextManagementTest {
             ModelMessage(role = "user", content = "old question"),
             ModelMessage(
                 role = "assistant",
-                toolCalls = listOf(ModelToolCall("w1", "delegate_task", "{}")),
+                toolCalls = listOf(ModelToolCall("w1", "task", "{}")),
             ),
-            ModelMessage(role = "tool", content = "y".repeat(4000), toolCallId = "w1", name = "delegate_task"),
+            ModelMessage(role = "tool", content = "y".repeat(4000), toolCallId = "w1", name = "task"),
             ModelMessage(role = "assistant", content = "old answer"),
             ModelMessage(role = "user", content = "recent"),
             ModelMessage(role = "assistant", content = "recent answer"),
@@ -120,13 +123,13 @@ class ContextManagementTest {
             ModelMessage(
                 localId = "assistant:2",
                 role = "assistant",
-                toolCalls = listOf(ModelToolCall("write_1", "delegate_task", """{"id":"d1"}""")),
+                toolCalls = listOf(ModelToolCall("write_1", "task", """{"id":"d1"}""")),
             ),
             ModelMessage(
                 role = "tool",
                 content = "z".repeat(4000),
                 toolCallId = "write_1",
-                name = "delegate_task",
+                name = "task",
             ),
         )
         val tail = listOf(
@@ -159,9 +162,9 @@ class ContextManagementTest {
         val oldBatch = listOf(
             ModelMessage(
                 role = "assistant",
-                toolCalls = listOf(ModelToolCall("w1", "delegate_task", "{}")),
+                toolCalls = listOf(ModelToolCall("w1", "task", "{}")),
             ),
-            ModelMessage(role = "tool", content = "q".repeat(4000), toolCallId = "w1", name = "delegate_task"),
+            ModelMessage(role = "tool", content = "q".repeat(4000), toolCallId = "w1", name = "task"),
         )
         val tail = listOf(
             ModelMessage(role = "user", content = "recent user"),

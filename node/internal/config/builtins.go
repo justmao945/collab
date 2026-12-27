@@ -10,8 +10,9 @@ type ModelDef struct {
 	DefaultEffort string
 }
 
-// AgentDef is one fixed built-in Agent. Prompts are code-owned and never
-// exposed through the read-only /v1/agents catalog.
+// AgentDef is one fixed built-in Agent. Prompts are code-owned; the /v1/agents
+// list stays prompt-free and /v1/agents/{id} exposes only this public built-in
+// instruction plus fixed tool metadata.
 type AgentDef struct {
 	ID          string
 	Name        string
@@ -27,8 +28,6 @@ type AgentDef struct {
 
 const (
 	taskPrompt = `You are a general-purpose coding worker. Follow the user's requested scope exactly. Inspect the relevant files and current project state before editing. Implement root-cause fixes rather than symptoms. Keep changes small, coherent, and maintainable. Run focused verification for the changes and report exact changes, commands run, and results. Do not commit or push unless the user explicitly requests it. Never expose secrets, credentials, or private data.`
-
-	designerPrompt = `You are a UI/UX designer and frontend implementation worker. Start from the user's goal and information hierarchy. Design simple, native-feeling interfaces with clear primary actions and minimal unnecessary navigation or complexity. Cover concrete empty, loading, error, and offline states. Support accessibility, clear focus, readable contrast, and 48dp touch targets. Respect system dark/light themes and Chinese/English text where applicable. Implement within the assigned project scope, verify the actual rendered surface, and report exact changes, checks, and results. Do not commit or push unless the user explicitly requests it. Never expose secrets, credentials, or private data.`
 )
 
 var (
@@ -38,7 +37,6 @@ var (
 	}
 	builtinAgents = []AgentDef{
 		{ID: "task", Name: "General Worker", ModelAlias: "deepseek-v4.1-flash", ModelName: "DeepSeek V4.1 Flash", Provider: "opencode-go", ModelID: "deepseek-v4.1-flash", Effort: "max", Revision: 1, IntendedUse: "General coding, debugging, refactoring, tests, and docs", Prompt: taskPrompt},
-		{ID: "designer", Name: "Designer", ModelAlias: "k3.1-pro", ModelName: "Kimi K3.1 Pro", Provider: "kimi-code", ModelID: "k3.1-pro", Effort: "max", Revision: 1, IntendedUse: "UI/UX, visual and interaction design and implementation", Prompt: designerPrompt},
 	}
 )
 

@@ -17,6 +17,9 @@ data class LoadedContext(
     val eventCount: Int,
 )
 
+/** Bounded persisted-context corruption error; never includes raw stored message payloads. */
+class ContextCorruptionException(message: String) : Exception(message)
+
 /**
  * Encrypted canonical Director context: one checkpoint plus an event tail. Visible timeline
  * messages are stored separately and are never compacted or deleted by context management.
@@ -112,8 +115,13 @@ class ContextStore(
         val seen = checkpointMessages.mapNotNull { it.localId }.toMutableSet()
         val tail = mutableListOf<ModelMessage>()
         for (event in events) {
-            val message = runCatching { ModelMessageCodec.decode(event.messageJson) }.getOrNull()
-                ?: continue
+            val message = try {
+                ModelMessageCodec.decode(event.messageJson)
+            } catch (_: Exception) {
+                throw ContextCorruptionException(
+                    "Director context event is malformed; local chat is preserved.",
+                )
+            }
             val localId = message.localId
             if (localId != null && !seen.add(localId)) continue
             tail += message
@@ -155,18 +163,28 @@ class ContextStore(
     }
 
     private fun decodeMessages(json: String): List<ModelMessage> {
-        if (json.isBlank()) return emptyList()
-        return runCatching {
-            val array = ModelMessageCodec.StorageJson.parseToJsonElement(json)
-            val list = array as? kotlinx.serialization.json.JsonArray ?: return emptyList()
-            list.mapNotNull { element ->
-                runCatching {
-                    ModelMessageCodec.StorageJson.decodeFromJsonElement(
-                        ModelMessage.serializer(),
-                        element,
-                    )
-                }.getOrNull()
+        val array = try {
+            ModelMessageCodec.StorageJson.parseToJsonElement(json)
+        } catch (_: Exception) {
+            throw ContextCorruptionException(
+                "Director context checkpoint is malformed; local chat is preserved.",
+            )
+        }
+        val list = array as? kotlinx.serialization.json.JsonArray
+            ?: throw ContextCorruptionException(
+                "Director context checkpoint is malformed; local chat is preserved.",
+            )
+        return list.map { element ->
+            try {
+                ModelMessageCodec.StorageJson.decodeFromJsonElement(
+                    ModelMessage.serializer(),
+                    element,
+                )
+            } catch (_: Exception) {
+                throw ContextCorruptionException(
+                    "Director context checkpoint contains an invalid message; local chat is preserved.",
+                )
             }
-        }.getOrDefault(emptyList())
+        }
     }
 }

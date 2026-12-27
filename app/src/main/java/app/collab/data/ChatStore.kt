@@ -98,18 +98,18 @@ class ChatStore(
         val existing = timelineDao.getById(id)
         val createdAt = existing?.createdAt ?: worker.createdAt.takeIf { it > 0 } ?: clock()
         val title = worker.name.takeIf { it.isNotBlank() } ?: worker.id
-        timelineDao.upsert(
-            TimelineMessageEntity(
-                id = id,
-                role = ROLE_TASK,
-                content = "",
-                createdAt = createdAt,
-                status = worker.status,
-                kind = KIND_TASK,
-                refId = worker.id,
-                title = title,
-            ),
+        val card = TimelineMessageEntity(
+            id = id,
+            role = ROLE_TASK,
+            content = "",
+            createdAt = createdAt,
+            status = worker.status,
+            kind = KIND_TASK,
+            refId = worker.id,
+            title = title,
         )
+        if (existing == card) return
+        timelineDao.upsert(card)
     }
 
     suspend fun listActivePrompts(): List<PendingPromptEntity> = pendingPromptDao.getActive()
