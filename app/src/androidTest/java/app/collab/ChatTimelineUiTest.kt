@@ -26,11 +26,11 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.collab.db.TimelineMessageEntity
-import app.collab.model.KimiCompletion
-import app.collab.model.KimiDelta
-import app.collab.model.KimiToolCall
+import app.collab.model.ModelCompletion
+import app.collab.model.ModelDelta
+import app.collab.model.ModelToolCall
 import app.collab.model.ToolSpec
-import app.collab.net.KimiGateway
+import app.collab.net.DirectorGateway
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
@@ -284,7 +284,7 @@ class ChatTimelineUiTest {
     private fun filler(): String =
         "This paragraph keeps the row tall so a single swipe leaves the end of the timeline."
 
-    private fun reset(kimi: KimiGateway = GatedTimelineKimiGateway()) {
+    private fun reset(kimi: DirectorGateway = GatedTimelineKimiGateway()) {
         assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), kimi) })
         runBlocking { app.container.stores!!.settings.saveApiKey("test-key") }
     }
@@ -319,7 +319,7 @@ class ChatTimelineUiTest {
         composeRule.waitForIdle()
     }
 
-    private class PhaseTimelineKimiGateway : KimiGateway {
+    private class PhaseTimelineKimiGateway : DirectorGateway {
         val streamStarted = CompletableDeferred<Unit>()
         val emitContent = CompletableDeferred<Unit>()
         val finishFirstRound = CompletableDeferred<Unit>()
@@ -328,31 +328,34 @@ class ChatTimelineUiTest {
         private val streamCalls = AtomicInteger(0)
 
         override suspend fun streamChat(
+            providerId: String,
+            modelId: String,
             apiKey: String,
+            sessionId: String,
             messages: JsonArray,
             tools: List<ToolSpec>,
             reasoningEffort: String,
-            onDelta: (KimiDelta) -> Unit,
-        ): KimiCompletion {
+            onDelta: (ModelDelta) -> Unit,
+        ): ModelCompletion {
             return when (streamCalls.getAndIncrement()) {
                 0 -> {
                     streamStarted.complete(Unit)
                     emitContent.await()
-                    onDelta(KimiDelta(content = "Partial"))
+                    onDelta(ModelDelta(content = "Partial"))
                     finishFirstRound.await()
-                    KimiCompletion(
+                    ModelCompletion(
                         content = "Partial",
                         reasoning = "Call the phase probe",
                         toolCalls = listOf(
-                            KimiToolCall("phase_tool", "web_search", """{"query":"phase"}"""),
+                            ModelToolCall("phase_tool", "web_search", """{"query":"phase"}"""),
                         ),
                         usage = null,
                         finishReason = "tool_calls",
                     )
                 }
                 else -> {
-                    onDelta(KimiDelta(content = "Latest answer"))
-                    KimiCompletion(
+                    onDelta(ModelDelta(content = "Latest answer"))
+                    ModelCompletion(
                         content = "Latest answer",
                         reasoning = null,
                         toolCalls = emptyList(),
@@ -364,6 +367,7 @@ class ChatTimelineUiTest {
         }
 
         override suspend fun webSearch(
+            providerId: String,
             apiKey: String,
             query: String,
             count: Int,
@@ -374,24 +378,27 @@ class ChatTimelineUiTest {
             return """{"search_results":[]}"""
         }
 
-        override suspend fun fetch(apiKey: String, url: String): String = """{"content":""}"""
-        override suspend fun testApiKey(apiKey: String) = Unit
+        override suspend fun fetch(providerId: String, apiKey: String, url: String): String = """{"content":""}"""
+        override suspend fun testApiKey(providerId: String, apiKey: String, sessionId: String) = Unit
     }
 
-    private class GatedTimelineKimiGateway : KimiGateway {
+    private class GatedTimelineKimiGateway : DirectorGateway {
         val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
 
         override suspend fun streamChat(
+            providerId: String,
+            modelId: String,
             apiKey: String,
+            sessionId: String,
             messages: JsonArray,
             tools: List<ToolSpec>,
             reasoningEffort: String,
-            onDelta: (KimiDelta) -> Unit,
-        ): KimiCompletion {
+            onDelta: (ModelDelta) -> Unit,
+        ): ModelCompletion {
             started.complete(Unit)
             release.await()
-            return KimiCompletion(
+            return ModelCompletion(
                 content = "Done",
                 reasoning = null,
                 toolCalls = emptyList(),
@@ -401,14 +408,15 @@ class ChatTimelineUiTest {
         }
 
         override suspend fun webSearch(
+            providerId: String,
             apiKey: String,
             query: String,
             count: Int,
             needContent: Boolean,
         ): String = """{"search_results":[]}"""
 
-        override suspend fun fetch(apiKey: String, url: String): String = """{"content":""}"""
+        override suspend fun fetch(providerId: String, apiKey: String, url: String): String = """{"content":""}"""
 
-        override suspend fun testApiKey(apiKey: String) = Unit
+        override suspend fun testApiKey(providerId: String, apiKey: String, sessionId: String) = Unit
     }
 }

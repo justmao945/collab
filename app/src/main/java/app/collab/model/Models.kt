@@ -1,5 +1,7 @@
 package app.collab.model
 
+import app.collab.provider.ModelCatalog
+import app.collab.provider.ModelSpec
 import kotlinx.serialization.Serializable
 
 /** Shared Agent Node contract DTOs. All decoding is lenient via Json { ignoreUnknownKeys = true }. */
@@ -227,11 +229,17 @@ data class NodeEvent(
 data class AgentSettings(
     /** Always the built-in [DEFAULT_AGENT_PROMPT]; the Director prompt is never user-editable. */
     val prompt: String = DEFAULT_AGENT_PROMPT,
+    val providerId: String = ModelCatalog.DEFAULT_PROVIDER_ID,
+    val modelId: String = ModelCatalog.DEFAULT_MODEL_ID,
     val effort: String = DEFAULT_EFFORT,
     val contextThresholdPercent: Int = DEFAULT_THRESHOLD_PERCENT,
 ) {
+    val model: ModelSpec
+        get() = ModelCatalog.resolve(providerId, modelId)
+
     val thresholdTokens: Long
-        get() = CONTEXT_WINDOW_TOKENS * contextThresholdPercent.coerceIn(MIN_THRESHOLD_PERCENT, MAX_THRESHOLD_PERCENT) / 100
+        get() = model.contextWindowTokens *
+            contextThresholdPercent.coerceIn(MIN_THRESHOLD_PERCENT, MAX_THRESHOLD_PERCENT) / 100
 }
 
 data class PairedNode(
@@ -247,17 +255,10 @@ enum class DocumentSaveResult {
     CONFLICT,
 }
 
-const val KIMI_MODEL = "k3.1-pro"
-const val KIMI_CHAT_ENDPOINT = "https://api.kimi.com/coding/v1/chat/completions"
-const val KIMI_SEARCH_ENDPOINT = "https://api.kimi.com/coding/v1/search"
-const val KIMI_FETCH_ENDPOINT = "https://api.kimi.com/coding/v1/fetch"
-
-const val CONTEXT_WINDOW_TOKENS = 1_048_576L
 const val DEFAULT_THRESHOLD_PERCENT = 50
 const val MIN_THRESHOLD_PERCENT = 10
 const val MAX_THRESHOLD_PERCENT = 95
 const val DEFAULT_EFFORT = "max"
-val THINKING_EFFORTS = listOf("low", "high", "max")
 
 const val STATUS_QUEUED = "queued"
 const val STATUS_RUNNING = "running"
@@ -289,8 +290,10 @@ val ACTIVE_WORKER_STATUSES = setOf(STATUS_QUEUED, STATUS_RUNNING)
 
 const val DEFAULT_AGENT_PROMPT =
     "You are Collab, the single Director for this collab workspace. " +
-        "You have a persistent global to-do list, web search/fetch through Kimi, " +
-        "project inspection and child-agent worker tools. Do not claim capabilities you do not have: there is " +
+        "You have a persistent global to-do list, web_search and fetch tools backed by the selected " +
+        "model provider, project inspection and child-agent worker tools. Independent tool calls in one " +
+        "assistant turn run concurrently, so batch independent lookups and never batch calls that depend " +
+        "on an earlier result. Do not claim capabilities you do not have: there is " +
         "no shell, no arbitrary file system access and no device control. " +
         "Delegation policy: use delegate_task for substantial implementation, and by default also for " +
         "multi-file or cross-module exploration, architecture and call-flow analysis, and broad symbol or " +

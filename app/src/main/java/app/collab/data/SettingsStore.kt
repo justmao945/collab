@@ -4,25 +4,30 @@ import app.collab.db.SettingsDao
 import app.collab.db.SettingEntity
 import app.collab.model.AgentSettings
 import app.collab.model.DEFAULT_AGENT_PROMPT
-import app.collab.model.DEFAULT_EFFORT
 import app.collab.model.DEFAULT_THRESHOLD_PERCENT
 import app.collab.model.MAX_THRESHOLD_PERCENT
 import app.collab.model.MIN_THRESHOLD_PERCENT
-import app.collab.model.THINKING_EFFORTS
+import app.collab.provider.ModelCatalog
+import app.collab.provider.ProviderCatalog
 import app.collab.storage.SecretBox
+import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class SettingsStore(
     private val dao: SettingsDao,
     private val secretBox: SecretBox,
 ) {
+    private val sessionMutex = Mutex()
+
     fun observeAgentSettings(): Flow<AgentSettings> = dao.observeAll().map(::toAgentSettings)
 
-    fun observeKimiKeyPresent(): Flow<Boolean> = dao.observeAll().map { list ->
-        list.any { it.key == KEY_KIMI_API_KEY && it.value.isNotBlank() }
-    }
+    /** Presence of each catalog provider's encrypted API key. */
+    fun observeProviderKeyPresence(): Flow<Map<String, Boolean>> =
+        dao.observeAll().map(::toProviderKeyPresence)
 
     fun observePairingResetNotice(): Flow<Boolean> = dao.observeAll().map { list ->
         list.any { it.key == KEY_PAIRING_RESET_FOR_HTTP && it.value == "1" }
@@ -34,58 +39,98 @@ class SettingsStore(
 
     suspend fun getAgentSettings(): AgentSettings = toAgentSettings(dao.observeAll().first())
 
-    suspend fun saveEffort(effort: String) {
-        require(effort in THINKING_EFFORTS) { "Unsupported thinking effort: $effort" }
-        dao.put(SettingEntity(KEY_AGENT_EFFORT, effort))
-    }
-
-    suspend fun saveThresholdPercent(percent: Int) {
-        val clamped = percent.coerceIn(MIN_THRESHOLD_PERCENT, MAX_THRESHOLD_PERCENT)
-        dao.put(SettingEntity(KEY_THRESHOLD_PERCENT, clamped.toString()))
-    }
-
     suspend fun saveAgentSettings(settings: AgentSettings) {
-        // The Director prompt is always the built-in DEFAULT_AGENT_PROMPT, so only effort and the
-        // context threshold are persisted. No agent_prompt row is ever written.
-        saveEffort(settings.effort)
-        saveThresholdPercent(settings.contextThresholdPercent)
+        // The Director prompt is always the built-in DEFAULT_AGENT_PROMPT, so only the model
+        // route, effort and context threshold are persisted. No agent_prompt row is ever written.
+        val provider = ProviderCatalog.require(settings.providerId)
+        val model = ModelCatalog.require(provider.id, settings.modelId)
+        val effort = settings.effort.trim()
+        require(effort in model.efforts) { "Unsupported thinking effort: $effort" }
+        dao.put(SettingEntity(KEY_DIRECTOR_PROVIDER, provider.id))
+        dao.put(SettingEntity(KEY_DIRECTOR_MODEL, model.modelId))
+        dao.put(SettingEntity(KEY_AGENT_EFFORT, effort))
+        dao.put(
+            SettingEntity(
+                KEY_THRESHOLD_PERCENT,
+                settings.contextThresholdPercent
+                    .coerceIn(MIN_THRESHOLD_PERCENT, MAX_THRESHOLD_PERCENT)
+                    .toString(),
+            ),
+        )
     }
 
-    suspend fun hasApiKey(): Boolean =
-        dao.get(KEY_KIMI_API_KEY)?.isNotBlank() == true
+    suspend fun hasApiKey(providerId: String = ModelCatalog.DEFAULT_PROVIDER_ID): Boolean =
+        dao.get(apiKeySettingKey(providerId))?.isNotBlank() == true
 
-    suspend fun saveApiKey(rawKey: String) {
+    suspend fun saveApiKey(rawKey: String, providerId: String = ModelCatalog.DEFAULT_PROVIDER_ID) {
+        val storageKey = apiKeySettingKey(providerId)
         val key = rawKey.trim()
         if (key.isEmpty()) {
-            clearApiKey()
+            dao.delete(storageKey)
             return
         }
         require(key.length <= MAX_API_KEY_LENGTH) { "API key is too long" }
         require(!key.contains('\n') && !key.contains('\r')) { "API key must be a single line" }
-        dao.put(SettingEntity(KEY_KIMI_API_KEY, secretBox.wrap(key)))
+        dao.put(SettingEntity(storageKey, secretBox.wrap(key)))
     }
 
-    suspend fun readApiKey(): String? {
-        val wrapped = dao.get(KEY_KIMI_API_KEY)?.takeIf { it.isNotBlank() } ?: return null
+    suspend fun readApiKey(providerId: String = ModelCatalog.DEFAULT_PROVIDER_ID): String? {
+        val wrapped = dao.get(apiKeySettingKey(providerId))?.takeIf { it.isNotBlank() } ?: return null
         return secretBox.unwrapOrNull(wrapped)?.takeIf { it.isNotBlank() }
     }
 
-    suspend fun clearApiKey() {
-        dao.delete(KEY_KIMI_API_KEY)
+    suspend fun clearApiKey(providerId: String = ModelCatalog.DEFAULT_PROVIDER_ID) {
+        dao.delete(apiKeySettingKey(providerId))
+    }
+
+    /** Stable per-install conversation id used for providers that route by session header. */
+    suspend fun getOrCreateSessionId(): String = sessionMutex.withLock {
+        val existing = dao.get(KEY_DIRECTOR_SESSION_ID)?.trim()
+        if (!existing.isNullOrEmpty()) return@withLock existing
+        val created = UUID.randomUUID().toString()
+        dao.put(SettingEntity(KEY_DIRECTOR_SESSION_ID, created))
+        created
+    }
+
+    private fun apiKeySettingKey(providerId: String): String {
+        val provider = ProviderCatalog.require(providerId)
+        return when (provider.id) {
+            ProviderCatalog.KIMI_CODE -> KEY_KIMI_API_KEY
+            ProviderCatalog.OPENCODE_GO -> KEY_OPENCODE_GO_API_KEY
+            else -> error("Unsupported model provider: ${provider.id}")
+        }
+    }
+
+    private fun toProviderKeyPresence(settings: List<SettingEntity>): Map<String, Boolean> {
+        val byKey = settings.associate { it.key to it.value }
+        return ProviderCatalog.providers.associate { provider ->
+            provider.id to !byKey[apiKeySettingKey(provider.id)].isNullOrBlank()
+        }
     }
 
     private fun toAgentSettings(settings: List<SettingEntity>): AgentSettings {
         val byKey = settings.associate { it.key to it.value }
-        val effort = byKey[KEY_AGENT_EFFORT]?.takeIf { it in THINKING_EFFORTS } ?: DEFAULT_EFFORT
+        val provider = ProviderCatalog.resolve(byKey[KEY_DIRECTOR_PROVIDER])
+        val model = ModelCatalog.resolve(provider.id, byKey[KEY_DIRECTOR_MODEL])
+        val effort = ModelCatalog.normalizeEffort(model, byKey[KEY_AGENT_EFFORT])
         val threshold = byKey[KEY_THRESHOLD_PERCENT]?.toIntOrNull()
             ?.coerceIn(MIN_THRESHOLD_PERCENT, MAX_THRESHOLD_PERCENT)
             ?: DEFAULT_THRESHOLD_PERCENT
-        val prompt = DEFAULT_AGENT_PROMPT
-        return AgentSettings(prompt = prompt, effort = effort, contextThresholdPercent = threshold)
+        return AgentSettings(
+            prompt = DEFAULT_AGENT_PROMPT,
+            providerId = model.providerId,
+            modelId = model.modelId,
+            effort = effort,
+            contextThresholdPercent = threshold,
+        )
     }
 
     companion object {
         const val KEY_KIMI_API_KEY = "kimi_api_key_wrapped"
+        const val KEY_OPENCODE_GO_API_KEY = "opencode_go_api_key_wrapped"
+        const val KEY_DIRECTOR_PROVIDER = "director_provider"
+        const val KEY_DIRECTOR_MODEL = "director_model"
+        const val KEY_DIRECTOR_SESSION_ID = "director_session_id"
         const val KEY_PAIRING_RESET_FOR_HTTP = "pairing_reset_for_http"
 
         /**

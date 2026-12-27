@@ -3,7 +3,7 @@ package app.collab.model
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 
-/** Native Kimi chat protocol models. */
+/** Provider-neutral Chat Completions models used by the Director context and transport. */
 
 @Serializable
 data class ModelToolCall(
@@ -24,27 +24,21 @@ data class ModelMessage(
     val createdAt: Long = 0,
 )
 
-data class KimiToolCall(
-    val id: String,
-    val name: String,
-    val arguments: String,
-)
-
 data class TokenUsage(
     val promptTokens: Int? = null,
     val completionTokens: Int? = null,
     val totalTokens: Int? = null,
 )
 
-data class KimiCompletion(
+data class ModelCompletion(
     val content: String?,
     val reasoning: String?,
-    val toolCalls: List<KimiToolCall>,
+    val toolCalls: List<ModelToolCall>,
     val usage: TokenUsage?,
     val finishReason: String?,
 )
 
-data class KimiDelta(
+data class ModelDelta(
     val content: String = "",
     val reasoning: String = "",
     val toolCallsChanged: Boolean = false,
@@ -56,17 +50,25 @@ data class ToolSpec(
     val parameters: JsonObject,
 )
 
-class KimiHttpException(
+open class ProviderException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+class ProviderHttpException(
     val status: Int,
     val code: String?,
     override val message: String,
-) : Exception(message)
+) : ProviderException(message)
 
-class KimiSchemaException(message: String, cause: Throwable? = null) : Exception(message, cause)
+class ProviderSchemaException(
+    message: String,
+    cause: Throwable? = null,
+) : ProviderException(message, cause)
 
-class KimiApiException(
+class ProviderApiException(
     val code: String?,
     override val message: String,
-) : Exception(message)
+) : ProviderException(message)
 
-class KimiTransportException(message: String, cause: Throwable? = null) : Exception(message, cause)
+class ProviderTransportException(
+    message: String,
+    cause: Throwable? = null,
+) : ProviderException(message, cause)

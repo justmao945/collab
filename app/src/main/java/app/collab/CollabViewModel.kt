@@ -14,6 +14,7 @@ import app.collab.net.NodeTransportException
 import app.collab.net.QrFormatException
 import app.collab.net.QrPayloadParser
 import app.collab.net.NodeSyncController
+import app.collab.provider.ProviderCatalog
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -69,7 +70,7 @@ class CollabViewModel(
             attachCollectors(director, sync)
         }
         if (_uiState.value.route == AppRoute.LargeModels) {
-            loadApiKeyForEditing()
+            loadApiKeysForEditing()
         }
         maybeLoadNodeRoute(_uiState.value.route)
     }
@@ -152,11 +153,11 @@ class CollabViewModel(
         launchCollector {
             combine(
                 stores.settings.observeAgentSettings(),
-                stores.settings.observeKimiKeyPresent(),
-            ) { settings, keyPresent -> settings to keyPresent }
-                .collect { (settings, keyPresent) ->
+                stores.settings.observeProviderKeyPresence(),
+            ) { settings, keyPresence -> settings to keyPresence }
+                .collect { (settings, keyPresence) ->
                     _uiState.update {
-                        it.copy(agentSettings = settings, kimiKeyPresent = keyPresent)
+                        it.copy(agentSettings = settings, providerKeyPresent = keyPresence)
                     }
                 }
         }
@@ -176,7 +177,7 @@ class CollabViewModel(
         val state = _uiState.value
         val text = state.draft.trim()
         if (text.isEmpty()) return
-        if (!state.kimiKeyPresent) {
+        if (state.providerKeyPresent[state.agentSettings.model.providerId] != true) {
             setMessage(UiText(R.string.error_no_api_key))
             return
         }
@@ -233,16 +234,17 @@ class CollabViewModel(
         _uiState.update {
             it.copy(
                 route = route,
-                kimiKeyLoaded = if (leavingLargeModels) null else it.kimiKeyLoaded,
-                kimiKeyLoadedReady = if (leavingLargeModels) false else it.kimiKeyLoadedReady,
-                kimiTestStatus = if (leavingLargeModels) null else it.kimiTestStatus,
+                providerKeyLoaded = if (leavingLargeModels) emptyMap() else it.providerKeyLoaded,
+                providerKeysLoadedReady = if (leavingLargeModels) false else it.providerKeysLoadedReady,
+                keyTestStatus = if (leavingLargeModels) emptyMap() else it.keyTestStatus,
+                keyTestRunning = if (leavingLargeModels) null else it.keyTestRunning,
                 pairingOrigin = if (route == AppRoute.PairScanner) null else it.pairingOrigin,
                 pairingError = if (route == AppRoute.PairScanner) null else it.pairingError,
             )
         }
         savedStateHandle[KEY_ROUTE] = RouteCodec.encode(route)
         if (route == AppRoute.LargeModels) {
-            if (state.route != AppRoute.LargeModels) loadApiKeyForEditing()
+            if (state.route != AppRoute.LargeModels) loadApiKeysForEditing()
         }
         if (route == AppRoute.ChildAgents || route == AppRoute.ChildProfileEdit(null)) {
             if (state.pairedNode != null) {
@@ -285,69 +287,92 @@ class CollabViewModel(
         _uiState.update { it.copy(message = null) }
     }
 
-    fun loadApiKeyForEditing() {
+    fun loadApiKeysForEditing() {
         viewModelScope.launch {
-            val key = container.readApiKey()
-            _uiState.update { it.copy(kimiKeyLoaded = key, kimiKeyLoadedReady = true) }
+            val loaded = ProviderCatalog.providers.mapNotNull { provider ->
+                container.readApiKey(provider.id)?.let { key -> provider.id to key }
+            }.toMap()
+            _uiState.update { it.copy(providerKeyLoaded = loaded, providerKeysLoadedReady = true) }
         }
     }
 
-    fun saveApiKey(input: String) {
+    fun saveApiKey(providerId: String, input: String) {
         val clean = input.trim()
         if (clean.isEmpty()) {
-            setMessage(UiText(R.string.kimi_key_required))
+            setMessage(UiText(R.string.provider_key_required))
             return
         }
         viewModelScope.launch {
-            val result = container.saveApiKey(clean)
+            val result = container.saveApiKey(clean, providerId)
             if (result.isSuccess) {
-                val key = container.readApiKey()
-                _uiState.update { it.copy(kimiKeyLoaded = key, kimiKeyLoadedReady = true) }
-                setMessage(UiText(R.string.kimi_key_saved))
+                val key = container.readApiKey(providerId)
+                _uiState.update {
+                    it.copy(
+                        providerKeyLoaded = if (key != null) {
+                            it.providerKeyLoaded + (providerId to key)
+                        } else {
+                            it.providerKeyLoaded - providerId
+                        },
+                        providerKeysLoadedReady = true,
+                    )
+                }
+                setMessage(UiText(R.string.provider_key_saved))
             } else {
                 setMessage(errorText(result.exceptionOrNull()))
             }
         }
     }
 
-    fun clearApiKey() {
+    fun clearApiKey(providerId: String) {
         viewModelScope.launch {
-            val result = container.clearApiKey()
+            val result = container.clearApiKey(providerId)
             if (result.isSuccess) {
                 _uiState.update {
-                    it.copy(kimiKeyLoaded = null, kimiKeyLoadedReady = true, kimiTestStatus = null)
+                    it.copy(
+                        providerKeyLoaded = it.providerKeyLoaded - providerId,
+                        providerKeysLoadedReady = true,
+                        keyTestStatus = it.keyTestStatus - providerId,
+                    )
                 }
-                setMessage(UiText(R.string.kimi_key_cleared))
+                setMessage(UiText(R.string.provider_key_cleared))
             } else {
                 setMessage(errorText(result.exceptionOrNull()))
             }
         }
     }
 
-    fun testApiKey(input: String) {
-        _uiState.update { it.copy(kimiTestRunning = true, kimiTestStatus = null) }
+    fun testApiKey(providerId: String, input: String) {
+        _uiState.update {
+            it.copy(keyTestRunning = providerId, keyTestStatus = it.keyTestStatus - providerId)
+        }
         viewModelScope.launch {
-            val result = container.testApiKey(input)
-            _uiState.update {
+            val result = container.testApiKey(providerId, input)
+            _uiState.update { current ->
                 val error = result.exceptionOrNull()
-                it.copy(
-                    kimiTestRunning = false,
-                    kimiTestStatus = if (result.isSuccess) {
-                        UiText(R.string.kimi_test_success)
-                    } else if (error is ClientError && error.code == "missing_api_key") {
-                        UiText(R.string.kimi_test_no_key)
-                    } else {
-                        val detail = error?.message?.take(200).orEmpty()
-                        UiText(R.string.kimi_test_failed, listOf(detail))
-                    },
+                val status = if (result.isSuccess) {
+                    UiText(R.string.provider_test_success)
+                } else if (error is ClientError && error.code == "missing_api_key") {
+                    UiText(R.string.provider_test_no_key)
+                } else {
+                    val detail = error?.message?.take(200).orEmpty()
+                    UiText(R.string.provider_test_failed, listOf(detail))
+                }
+                current.copy(
+                    keyTestRunning = if (current.keyTestRunning == providerId) null else current.keyTestRunning,
+                    keyTestStatus = current.keyTestStatus + (providerId to status),
                 )
             }
         }
     }
 
-    fun saveAgentSettings(effort: String, thresholdPercent: Int) {
+    fun saveAgentSettings(
+        providerId: String,
+        modelId: String,
+        effort: String,
+        thresholdPercent: Int,
+    ) {
         viewModelScope.launch {
-            val result = container.saveAgentSettings(effort, thresholdPercent)
+            val result = container.saveAgentSettings(providerId, modelId, effort, thresholdPercent)
             if (result.isSuccess) setMessage(UiText(R.string.agent_saved)) else setMessage(errorText(result.exceptionOrNull()))
         }
     }
@@ -894,7 +919,16 @@ class CollabViewModel(
         viewModelScope.launch {
             collectorJobs.forEach { it.cancel() }
             collectorJobs.clear()
-            _uiState.update { it.copy(loading = true, databaseFailure = null, kimiKeyLoaded = null) }
+            _uiState.update {
+                it.copy(
+                    loading = true,
+                    databaseFailure = null,
+                    providerKeyLoaded = emptyMap(),
+                    providerKeysLoadedReady = false,
+                    keyTestRunning = null,
+                    keyTestStatus = emptyMap(),
+                )
+            }
             val opened = container.resetLocalData()
             if (opened) {
                 _uiState.update {

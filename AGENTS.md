@@ -2,7 +2,7 @@
 
 ## Project layout
 
-- `app/` — native Kotlin/Jetpack Compose Android app (one Collab; Android Node Config; camera QR scan; encrypted Room/SQLCipher storage; fixed Kimi Code client).
+- `app/` — native Kotlin/Jetpack Compose Android app (one Collab; Android Node Config; camera QR scan; encrypted Room/SQLCipher storage; fixed allowlisted provider/model Chat Completions client).
 - `node/` — Go Agent Node (`cmd/collab-node`), SQLite store, native in-process Worker runtime (`internal/provider`, `internal/tools`, `internal/agent`), authenticated `/v1` API, and deterministic test fake provider.
 - `docs/` — `node-api.md` (exact Node HTTP/WebSocket contract) and `architecture.md` (components and boundaries).
 - `Makefile` — canonical build, test, format, vet, and smoke targets for the Agent Node.
@@ -32,7 +32,8 @@ cd node && go test ./... && go vet ./...
 ## Product invariants
 
 - The Android app is **one native Collab** with one timeline: no conversation list/chat-management UI, no WebView, and no alternate agent modes.
-- Collab talks directly to fixed Kimi Code endpoints over HTTPS using Kimi K3.1 Pro; the Android Director API key is stored encrypted at rest on the device and is never sent to the Agent Node. The Agent Node stores no Director chat context and no Android Director Kimi Code key.
+- Collab talks directly to fixed allowlisted provider Chat Completions endpoints over HTTPS using Kimi K3.1 Pro (`kimi-code/k3.1-pro`) or DeepSeek V4.1 Flash (`opencode-go/deepseek-v4.1-flash`), selected in Settings. Each provider's Android Director API key is stored encrypted at rest on the device and is never sent to the Agent Node. `web_search` and `fetch` use the selected provider's backend (Kimi Code web services, or the keyless public web stack for OpenCode Go). The Agent Node stores no Director chat context and no Android Director provider keys.
+- Director tool calls within one assistant message run concurrently in a batch; their results persist in original call order before the next model round. Reasoning and tool fragments stay attempt-local and never trigger tools before a completed round.
 - The Director composer has no stop action: a non-blank draft remains sendable while active, and a new prompt cancels/joins old Director work before it is inserted and enqueued. Pending/streaming/tool status belongs to the current assistant reply header, not a separate working slot. Keep this separate from remote Worker steer/abort in Tasks.
 - Documents are not exposed through app navigation, UI, routes, or Director tools. Retain the legacy local document store/entities only to avoid destructive data cleanup or a schema migration.
 - Transport retry is bounded and allowed only before visible content is emitted. Reasoning/tool fragments stay attempt-local; partial visible content and explicit cancellation never retry.

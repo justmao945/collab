@@ -10,8 +10,8 @@ import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import app.collab.model.KimiCompletion
-import app.collab.model.KimiToolCall
+import app.collab.model.ModelCompletion
+import app.collab.model.ModelToolCall
 import app.collab.model.WorkerSnapshot
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -121,11 +121,11 @@ class TaskCancelUiTest {
         }
     }
 
-    private fun taskCancelCompletion(callId: String) = KimiCompletion(
+    private fun taskCancelCompletion(callId: String) = ModelCompletion(
         content = null,
         reasoning = "Need user confirmation",
         toolCalls = listOf(
-            KimiToolCall(
+            ModelToolCall(
                 id = callId,
                 name = "task_cancel",
                 arguments = """{"workerId":"w1","confirm":true}""",
@@ -135,7 +135,7 @@ class TaskCancelUiTest {
         finishReason = "tool_calls",
     )
 
-    private fun textCompletion(text: String) = KimiCompletion(
+    private fun textCompletion(text: String) = ModelCompletion(
         content = text,
         reasoning = null,
         toolCalls = emptyList(),

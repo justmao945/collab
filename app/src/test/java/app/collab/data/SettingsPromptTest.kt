@@ -5,9 +5,11 @@ import app.collab.db.SettingEntity
 import app.collab.model.AgentSettings
 import app.collab.model.DEFAULT_AGENT_PROMPT
 import app.collab.model.DEFAULT_EFFORT
+import app.collab.provider.ProviderCatalog
 import app.collab.storage.JvmAesGcmCipher
 import app.collab.storage.SecretBox
 import javax.crypto.KeyGenerator
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -51,6 +53,46 @@ class SettingsPromptTest {
         assertFalse(prompt.contains("200 lines"))
         assertFalse(prompt.lowercase().contains("persistent session"))
         assertFalse(prompt.lowercase().contains("omp"))
+    }
+
+    @Test
+    fun selectedProviderModelAndPerProviderKeysStayIndependent() = runTest {
+        val dao = FakeSettingsDao()
+        val store = newStore(dao)
+
+        store.saveAgentSettings(
+            AgentSettings(
+                providerId = ProviderCatalog.OPENCODE_GO,
+                modelId = ProviderCatalog.OPENCODE_GO_MODEL,
+                effort = "high",
+                contextThresholdPercent = 60,
+            ),
+        )
+        val settings = store.getAgentSettings()
+        assertEquals(ProviderCatalog.OPENCODE_GO, settings.providerId)
+        assertEquals(ProviderCatalog.OPENCODE_GO_MODEL, settings.modelId)
+        assertEquals("high", settings.effort)
+        assertEquals(60, settings.contextThresholdPercent)
+
+        store.saveApiKey("kimi-secret")
+        store.saveApiKey("opencode-secret", ProviderCatalog.OPENCODE_GO)
+        assertEquals("kimi-secret", store.readApiKey())
+        assertEquals("opencode-secret", store.readApiKey(ProviderCatalog.OPENCODE_GO))
+        assertTrue(dao.get(SettingsStore.KEY_KIMI_API_KEY) != "kimi-secret")
+        assertTrue(dao.get(SettingsStore.KEY_OPENCODE_GO_API_KEY) != "opencode-secret")
+        val presence = store.observeProviderKeyPresence().first()
+        assertEquals(
+            mapOf(
+                ProviderCatalog.KIMI_CODE to true,
+                ProviderCatalog.OPENCODE_GO to true,
+            ),
+            presence,
+        )
+
+        store.clearApiKey(ProviderCatalog.OPENCODE_GO)
+        assertNull(store.readApiKey(ProviderCatalog.OPENCODE_GO))
+        assertFalse(store.hasApiKey(ProviderCatalog.OPENCODE_GO))
+        assertEquals("kimi-secret", store.readApiKey(ProviderCatalog.KIMI_CODE))
     }
 
     @Test

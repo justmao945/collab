@@ -24,16 +24,15 @@ import app.collab.db.TimelineDao
 import app.collab.db.TimelineMessageEntity
 import app.collab.model.AgentSettings
 import app.collab.model.DEFAULT_AGENT_PROMPT
-import app.collab.model.KimiCompletion
-import app.collab.model.KimiDelta
-import app.collab.model.KimiToolCall
+import app.collab.model.ModelCompletion
+import app.collab.model.ModelDelta
 import app.collab.model.ModelMessage
 import app.collab.model.ModelToolCall
 import app.collab.model.PairedNode
 import app.collab.model.TokenUsage
 import app.collab.model.ToolSpec
 import app.collab.model.WorkerSnapshot
-import app.collab.net.KimiGateway
+import app.collab.net.DirectorGateway
 import app.collab.storage.JvmAesGcmCipher
 import app.collab.storage.SecretBox
 import java.util.concurrent.atomic.AtomicInteger
@@ -81,11 +80,11 @@ class DirectorEngineTest {
             val nodeGateway = FakeNodeGateway()
             val kimi = ScriptedKimiGateway(
                 listOf(
-                    KimiCompletion(
+                    ModelCompletion(
                         content = null,
                         reasoning = "I will add the to-do first.",
                         toolCalls = listOf(
-                            KimiToolCall(
+                            ModelToolCall(
                                 id = "call_write_1",
                                 name = "todo",
                                 arguments = """{"action":"add","text":"Director Plan"}""",
@@ -94,7 +93,7 @@ class DirectorEngineTest {
                         usage = TokenUsage(promptTokens = 100, completionTokens = 20, totalTokens = 120),
                         finishReason = "tool_calls",
                     ),
-                    KimiCompletion(
+                    ModelCompletion(
                         content = "Added **Director Plan**.",
                         reasoning = null,
                         toolCalls = emptyList(),
@@ -108,7 +107,7 @@ class DirectorEngineTest {
                 settings = settings,
                 cache = nodeData,
                 gateway = nodeGateway,
-                kimi = kimi,
+                directorGateway = kimi,
                 chat = chat,
                 clock = { 100L },
             )
@@ -118,7 +117,7 @@ class DirectorEngineTest {
                 contextStore = context,
                 settings = settings,
                 tools = tools,
-                kimi = kimi,
+                gateway = kimi,
                 clock = { 100L },
             )
             val promptId = ChatStore.newPromptId()
@@ -201,14 +200,14 @@ class DirectorEngineTest {
             settings.saveApiKey("key")
             val kimi = ScriptedKimiGateway(
                 listOf(
-                    KimiCompletion(
+                    ModelCompletion(
                         content = "Worker finished the task.",
                         reasoning = null,
                         toolCalls = emptyList(),
                         usage = TokenUsage(promptTokens = 30, completionTokens = 5, totalTokens = 35),
                         finishReason = "stop",
                     ),
-                    KimiCompletion(
+                    ModelCompletion(
                         content = "Second turn finished.",
                         reasoning = null,
                         toolCalls = emptyList(),
@@ -222,7 +221,7 @@ class DirectorEngineTest {
                 settings = settings,
                 cache = FakeNodeDataStore(paired = null),
                 gateway = FakeNodeGateway(),
-                kimi = kimi,
+                directorGateway = kimi,
                 chat = chat,
                 clock = { 10L },
             )
@@ -232,7 +231,7 @@ class DirectorEngineTest {
                 contextStore = context,
                 settings = settings,
                 tools = tools,
-                kimi = kimi,
+                gateway = kimi,
                 clock = { 10L },
             )
             val worker = WorkerSnapshot(
@@ -327,11 +326,11 @@ class DirectorEngineTest {
             val confirmation = TaskCancelConfirmationCoordinator()
             val kimi = ScriptedKimiGateway(
                 listOf(
-                    KimiCompletion(
+                    ModelCompletion(
                         content = null,
                         reasoning = "Need the user to confirm cancelling the worker.",
                         toolCalls = listOf(
-                            KimiToolCall(
+                            ModelToolCall(
                                 id = "call_cancel_1",
                                 name = "task_cancel",
                                 arguments = """{"workerId":"w-cancel"}""",
@@ -347,7 +346,7 @@ class DirectorEngineTest {
                 settings = settings,
                 cache = nodeData,
                 gateway = gateway,
-                kimi = kimi,
+                directorGateway = kimi,
                 chat = chat,
                 clock = { 100L },
                 cancelConfirmation = confirmation,
@@ -358,7 +357,7 @@ class DirectorEngineTest {
                 contextStore = context,
                 settings = settings,
                 tools = tools,
-                kimi = kimi,
+                gateway = kimi,
                 clock = { 100L },
             )
             val promptId = ChatStore.newPromptId()
@@ -425,7 +424,7 @@ class DirectorEngineTest {
                 settings = settings,
                 cache = FakeNodeDataStore(paired = null),
                 gateway = FakeNodeGateway(),
-                kimi = kimi,
+                directorGateway = kimi,
                 chat = chat,
                 clock = { 100L },
             )
@@ -435,7 +434,7 @@ class DirectorEngineTest {
                 contextStore = context,
                 settings = settings,
                 tools = tools,
-                kimi = kimi,
+                gateway = kimi,
                 clock = { 100L },
             )
             val promptId = ChatStore.newPromptId()
@@ -494,7 +493,7 @@ class DirectorEngineTest {
                 contextStore = context,
                 settings = settings,
                 tools = tools,
-                kimi = recoveryKimi,
+                gateway = recoveryKimi,
                 clock = { 100L },
             )
             restarted.startRecovery()
@@ -538,7 +537,7 @@ class DirectorEngineTest {
                 settings = settings,
                 cache = FakeNodeDataStore(paired = null),
                 gateway = FakeNodeGateway(),
-                kimi = kimi,
+                directorGateway = kimi,
                 chat = chat,
                 clock = { 1L },
             )
@@ -548,7 +547,7 @@ class DirectorEngineTest {
                 contextStore = context,
                 settings = settings,
                 tools = tools,
-                kimi = kimi,
+                gateway = kimi,
                 clock = { 1L },
             )
             val promptId = ChatStore.newPromptId()
@@ -601,7 +600,7 @@ class DirectorEngineTest {
             )
             val kimi = ScriptedKimiGateway(
                 listOf(
-                    KimiCompletion(
+                    ModelCompletion(
                         content = "I will delegate the exploration.",
                         reasoning = null,
                         toolCalls = emptyList(),
@@ -615,7 +614,7 @@ class DirectorEngineTest {
                 settings = settings,
                 cache = FakeNodeDataStore(paired = null),
                 gateway = FakeNodeGateway(),
-                kimi = kimi,
+                directorGateway = kimi,
                 chat = chat,
                 clock = { 7L },
             )
@@ -625,7 +624,7 @@ class DirectorEngineTest {
                 contextStore = context,
                 settings = settings,
                 tools = tools,
-                kimi = kimi,
+                gateway = kimi,
                 clock = { 7L },
             )
             val promptId = ChatStore.newPromptId()
@@ -659,7 +658,7 @@ class DirectorEngineTest {
             val toolRounds = 18
             val kimi = ScriptedKimiGateway(
                 (0 until toolRounds).map { toolRoundCompletion(it) } +
-                    KimiCompletion(
+                    ModelCompletion(
                         content = "Audited all 18 modules and summarized the findings.",
                         reasoning = null,
                         toolCalls = emptyList(),
@@ -739,7 +738,7 @@ class DirectorEngineTest {
             val toolRounds = 17
             val kimi = ScriptedKimiGateway(
                 (0 until toolRounds).map { toolRoundCompletion(it) } +
-                    KimiCompletion(
+                    ModelCompletion(
                         content = "Worker output reviewed and reported.",
                         reasoning = null,
                         toolCalls = emptyList(),
@@ -833,7 +832,7 @@ class DirectorEngineTest {
             val kimi = ScriptedKimiGateway((0 until 20).map { toolRoundCompletion(it) })
             val tools = fixture.tools(kimi)
             val engine = fixture.engineWithBudget(
-                kimi = kimi,
+                gateway = kimi,
                 tools = tools,
                 maxRounds = 3,
                 maxTotalRounds = guardRounds,
@@ -912,11 +911,11 @@ private suspend fun awaitPromptDone(
 }
 
 /** One scripted read-only tool round that advances the Director to the next model call. */
-private fun toolRoundCompletion(round: Int): KimiCompletion = KimiCompletion(
+private fun toolRoundCompletion(round: Int): ModelCompletion = ModelCompletion(
     content = null,
     reasoning = "Round $round: reviewing the to-do list.",
     toolCalls = listOf(
-        KimiToolCall(
+        ModelToolCall(
             id = "call_$round",
             name = "todo",
             arguments = """{"action":"list"}""",
@@ -946,32 +945,32 @@ private class DirectorEngineFixture {
         SecretBox(JvmAesGcmCipher(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())),
     )
 
-    fun tools(kimi: KimiGateway): DirectorTools = DirectorTools(
+    fun tools(kimi: DirectorGateway): DirectorTools = DirectorTools(
         todos = TodoStore(FakeTodoDao()) { 100L },
         settings = settings,
         cache = FakeNodeDataStore(paired = null),
         gateway = FakeNodeGateway(),
-        kimi = kimi,
+        directorGateway = kimi,
         chat = chat,
         clock = { 100L },
     )
 
-    fun engine(kimi: KimiGateway, tools: DirectorTools): DirectorEngine =
+    fun engine(kimi: DirectorGateway, tools: DirectorTools): DirectorEngine =
         engineIn(scope, kimi, tools)
 
-    fun engineIn(scope: CoroutineScope, kimi: KimiGateway, tools: DirectorTools): DirectorEngine =
+    fun engineIn(scope: CoroutineScope, kimi: DirectorGateway, tools: DirectorTools): DirectorEngine =
         DirectorEngine(
             scope = scope,
             chat = chat,
             contextStore = context,
             settings = settings,
             tools = tools,
-            kimi = kimi,
+            gateway = kimi,
             clock = { 100L },
         )
 
     fun engineWithBudget(
-        kimi: KimiGateway,
+        gateway: DirectorGateway,
         tools: DirectorTools,
         maxRounds: Int,
         maxTotalRounds: Int,
@@ -981,7 +980,7 @@ private class DirectorEngineFixture {
         contextStore = context,
         settings = settings,
         tools = tools,
-        kimi = kimi,
+        gateway = gateway,
         clock = { 100L },
         maxRounds = maxRounds,
         maxTotalRounds = maxTotalRounds,
@@ -993,40 +992,44 @@ private class DirectorEngineFixture {
 }
 
 class ScriptedKimiGateway(
-    private val script: List<KimiCompletion>,
-) : KimiGateway {
+    private val script: List<ModelCompletion>,
+) : DirectorGateway {
     val requests: MutableList<Triple<String, JsonArray, List<ToolSpec>>> = mutableListOf()
     private var call = 0
 
     override suspend fun streamChat(
+        providerId: String,
+        modelId: String,
         apiKey: String,
+        sessionId: String,
         messages: JsonArray,
         tools: List<ToolSpec>,
         reasoningEffort: String,
-        onDelta: (KimiDelta) -> Unit,
-    ): KimiCompletion {
+        onDelta: (ModelDelta) -> Unit,
+    ): ModelCompletion {
         requests += Triple(apiKey, messages, tools)
         efforts += reasoningEffort
         val completion = script.getOrNull(call) ?: error("No scripted Kimi completion")
         call++
-        if (completion.reasoning != null) onDelta(KimiDelta(reasoning = completion.reasoning))
-        if (completion.content != null) onDelta(KimiDelta(content = completion.content))
-        if (completion.toolCalls.isNotEmpty()) onDelta(KimiDelta(toolCallsChanged = true))
+        if (completion.reasoning != null) onDelta(ModelDelta(reasoning = completion.reasoning))
+        if (completion.content != null) onDelta(ModelDelta(content = completion.content))
+        if (completion.toolCalls.isNotEmpty()) onDelta(ModelDelta(toolCallsChanged = true))
         return completion
     }
 
     val efforts: MutableList<String> = mutableListOf()
 
     override suspend fun webSearch(
+        providerId: String,
         apiKey: String,
         query: String,
         count: Int,
         needContent: Boolean,
     ): String = """{"search_results":[]}"""
 
-    override suspend fun fetch(apiKey: String, url: String): String = """{"content":""}"""
+    override suspend fun fetch(providerId: String, apiKey: String, url: String): String = """{"content":""}"""
 
-    override suspend fun testApiKey(apiKey: String) = Unit
+    override suspend fun testApiKey(providerId: String, apiKey: String, sessionId: String) = Unit
 }
 
 private class EngineFakeContextDao : ContextDao {
@@ -1155,44 +1158,50 @@ private class CancellationEnforcingContextDao(private val delegate: ContextDao) 
 private class SuspendingStreamKimiGateway(
     private val partial: String,
     private val started: CompletableDeferred<Unit>,
-) : KimiGateway {
+) : DirectorGateway {
     val requestCount = AtomicInteger(0)
 
     override suspend fun streamChat(
+        providerId: String,
+        modelId: String,
         apiKey: String,
+        sessionId: String,
         messages: JsonArray,
         tools: List<ToolSpec>,
         reasoningEffort: String,
-        onDelta: (KimiDelta) -> Unit,
-    ): KimiCompletion {
+        onDelta: (ModelDelta) -> Unit,
+    ): ModelCompletion {
         requestCount.incrementAndGet()
-        onDelta(KimiDelta(content = partial))
+        onDelta(ModelDelta(content = partial))
         started.complete(Unit)
         awaitCancellation()
     }
 
-    override suspend fun webSearch(apiKey: String, query: String, count: Int, needContent: Boolean): String =
+    override suspend fun webSearch(providerId: String, apiKey: String, query: String, count: Int, needContent: Boolean): String =
         """{"search_results":[]}"""
 
-    override suspend fun fetch(apiKey: String, url: String): String = """{"content":""}"""
+    override suspend fun fetch(providerId: String, apiKey: String, url: String): String = """{"content":""}"""
 
-    override suspend fun testApiKey(apiKey: String) = Unit
+    override suspend fun testApiKey(providerId: String, apiKey: String, sessionId: String) = Unit
 }
 
-private class RecoveryProbeKimiGateway : KimiGateway {
+private class RecoveryProbeKimiGateway : DirectorGateway {
     val requestCount = AtomicInteger(0)
     val started = CompletableDeferred<Unit>()
 
     override suspend fun streamChat(
+        providerId: String,
+        modelId: String,
         apiKey: String,
+        sessionId: String,
         messages: JsonArray,
         tools: List<ToolSpec>,
         reasoningEffort: String,
-        onDelta: (KimiDelta) -> Unit,
-    ): KimiCompletion {
+        onDelta: (ModelDelta) -> Unit,
+    ): ModelCompletion {
         requestCount.incrementAndGet()
         started.complete(Unit)
-        return KimiCompletion(
+        return ModelCompletion(
             content = "unexpected recovery run",
             reasoning = null,
             toolCalls = emptyList(),
@@ -1201,10 +1210,10 @@ private class RecoveryProbeKimiGateway : KimiGateway {
         )
     }
 
-    override suspend fun webSearch(apiKey: String, query: String, count: Int, needContent: Boolean): String =
+    override suspend fun webSearch(providerId: String, apiKey: String, query: String, count: Int, needContent: Boolean): String =
         """{"search_results":[]}"""
 
-    override suspend fun fetch(apiKey: String, url: String): String = """{"content":""}"""
+    override suspend fun fetch(providerId: String, apiKey: String, url: String): String = """{"content":""}"""
 
-    override suspend fun testApiKey(apiKey: String) = Unit
+    override suspend fun testApiKey(providerId: String, apiKey: String, sessionId: String) = Unit
 }

@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
@@ -138,7 +139,12 @@ class ChatUiTest {
         composeRule.onNodeWithText("Agent Node").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_agent").performClick()
         waitForTag("settings_agent_screen")
-        composeRule.onNodeWithText("k3.1-pro (fixed)").assertIsDisplayed()
+        composeRule.onNodeWithTag("agent_model_k3.1-pro").assertIsDisplayed()
+        composeRule.onNodeWithText("Kimi K3.1 Pro").assertIsDisplayed()
+        composeRule.onNodeWithTag("agent_model_deepseek-v4.1-flash")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("DeepSeek V4.1 Flash").assertIsDisplayed()
     }
 
     @Test

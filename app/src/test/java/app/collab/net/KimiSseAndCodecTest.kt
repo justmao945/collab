@@ -1,10 +1,11 @@
 package app.collab.net
 
 import app.collab.director.ModelMessageCodec
-import app.collab.model.KimiApiException
-import app.collab.model.KimiSchemaException
+import app.collab.model.ProviderApiException
+import app.collab.model.ProviderSchemaException
 import app.collab.model.ModelMessage
 import app.collab.model.ModelToolCall
+import app.collab.provider.ProviderCatalog
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -22,7 +23,7 @@ import org.junit.Test
 class KimiSseAndCodecTest {
     @Test
     fun accumulatesContentReasoningIndexedToolFragmentsUsageAndFinish() {
-        val accumulator = KimiSseAccumulator()
+        val accumulator = ChatSseAccumulator()
         val deltas = mutableListOf<String>()
         fun feed(payload: String) {
             val delta = accumulator.consumeData(payload)
@@ -72,7 +73,7 @@ class KimiSseAndCodecTest {
 
     @Test
     fun toolOnlyAssistantTurnHasNullContentAndReplaysReasoning() {
-        val accumulator = KimiSseAccumulator()
+        val accumulator = ChatSseAccumulator()
         accumulator.consumeData(
             """{"choices":[{"index":0,"delta":{"content":null,"reasoning_content":"I should inspect the project.","tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"project_read","arguments":"{\"id\":\"d1\"}"}}]},"finish_reason":"tool_calls"}]}""",
         )
@@ -120,7 +121,32 @@ class KimiSseAndCodecTest {
         val toolJson = wire[3].jsonObject
         assertEquals("tool", toolJson["role"]!!.jsonPrimitive.content)
         assertEquals("call_1", toolJson["tool_call_id"]!!.jsonPrimitive.content)
-        assertEquals("project_read", toolJson["name"]!!.jsonPrimitive.content)
+        assertFalse("tool results omit provider-specific name", toolJson.containsKey("name"))
+    }
+
+    @Test
+    fun openCodeReplayUsesDotToolPlaceholderAndDropsToolName() {
+        val provider = ProviderCatalog.require(ProviderCatalog.OPENCODE_GO)
+        val assistant = ModelMessage(
+            role = "assistant",
+            content = null,
+            reasoningContent = "plan",
+            toolCalls = listOf(ModelToolCall("call_1", "todo", "{}")),
+        )
+        val wire = ModelMessageCodec.toWireMessage(assistant, provider)!!
+        assertEquals(".", wire["content"]!!.jsonPrimitive.content)
+        assertEquals("plan", wire["reasoning_content"]!!.jsonPrimitive.content)
+        val tool = ModelMessageCodec.toWireMessage(
+            ModelMessage(
+                role = "tool",
+                content = "{}",
+                toolCallId = "call_1",
+                name = "todo",
+            ),
+            provider,
+        )!!
+        assertFalse(tool.containsKey("name"))
+        assertTrue(tool.containsKey("reasoning_content").not())
     }
 
     @Test
@@ -137,8 +163,8 @@ class KimiSseAndCodecTest {
 
     @Test
     fun inStreamErrorThrowsApiExceptionWithoutSchemaFallback() {
-        val accumulator = KimiSseAccumulator()
-        val error = assertThrows(KimiApiException::class.java) {
+        val accumulator = ChatSseAccumulator()
+        val error = assertThrows(ProviderApiException::class.java) {
             accumulator.consumeData("""{"error":{"code":"invalid_model","message":"bad model"}}""")
         }
         assertEquals("invalid_model", error.code)
@@ -147,17 +173,17 @@ class KimiSseAndCodecTest {
 
     @Test
     fun malformedStreamPayloadsThrowSchemaErrors() {
-        assertThrows(KimiSchemaException::class.java) {
-            KimiSseAccumulator().consumeData("not json")
+        assertThrows(ProviderSchemaException::class.java) {
+            ChatSseAccumulator().consumeData("not json")
         }
-        assertThrows(KimiSchemaException::class.java) {
-            KimiSseAccumulator().consumeData("""{"choices":[{"delta":{"tool_calls":[{"id":"x"}]}}]}""")
+        assertThrows(ProviderSchemaException::class.java) {
+            ChatSseAccumulator().consumeData("""{"choices":[{"delta":{"tool_calls":[{"id":"x"}]}}]}""")
         }
-        assertThrows(KimiSchemaException::class.java) {
-            KimiSseAccumulator().consumeData("""{"hello":"world"}""")
+        assertThrows(ProviderSchemaException::class.java) {
+            ChatSseAccumulator().consumeData("""{"hello":"world"}""")
         }
-        assertThrows(KimiSchemaException::class.java) {
-            KimiSseAccumulator().complete()
+        assertThrows(ProviderSchemaException::class.java) {
+            ChatSseAccumulator().complete()
         }
     }
 
@@ -179,7 +205,7 @@ class KimiSseAndCodecTest {
 
     @Test
     fun accumulatorHandlesFinishedEmptyChoicesUsageChunk() {
-        val accumulator = KimiSseAccumulator()
+        val accumulator = ChatSseAccumulator()
         accumulator.consumeData("""{"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}]}""")
         accumulator.consumeData("""{"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":1,"total_tokens":8}}""")
         val completion = accumulator.complete()

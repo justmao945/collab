@@ -6,23 +6,28 @@ import app.collab.data.SettingsStore
 import app.collab.data.TodoStore
 import app.collab.data.mergeMutationWorker
 import app.collab.model.ChildProfile
-import app.collab.model.KimiApiException
-import app.collab.model.KimiHttpException
-import app.collab.model.KimiSchemaException
-import app.collab.model.KimiTransportException
 import app.collab.model.ModelToolCall
 import app.collab.model.ProfileWriteRequest
+import app.collab.model.ProviderApiException
+import app.collab.model.ProviderException
+import app.collab.model.ProviderHttpException
+import app.collab.model.ProviderSchemaException
+import app.collab.model.ProviderTransportException
 import app.collab.model.ToolSpec
 import app.collab.model.WorkerCreateRequest
 import app.collab.model.WorkerSnapshot
+import app.collab.net.DirectorGateway
 import app.collab.net.NodeConnection
 import app.collab.net.NodeException
 import app.collab.net.NodeGateway
 import app.collab.net.NodeTransportException
-import app.collab.net.KimiGateway
+import app.collab.provider.ModelCatalog
+import app.collab.provider.ProviderCatalog
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -36,7 +41,8 @@ import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 
-private class MissingApiKeyException : Exception("No Kimi Code API key is saved.")
+private class MissingApiKeyException(providerName: String) :
+    Exception("No $providerName API key is saved.")
 private class MissingPairingException : Exception("No Agent Node is paired.")
 
 /**
@@ -49,11 +55,15 @@ class DirectorTools(
     private val settings: SettingsStore,
     private val cache: NodeDataStore,
     private val gateway: NodeGateway,
-    private val kimi: KimiGateway,
+    private val directorGateway: DirectorGateway,
     private val chat: ChatStore,
     private val clock: () -> Long = System::currentTimeMillis,
     private val cancelConfirmation: TaskCancelConfirmation = DeclineTaskCancelConfirmation,
 ) {
+    private val todoMutex = Mutex()
+    private val taskSteerMutex = Mutex()
+    private val taskCancelMutex = Mutex()
+
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
@@ -92,7 +102,8 @@ class DirectorTools(
         ),
         ToolSpec(
             name = "web_search",
-            description = "Search the web through the fixed Kimi Code search endpoint.",
+            description = "Search the web through the selected model provider (Kimi Code " +
+                "search, or keyless public search on OpenCode Go).",
             parameters = objectSchema(
                 properties = buildJsonObject {
                     put("query", stringProp("Search query (max 512 chars)."))
@@ -104,7 +115,8 @@ class DirectorTools(
         ),
         ToolSpec(
             name = "fetch",
-            description = "Fetch a web page as Markdown through the fixed Kimi Code fetch endpoint. No direct fallback.",
+            description = "Fetch a web page as readable Markdown/text through the selected model " +
+                "provider (Kimi Code fetch, or direct readable fetch on OpenCode Go).",
             parameters = objectSchema(
                 properties = buildJsonObject {
                     put("url", stringProp("http(s) URL to fetch (max 2048 chars)."))
@@ -222,14 +234,16 @@ class DirectorTools(
             error("missing_api_key", e.message.orEmpty())
         } catch (e: MissingPairingException) {
             error("not_paired", e.message.orEmpty())
-        } catch (e: KimiHttpException) {
-            error("kimi_http_${e.status}", e.message ?: "Kimi HTTP error")
-        } catch (e: KimiTransportException) {
-            error("kimi_transport_error", e.message ?: "Kimi transport error")
-        } catch (e: KimiApiException) {
-            error("kimi_error", e.message ?: "Kimi error")
-        } catch (e: KimiSchemaException) {
-            error("kimi_error", e.message ?: "Kimi schema error")
+        } catch (e: ProviderHttpException) {
+            error("provider_http_${e.status}", e.message ?: "Provider HTTP error")
+        } catch (e: ProviderTransportException) {
+            error("provider_transport_error", e.message ?: "Provider transport error")
+        } catch (e: ProviderApiException) {
+            error("provider_error", e.message ?: "Provider error")
+        } catch (e: ProviderSchemaException) {
+            error("provider_schema_error", e.message ?: "Provider schema error")
+        } catch (e: ProviderException) {
+            error("provider_error", e.message ?: "Provider error")
         } catch (e: NodeException) {
             error(e.code ?: "node_error", e.message)
         } catch (e: NodeTransportException) {
@@ -242,7 +256,7 @@ class DirectorTools(
         return capResult(raw)
     }
 
-    private suspend fun todoTool(args: JsonObject): String {
+    private suspend fun todoTool(args: JsonObject): String = todoMutex.withLock {
         val action = args.requireString("action")
         return when (action) {
             "list" -> buildJsonObject {
@@ -287,7 +301,14 @@ class DirectorTools(
         val count = args.optionalInt("count") ?: 5
         require(count in 1..6) { "Search count must be 1..6." }
         val needContent = args.optionalBoolean("need_content") ?: false
-        return kimi.webSearch(apiKey(), query, count, needContent)
+        val providerId = activeProviderId()
+        return directorGateway.webSearch(
+            providerId = providerId,
+            apiKey = apiKey(providerId),
+            query = query,
+            count = count,
+            needContent = needContent,
+        )
     }
 
     private suspend fun fetchTool(args: JsonObject): String {
@@ -296,7 +317,8 @@ class DirectorTools(
         require(url.startsWith("https://") || url.startsWith("http://")) {
             "Only http(s) URLs can be fetched."
         }
-        return kimi.fetch(apiKey(), url)
+        val providerId = activeProviderId()
+        return directorGateway.fetch(providerId, apiKey(providerId), url)
     }
 
     private suspend fun projectListTool(): String {
@@ -409,7 +431,7 @@ class DirectorTools(
         args: JsonObject,
         call: ModelToolCall,
         assistantLocalId: String,
-    ): String {
+    ): String = taskSteerMutex.withLock {
         val connection = connection()
         val workerId = args.requireString("workerId")
         val message = args.requireString("message").trim()
@@ -426,7 +448,7 @@ class DirectorTools(
         args: JsonObject,
         call: ModelToolCall,
         assistantLocalId: String,
-    ): String {
+    ): String = taskCancelMutex.withLock {
         val connection = connection()
         val workerId = args.requireString("workerId")
         // No model-supplied argument can bypass the app-level confirmation dialog.
@@ -451,8 +473,14 @@ class DirectorTools(
         return workerJson(current)
     }
 
-    private suspend fun apiKey(): String =
-        settings.readApiKey()?.takeIf { it.isNotBlank() } ?: throw MissingApiKeyException()
+    private suspend fun activeProviderId(): String {
+        val agent = settings.getAgentSettings()
+        return ModelCatalog.resolve(agent.providerId, agent.modelId).providerId
+    }
+
+    private suspend fun apiKey(providerId: String): String =
+        settings.readApiKey(providerId)?.takeIf { it.isNotBlank() }
+            ?: throw MissingApiKeyException(ProviderCatalog.require(providerId).name)
 
     private suspend fun connection(): NodeConnection {
         val paired = cache.getPaired() ?: throw MissingPairingException()

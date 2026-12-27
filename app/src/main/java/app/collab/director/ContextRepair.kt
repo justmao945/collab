@@ -11,9 +11,9 @@ data class RepairResult(
 )
 
 /**
- * Repairs canonical model context so the OpenAI-compatible Kimi endpoint always sees valid tool
- * call batches: orphan tool results are dropped, incomplete tool-call batches receive synthetic
- * results, and duplicate tool call ids are made unique.
+ * Repairs canonical model context so the OpenAI-compatible provider endpoint always sees valid
+ * tool call batches: orphan tool results are dropped, incomplete tool-call batches receive
+ * synthetic results, and duplicate tool call ids are made unique.
  */
 object ContextRepair {
     const val CANCELLED_TOOL_RESULT =

@@ -1,10 +1,9 @@
 package app.collab.net
 
-import app.collab.model.KimiApiException
-import app.collab.model.KimiCompletion
-import app.collab.model.KimiDelta
-import app.collab.model.KimiSchemaException
-import app.collab.model.KimiToolCall
+import app.collab.model.ModelDelta
+import app.collab.model.ModelToolCall
+import app.collab.model.ProviderApiException
+import app.collab.model.ProviderSchemaException
 import app.collab.model.TokenUsage
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -14,10 +13,9 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
-import okio.BufferedSource
 
 /** Reads Server-Sent Events `data:` fields, honoring blank-line event boundaries. */
-class SseEventReader(private val source: BufferedSource) {
+class SseEventReader(private val source: okio.BufferedSource) {
     fun nextData(): String? {
         val data = StringBuilder()
         var hasData = false
@@ -41,10 +39,10 @@ class SseEventReader(private val source: BufferedSource) {
 }
 
 /**
- * Accumulates Kimi streaming chunks: content, reasoning_content, indexed tool_call id/name/argument
- * fragments, usage, finish_reason and in-stream errors.
+ * Accumulates OpenAI-compatible streaming chunks: content, reasoning_content, indexed tool_call
+ * id/name/argument fragments, usage, finish_reason and in-stream errors.
  */
-class KimiSseAccumulator(
+class ChatSseAccumulator(
     private val json: Json = Json {
         ignoreUnknownKeys = true
         isLenient = true
@@ -59,7 +57,7 @@ class KimiSseAccumulator(
     private var sawUsage = false
     var done: Boolean = false
         private set
-    val hasFinishReason: Boolean get() = finishReason != null
+    val hasFinishReason: Boolean get() = finishReason?.isNotBlank() == true
 
     private class MutableToolCall {
         val id = StringBuilder()
@@ -67,22 +65,22 @@ class KimiSseAccumulator(
         val arguments = StringBuilder()
     }
 
-    fun consumeData(payload: String): KimiDelta {
+    fun consumeData(payload: String): ModelDelta {
         val trimmed = payload.trim()
-        if (trimmed.isEmpty()) return KimiDelta()
+        if (trimmed.isEmpty()) return ModelDelta()
         if (trimmed == "[DONE]") {
             done = true
-            return KimiDelta()
+            return ModelDelta()
         }
         val element = try {
             json.parseToJsonElement(trimmed)
         } catch (e: SerializationException) {
-            throw KimiSchemaException("Kimi SSE payload is not valid JSON.", e)
+            throw ProviderSchemaException("Model SSE payload is not valid JSON.", e)
         } catch (e: IllegalArgumentException) {
-            throw KimiSchemaException("Kimi SSE payload is not valid JSON.", e)
+            throw ProviderSchemaException("Model SSE payload is not valid JSON.", e)
         }
         val obj = element as? JsonObject
-            ?: throw KimiSchemaException("Kimi SSE payload must be a JSON object.")
+            ?: throw ProviderSchemaException("Model SSE payload must be a JSON object.")
 
         obj["error"]?.let { errorElement ->
             throw parseStreamError(errorElement)
@@ -106,10 +104,10 @@ class KimiSseAccumulator(
         val choices = obj["choices"]
         if (choices != null && choices !is JsonNull) {
             val array = choices as? JsonArray
-                ?: throw KimiSchemaException("Kimi SSE choices must be an array.")
+                ?: throw ProviderSchemaException("Model SSE choices must be an array.")
             if (array.isNotEmpty()) {
                 val choice = array[0] as? JsonObject
-                    ?: throw KimiSchemaException("Kimi SSE choice must be an object.")
+                    ?: throw ProviderSchemaException("Model SSE choice must be an object.")
                 sawChoice = true
                 choice["finish_reason"].stringOrNull()?.let { finishReason = it }
                 val deltaObj = choice["delta"] as? JsonObject
@@ -129,12 +127,12 @@ class KimiSseAccumulator(
                     val toolCalls = deltaObj["tool_calls"]
                     if (toolCalls != null && toolCalls !is JsonNull) {
                         val toolArray = toolCalls as? JsonArray
-                            ?: throw KimiSchemaException("Kimi SSE tool_calls must be an array.")
+                            ?: throw ProviderSchemaException("Model SSE tool_calls must be an array.")
                         for (toolElement in toolArray) {
                             val toolObj = toolElement as? JsonObject
-                                ?: throw KimiSchemaException("Kimi SSE tool call must be an object.")
+                                ?: throw ProviderSchemaException("Model SSE tool call must be an object.")
                             val index = (toolObj["index"] as? JsonPrimitive)?.intOrNull
-                                ?: throw KimiSchemaException("Kimi SSE tool call is missing index.")
+                                ?: throw ProviderSchemaException("Model SSE tool call is missing index.")
                             val call = calls.getOrPut(index) { MutableToolCall() }
                             toolObj["id"].stringOrNull()?.let { call.id.append(it) }
                             (toolObj["function"] as? JsonObject)?.let { function ->
@@ -149,27 +147,27 @@ class KimiSseAccumulator(
         }
 
         if (choices == null && usageElement == null) {
-            throw KimiSchemaException("Kimi SSE event has neither choices nor usage.")
+            throw ProviderSchemaException("Model SSE event has neither choices nor usage.")
         }
-        return KimiDelta(
+        return ModelDelta(
             content = contentDelta,
             reasoning = reasoningDelta,
             toolCallsChanged = toolCallsChanged,
         )
     }
 
-    fun complete(): KimiCompletion {
+    fun complete(): app.collab.model.ModelCompletion {
         if (!sawChoice && !sawUsage) {
-            throw KimiSchemaException("Kimi stream ended without any completion choices.")
+            throw ProviderSchemaException("Model stream ended without any completion choices.")
         }
         val toolCalls = calls.entries.map { (_, call) ->
-            KimiToolCall(
+            ModelToolCall(
                 id = call.id.toString(),
                 name = call.name.toString(),
                 arguments = call.arguments.toString(),
             )
         }
-        return KimiCompletion(
+        return app.collab.model.ModelCompletion(
             content = content.toString().takeIf { it.isNotEmpty() },
             reasoning = reasoning.toString().takeIf { it.isNotEmpty() },
             toolCalls = toolCalls,
@@ -178,15 +176,15 @@ class KimiSseAccumulator(
         )
     }
 
-    private fun parseStreamError(element: JsonElement): KimiApiException {
+    private fun parseStreamError(element: JsonElement): ProviderApiException {
         return when (element) {
             is JsonObject -> {
                 val code = element["code"]?.let(::primitiveText)
                 val message = element["message"]?.let(::primitiveText)
-                    ?: "Kimi returned an error."
-                KimiApiException(code, message)
+                    ?: "Provider returned an error."
+                ProviderApiException(code, message)
             }
-            else -> KimiApiException(null, element.toString())
+            else -> ProviderApiException(null, element.toString())
         }
     }
 

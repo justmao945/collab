@@ -10,7 +10,7 @@ import app.collab.model.NodeLimits
 import app.collab.model.WorkerSnapshot
 import java.io.File
 import app.collab.net.HttpNodeClient
-import app.collab.net.KimiClient
+import app.collab.net.HttpDirectorGateway
 import app.collab.net.NodeConnection
 import app.collab.net.NodeJson
 import kotlinx.coroutines.delay
@@ -69,7 +69,7 @@ class RealNodeIntegrationTest {
 
         assertTrue(
             runBlocking {
-                app.container.resetForTests(HttpNodeClient.create(), KimiClient.create())
+                app.container.resetForTests(HttpNodeClient.create(), HttpDirectorGateway.create())
             },
         )
 
@@ -232,7 +232,7 @@ class RealNodeIntegrationTest {
 
         assertTrue(
             runBlocking {
-                app.container.resetForTests(HttpNodeClient.create(), KimiClient.create())
+                app.container.resetForTests(HttpNodeClient.create(), HttpDirectorGateway.create())
             },
         )
 

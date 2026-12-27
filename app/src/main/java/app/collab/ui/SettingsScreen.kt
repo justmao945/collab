@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -68,10 +69,12 @@ import app.collab.R
 import app.collab.UiLogic
 import app.collab.model.ChildProfile
 import app.collab.model.DEFAULT_AGENT_PROMPT
-import app.collab.model.KIMI_CHAT_ENDPOINT
 import app.collab.model.ModelInfo
 import app.collab.model.ProfileWriteRequest
-import app.collab.model.THINKING_EFFORTS
+import app.collab.provider.ModelCatalog
+import app.collab.provider.ModelSpec
+import app.collab.provider.ProviderCatalog
+import app.collab.provider.ProviderSpec
 import java.text.NumberFormat
 import kotlin.math.roundToInt
 
@@ -140,17 +143,6 @@ fun LargeModelsScreen(
     state: CollabUiState,
     viewModel: CollabViewModel,
 ) {
-    var keyInput by rememberSaveable { mutableStateOf("") }
-    var reveal by rememberSaveable { mutableStateOf(false) }
-    var loadedApplied by rememberSaveable { mutableStateOf(false) }
-
-    LaunchedEffect(state.kimiKeyLoadedReady) {
-        if (state.kimiKeyLoadedReady && !loadedApplied) {
-            keyInput = state.kimiKeyLoaded.orEmpty()
-            loadedApplied = true
-        }
-    }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -175,167 +167,13 @@ fun LargeModelsScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                SectionTitle(stringResource(R.string.kimi_section_title))
-                QuietCard {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            StatusDot(
-                                color = if (state.kimiKeyPresent) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                size = 7.dp,
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(
-                                    if (state.kimiKeyPresent) {
-                                        R.string.kimi_api_key_saved_state
-                                    } else {
-                                        R.string.kimi_api_key_missing_state
-                                    },
-                                ),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (state.kimiKeyPresent) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(
-                                text = stringResource(R.string.kimi_endpoint_label),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = KIMI_CHAT_ENDPOINT,
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                        OutlinedTextField(
-                            value = keyInput,
-                            onValueChange = { keyInput = it },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("kimi_key_input"),
-                            label = { Text(stringResource(R.string.kimi_api_key_label)) },
-                            placeholder = { Text(stringResource(R.string.kimi_api_key_hint)) },
-                            singleLine = true,
-                            visualTransformation = if (reveal) {
-                                VisualTransformation.None
-                            } else {
-                                PasswordVisualTransformation()
-                            },
-                            trailingIcon = {
-                                IconButton(
-                                    onClick = { reveal = !reveal },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("kimi_toggle_reveal"),
-                                ) {
-                                    Icon(
-                                        painter = painterResource(
-                                            if (reveal) {
-                                                R.drawable.ic_visibility_off
-                                            } else {
-                                                R.drawable.ic_visibility
-                                            },
-                                        ),
-                                        contentDescription = stringResource(
-                                            if (reveal) R.string.kimi_hide_key else R.string.kimi_show_key,
-                                        ),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
-                            },
-                            shape = CollabFieldShape,
-                            colors = collabTextFieldColors(),
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            CollabPrimaryButton(
-                                text = stringResource(R.string.kimi_save_action),
-                                onClick = {
-                                    val clean = keyInput.trim()
-                                    keyInput = clean
-                                    viewModel.saveApiKey(clean)
-                                },
-                                enabled = keyInput.isNotBlank(),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("kimi_save_button"),
-                            )
-                            CollabSecondaryButton(
-                                text = stringResource(R.string.kimi_test_action),
-                                onClick = { viewModel.testApiKey(keyInput) },
-                                enabled = !state.kimiTestRunning,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("kimi_test_button"),
-                            )
-                        }
-                        if (state.kimiTestRunning) {
-                            Row(
-                                modifier = Modifier.heightIn(min = 24.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(15.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = stringResource(R.string.kimi_test_running),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        } else {
-                            state.kimiTestStatus?.let { status ->
-                                BannerMessage(
-                                    text = status.asString(),
-                                    isError = status.resId != R.string.kimi_test_success,
-                                )
-                            }
-                        }
-                        Box(
-                            modifier = Modifier.fillMaxWidth(),
-                            contentAlignment = Alignment.CenterEnd,
-                        ) {
-                            TextButton(
-                                onClick = {
-                                    keyInput = ""
-                                    reveal = false
-                                    viewModel.clearApiKey()
-                                },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("kimi_clear_button"),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.kimi_clear_action),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.error,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                            }
-                        }
-                    }
+                ProviderCatalog.providers.forEach { provider ->
+                    SectionTitle(provider.name)
+                    ProviderKeyCard(
+                        provider = provider,
+                        state = state,
+                        viewModel = viewModel,
+                    )
                 }
 
                 SectionTitle(stringResource(R.string.settings_models_catalog_title))
@@ -359,6 +197,193 @@ fun LargeModelsScreen(
                     }
                 }
                 Spacer(Modifier.height(8.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProviderKeyCard(
+    provider: ProviderSpec,
+    state: CollabUiState,
+    viewModel: CollabViewModel,
+) {
+    val prefix = when (provider.id) {
+        ProviderCatalog.KIMI_CODE -> "kimi"
+        ProviderCatalog.OPENCODE_GO -> "opencode"
+        else -> provider.id.replace('-', '_')
+    }
+    var keyInput by rememberSaveable(provider.id) { mutableStateOf("") }
+    var reveal by rememberSaveable(provider.id) { mutableStateOf(false) }
+    var loadedApplied by rememberSaveable(provider.id) { mutableStateOf(false) }
+    val loadedKey = state.providerKeyLoaded[provider.id]
+    LaunchedEffect(state.providerKeysLoadedReady, loadedKey) {
+        if (state.providerKeysLoadedReady && !loadedApplied) {
+            keyInput = loadedKey.orEmpty()
+            loadedApplied = true
+        }
+    }
+    val keyPresent = state.providerKeyPresent[provider.id] == true
+    val testing = state.keyTestRunning == provider.id
+
+    QuietCard {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StatusDot(
+                    color = if (keyPresent) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    size = 7.dp,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = stringResource(
+                        if (keyPresent) {
+                            R.string.provider_api_key_saved_state
+                        } else {
+                            R.string.provider_api_key_missing_state
+                        },
+                    ),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (keyPresent) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = stringResource(R.string.provider_endpoint_label),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = provider.chatEndpoint,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            OutlinedTextField(
+                value = keyInput,
+                onValueChange = { keyInput = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("${prefix}_key_input"),
+                label = { Text(stringResource(R.string.provider_api_key_label, provider.name)) },
+                placeholder = { Text(stringResource(R.string.provider_api_key_hint)) },
+                singleLine = true,
+                visualTransformation = if (reveal) {
+                    VisualTransformation.None
+                } else {
+                    PasswordVisualTransformation()
+                },
+                trailingIcon = {
+                    IconButton(
+                        onClick = { reveal = !reveal },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("${prefix}_toggle_reveal"),
+                    ) {
+                        Icon(
+                            painter = painterResource(
+                                if (reveal) {
+                                    R.drawable.ic_visibility_off
+                                } else {
+                                    R.drawable.ic_visibility
+                                },
+                            ),
+                            contentDescription = stringResource(
+                                if (reveal) R.string.provider_hide_key else R.string.provider_show_key,
+                            ),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                },
+                shape = CollabFieldShape,
+                colors = collabTextFieldColors(),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CollabPrimaryButton(
+                    text = stringResource(R.string.action_save),
+                    onClick = {
+                        val clean = keyInput.trim()
+                        keyInput = clean
+                        viewModel.saveApiKey(provider.id, clean)
+                    },
+                    enabled = keyInput.isNotBlank(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("${prefix}_save_button"),
+                )
+                CollabSecondaryButton(
+                    text = stringResource(R.string.provider_test_action),
+                    onClick = { viewModel.testApiKey(provider.id, keyInput) },
+                    enabled = state.keyTestRunning == null,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("${prefix}_test_button"),
+                )
+            }
+            if (testing) {
+                Row(
+                    modifier = Modifier.heightIn(min = 24.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(15.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.provider_test_running),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                state.keyTestStatus[provider.id]?.let { status ->
+                    BannerMessage(
+                        text = status.asString(),
+                        isError = status.resId != R.string.provider_test_success,
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                TextButton(
+                    onClick = {
+                        keyInput = ""
+                        reveal = false
+                        viewModel.clearApiKey(provider.id)
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("${prefix}_clear_button"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.provider_clear_action),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
             }
         }
     }
@@ -413,6 +438,9 @@ fun AgentSettingsScreen(
     }
     var promptExpanded by rememberSaveable { mutableStateOf(false) }
     var showResetConfirm by rememberSaveable { mutableStateOf(false) }
+    var selectedModelKey by rememberSaveable { mutableStateOf(state.agentSettings.model.key) }
+    val selectedModel: ModelSpec = ModelCatalog.models.firstOrNull { it.key == selectedModelKey }
+        ?: state.agentSettings.model
 
     Column(
         modifier = Modifier
@@ -499,35 +527,71 @@ fun AgentSettingsScreen(
                 }
 
                 QuietCard {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.agent_model_label),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = stringResource(R.string.agent_model_fixed),
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontSize = 15.sp,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.Medium,
-                            )
+                    Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                        Text(
+                            text = stringResource(R.string.agent_model_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                        ModelCatalog.models.forEachIndexed { index, model ->
+                            if (index > 0) {
+                                Hairline(Modifier.padding(horizontal = 16.dp))
+                            }
+                            val selected = model.key == selectedModel.key
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .selectable(
+                                        selected = selected,
+                                        role = Role.RadioButton,
+                                        onClick = {
+                                            selectedModelKey = model.key
+                                            if (effort !in model.efforts) effort = model.defaultEffort
+                                        },
+                                    )
+                                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                                    .testTag("agent_model_${model.modelId}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                StatusDot(
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant
+                                    },
+                                    size = 9.dp,
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = model.name,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontSize = 15.sp,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = if (selected) {
+                                            FontWeight.SemiBold
+                                        } else {
+                                            FontWeight.Medium
+                                        },
+                                    )
+                                    Text(
+                                        text = "${ProviderCatalog.require(model.providerId).name} · ${model.modelId}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
 
                 SectionTitle(stringResource(R.string.agent_effort_label))
                 SegmentedChoice(
-                    options = THINKING_EFFORTS.map { option -> option to effortLabel(option) },
+                    options = selectedModel.efforts.map { option -> option to effortLabel(option) },
                     selected = effort,
                     onSelect = { effort = it },
                     tagPrefix = "agent_effort",
@@ -539,7 +603,11 @@ fun AgentSettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         val tokens = state.agentSettings
-                            .copy(contextThresholdPercent = thresholdPercent)
+                            .copy(
+                                providerId = selectedModel.providerId,
+                                modelId = selectedModel.modelId,
+                                contextThresholdPercent = thresholdPercent,
+                            )
                             .thresholdTokens
                         Text(
                             text = stringResource(
@@ -566,7 +634,12 @@ fun AgentSettingsScreen(
                 CollabPrimaryButton(
                     text = stringResource(R.string.agent_save_action),
                     onClick = {
-                        viewModel.saveAgentSettings(effort, thresholdPercent)
+                        viewModel.saveAgentSettings(
+                            providerId = selectedModel.providerId,
+                            modelId = selectedModel.modelId,
+                            effort = effort,
+                            thresholdPercent = thresholdPercent,
+                        )
                     },
                     modifier = Modifier
                         .fillMaxWidth()

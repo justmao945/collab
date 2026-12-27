@@ -33,14 +33,15 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.collab.data.SyncCursor
 import app.collab.model.ChildProfile
 import app.collab.model.DEFAULT_AGENT_PROMPT
-import app.collab.model.KimiCompletion
-import app.collab.model.KimiDelta
+import app.collab.model.ModelCompletion
+import app.collab.model.ModelDelta
 import app.collab.model.ModelInfo
 import app.collab.model.ProfileWriteRequest
 import app.collab.model.ProjectInfo
 import app.collab.model.ToolSpec
 import app.collab.model.WorkerSnapshot
-import app.collab.net.KimiGateway
+import app.collab.net.DirectorGateway
+import app.collab.provider.ProviderCatalog
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
@@ -121,7 +122,7 @@ class PolishRegressionUiTest {
         val kimi = InterruptingKimiGateway()
         assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), kimi) })
         runBlocking { app.container.stores!!.settings.saveApiKey("test-key") }
-        launchAndWait { state -> state.kimiKeyPresent }
+        launchAndWait { state -> state.providerKeyPresent[ProviderCatalog.KIMI_CODE] == true }
 
         composeRule.onNodeWithTag("empty_state").assertIsDisplayed()
         assertTouchTargetAtLeast48Dp("composer_functions_button")
@@ -142,7 +143,7 @@ class PolishRegressionUiTest {
         composeRule.onNodeWithTag("composer_input").performTextInput("Line one\nLine two\nLine three")
         composeRule.waitForIdle()
         SystemClock.sleep(350)
-        runOnMain { viewModel.saveApiKey("") }
+        runOnMain { viewModel.saveApiKey(ProviderCatalog.KIMI_CODE, "") }
         waitForText("Enter an API key first.")
         val snackbarBounds = composeRule.onNodeWithText("Enter an API key first.")
             .fetchSemanticsNode().boundsInRoot
@@ -409,16 +410,20 @@ class PolishRegressionUiTest {
         composeRule.onNodeWithTag("kimi_key_input").performTextInput("sk-local-test")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("kimi_save_button").performClick()
-        CollabTestSupport.waitFor("key saved") { viewModel.uiState.value.kimiKeyPresent }
+        CollabTestSupport.waitFor("key saved") {
+            viewModel.uiState.value.providerKeyPresent[ProviderCatalog.KIMI_CODE] == true
+        }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("kimi_clear_button").performClick()
-        CollabTestSupport.waitFor("key cleared") { !viewModel.uiState.value.kimiKeyPresent }
+        CollabTestSupport.waitFor("key cleared") {
+            viewModel.uiState.value.providerKeyPresent[ProviderCatalog.KIMI_CODE] != true
+        }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("kimi_save_button").assertIsNotEnabled()
         assertTrue("clear empties key field", inputText("kimi_key_input").isEmpty())
     }
 
-    private class InterruptingKimiGateway : KimiGateway {
+    private class InterruptingKimiGateway : DirectorGateway {
         val firstStarted = CompletableDeferred<Unit>()
         val firstCancelled = CompletableDeferred<Unit>()
         val secondStarted = CompletableDeferred<Unit>()
@@ -426,14 +431,17 @@ class PolishRegressionUiTest {
         private val calls = AtomicInteger(0)
 
         override suspend fun streamChat(
+            providerId: String,
+            modelId: String,
             apiKey: String,
+            sessionId: String,
             messages: JsonArray,
             tools: List<ToolSpec>,
             reasoningEffort: String,
-            onDelta: (KimiDelta) -> Unit,
-        ): KimiCompletion {
+            onDelta: (ModelDelta) -> Unit,
+        ): ModelCompletion {
             if (calls.getAndIncrement() == 0) {
-                onDelta(KimiDelta(content = "Old partial"))
+                onDelta(ModelDelta(content = "Old partial"))
                 firstStarted.complete(Unit)
                 try {
                     awaitCancellation()
@@ -443,8 +451,8 @@ class PolishRegressionUiTest {
             }
             secondStarted.complete(Unit)
             secondRelease.await()
-            onDelta(KimiDelta(content = "Latest answer"))
-            return KimiCompletion(
+            onDelta(ModelDelta(content = "Latest answer"))
+            return ModelCompletion(
                 content = "Latest answer",
                 reasoning = null,
                 toolCalls = emptyList(),
@@ -454,15 +462,16 @@ class PolishRegressionUiTest {
         }
 
         override suspend fun webSearch(
+            providerId: String,
             apiKey: String,
             query: String,
             count: Int,
             needContent: Boolean,
         ): String = """{"search_results":[]}"""
 
-        override suspend fun fetch(apiKey: String, url: String): String = """{"content":""}"""
+        override suspend fun fetch(providerId: String, apiKey: String, url: String): String = """{"content":""}"""
 
-        override suspend fun testApiKey(apiKey: String) = Unit
+        override suspend fun testApiKey(providerId: String, apiKey: String, sessionId: String) = Unit
     }
 
     private fun launchAndWait(ready: (CollabUiState) -> Boolean = { true }) {

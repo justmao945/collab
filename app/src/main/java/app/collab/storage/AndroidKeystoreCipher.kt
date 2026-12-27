@@ -97,6 +97,7 @@ class AndroidKeystoreCipher(
     companion object {
         const val DEFAULT_KEY_ALIAS = "collab_entries_master_key"
         const val DB_PASSPHRASE_KEY_ALIAS = "collab_db_passphrase_key"
+        /** Keystore alias for encrypted Director provider API keys; retained name preserves saved keys. */
         const val KIMI_API_KEY_ALIAS = "collab_kimi_api_key"
 
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"

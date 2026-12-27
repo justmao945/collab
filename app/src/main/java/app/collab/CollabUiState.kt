@@ -293,11 +293,15 @@ data class CollabUiState(
     val syncStatus: SyncStatus = SyncStatus(),
     val syncCursor: SyncCursor = SyncCursor(),
     val agentSettings: AgentSettings = AgentSettings(),
-    val kimiKeyPresent: Boolean = false,
-    val kimiKeyLoaded: String? = null,
-    val kimiKeyLoadedReady: Boolean = false,
-    val kimiTestRunning: Boolean = false,
-    val kimiTestStatus: UiText? = null,
+    /** Per-provider saved-key presence, keyed by provider id. */
+    val providerKeyPresent: Map<String, Boolean> = emptyMap(),
+    /** Per-provider key values loaded for the Large models editor, keyed by provider id. */
+    val providerKeyLoaded: Map<String, String> = emptyMap(),
+    val providerKeysLoadedReady: Boolean = false,
+    /** Provider id whose connection test is running, or null. */
+    val keyTestRunning: String? = null,
+    /** Per-provider connection-test results. */
+    val keyTestStatus: Map<String, UiText> = emptyMap(),
     val pairing: Boolean = false,
     val pairingOrigin: String? = null,
     val pairingError: UiText? = null,

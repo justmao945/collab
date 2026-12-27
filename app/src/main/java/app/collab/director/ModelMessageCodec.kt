@@ -2,22 +2,24 @@ package app.collab.director
 
 import app.collab.model.ModelMessage
 import app.collab.model.ModelToolCall
+import app.collab.provider.ProviderCatalog
+import app.collab.provider.ProviderSpec
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /**
- * Canonical model context storage and Kimi wire serialization.
+ * Canonical model context storage and provider-aware wire serialization.
  *
- * Reasoning content is replayed on assistant turns, and tool-only assistant turns always carry an
- * explicit `content: null` alongside `tool_calls`, as required by the Kimi coding endpoint.
+ * Reasoning content is replayed on assistant turns. Tool-only assistant turns carry the
+ * provider's empty-tool content placeholder (`content: null` for Kimi Code, `"."` for OpenCode Go
+ * DeepSeek turns); tool result messages carry only standard Chat Completions fields.
  */
 object ModelMessageCodec {
     val StorageJson: Json = Json {
@@ -43,6 +45,7 @@ object ModelMessageCodec {
         systemPrompt: String,
         digest: String?,
         messages: List<ModelMessage>,
+        provider: ProviderSpec = ProviderCatalog.default,
     ): JsonArray = buildJsonArray {
         add(
             buildJsonObject {
@@ -51,11 +54,14 @@ object ModelMessageCodec {
             },
         )
         for (message in messages) {
-            toWireMessage(message)?.let(::add)
+            toWireMessage(message, provider)?.let(::add)
         }
     }
 
-    fun toWireMessage(message: ModelMessage): JsonObject? = when (message.role) {
+    fun toWireMessage(
+        message: ModelMessage,
+        provider: ProviderSpec = ProviderCatalog.default,
+    ): JsonObject? = when (message.role) {
         "system", "user" -> buildJsonObject {
             put("role", message.role)
             put("content", message.content.orEmpty())
@@ -64,14 +70,21 @@ object ModelMessageCodec {
         "assistant" -> buildJsonObject {
             put("role", "assistant")
             val toolOnly = message.toolCalls.isNotEmpty() && message.content.isNullOrEmpty()
-            if (toolOnly || message.content == null) {
-                put("content", JsonNull)
-            } else {
-                put("content", message.content)
+            when {
+                toolOnly -> {
+                    val placeholder = provider.emptyToolCallContent
+                    if (placeholder != null) {
+                        put("content", placeholder)
+                    } else {
+                        put("content", JsonNull)
+                    }
+                }
+
+                message.content == null -> put("content", JsonNull)
+                else -> put("content", message.content)
             }
-            val reasoning = message.reasoningContent
-            if (!reasoning.isNullOrEmpty()) {
-                put("reasoning_content", reasoning)
+            if (provider.replayReasoning) {
+                put("reasoning_content", message.reasoningContent.orEmpty())
             }
             if (message.toolCalls.isNotEmpty()) {
                 put("tool_calls", toolCallsToWire(message.toolCalls))
@@ -82,8 +95,6 @@ object ModelMessageCodec {
             put("role", "tool")
             put("tool_call_id", message.toolCallId.orEmpty())
             put("content", message.content.orEmpty())
-            val name = message.name
-            if (!name.isNullOrBlank()) put("name", name)
         }
 
         else -> null

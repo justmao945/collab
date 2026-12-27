@@ -52,7 +52,7 @@ class DbPassphraseStore(
     }
 }
 
-/** Wraps small secrets (the Kimi API key) inside Android Keystore AES-GCM before DB storage. */
+/** Wraps small secrets (Director provider API keys) inside Android Keystore AES-GCM before DB storage. */
 class SecretBox(private val cipher: CollabCipher) {
     fun wrap(plaintext: String): String {
         val envelope = cipher.encrypt(plaintext.toByteArray(Charsets.UTF_8))

@@ -12,15 +12,17 @@ import app.collab.InlineTestRunner
 import app.collab.data.ChatStore
 import app.collab.data.SettingsStore
 import app.collab.data.TodoStore
+import app.collab.model.AgentSettings
 import app.collab.model.ChildProfile
-import app.collab.model.KimiCompletion
-import app.collab.model.KimiDelta
+import app.collab.model.ModelCompletion
+import app.collab.model.ModelDelta
 import app.collab.model.ModelToolCall
 import app.collab.model.PairedNode
 import app.collab.model.ProjectInfo
 import app.collab.model.ToolSpec
 import app.collab.model.WorkerSnapshot
-import app.collab.net.KimiGateway
+import app.collab.net.DirectorGateway
+import app.collab.provider.ProviderCatalog
 import app.collab.storage.JvmAesGcmCipher
 import app.collab.storage.SecretBox
 import javax.crypto.KeyGenerator
@@ -92,7 +94,7 @@ class DirectorToolsTest {
             settings = settingsStore,
             cache = nodeData,
             gateway = nodeGateway,
-            kimi = kimiGateway,
+            directorGateway = kimiGateway,
             chat = chatStore,
             clock = { now },
             cancelConfirmation = cancelConfirmation,
@@ -228,6 +230,42 @@ class DirectorToolsTest {
         )
         assertEquals("invalid_arguments", errorCode(badScheme))
         assertEquals(1, kimiGateway.fetchCalls.size)
+    }
+
+    @Test
+    fun webToolsUseSelectedProviderAndRequireItsOwnKey() = runTest {
+        settingsStore.saveApiKey("kimi-key", ProviderCatalog.KIMI_CODE)
+        settingsStore.saveApiKey("opencode-key", ProviderCatalog.OPENCODE_GO)
+        settingsStore.saveAgentSettings(
+            AgentSettings(
+                providerId = ProviderCatalog.OPENCODE_GO,
+                modelId = ProviderCatalog.OPENCODE_GO_MODEL,
+                effort = "high",
+                contextThresholdPercent = 50,
+            ),
+        )
+        val search = tools.execute(
+            ModelToolCall("w-oc", "web_search", """{"query":"compose"}"""),
+            "assistant:1",
+        )
+        assertTrue(search.contains("search_results"))
+        assertEquals(ProviderCatalog.OPENCODE_GO, kimiGateway.lastProviderId)
+        assertEquals("opencode-key", kimiGateway.lastKey)
+
+        tools.execute(
+            ModelToolCall("f-oc", "fetch", """{"url":"https://example.com/page"}"""),
+            "assistant:1",
+        )
+        assertEquals(ProviderCatalog.OPENCODE_GO, kimiGateway.lastProviderId)
+        assertEquals("opencode-key", kimiGateway.lastKey)
+
+        settingsStore.clearApiKey(ProviderCatalog.OPENCODE_GO)
+        val missing = tools.execute(
+            ModelToolCall("w-oc-missing", "web_search", """{"query":"compose"}"""),
+            "assistant:1",
+        )
+        assertEquals("missing_api_key", errorCode(missing))
+        assertEquals(1, kimiGateway.searchCalls.size)
     }
 
     @Test
@@ -483,37 +521,44 @@ class DirectorToolsTest {
     }
 }
 
-private class FakeKimiGateway : KimiGateway {
+private class FakeKimiGateway : DirectorGateway {
     val searchCalls = mutableListOf<Triple<String, Int, Boolean>>()
     val fetchCalls = mutableListOf<String>()
     var lastKey: String? = null
+    var lastProviderId: String? = null
     var searchResult = """{"search_results":[{"title":"Compose"}]}"""
     var fetchResult = """{"url":"https://example.com/page","content":"page-content"}"""
 
     override suspend fun streamChat(
+        providerId: String,
+        modelId: String,
         apiKey: String,
+        sessionId: String,
         messages: JsonArray,
         tools: List<ToolSpec>,
         reasoningEffort: String,
-        onDelta: (KimiDelta) -> Unit,
-    ): KimiCompletion = throw UnsupportedOperationException("Not used by tool tests")
+        onDelta: (ModelDelta) -> Unit,
+    ): ModelCompletion = throw UnsupportedOperationException("Not used by tool tests")
 
     override suspend fun webSearch(
+        providerId: String,
         apiKey: String,
         query: String,
         count: Int,
         needContent: Boolean,
     ): String {
+        lastProviderId = providerId
         lastKey = apiKey
         searchCalls += Triple(query, count, needContent)
         return searchResult
     }
 
-    override suspend fun fetch(apiKey: String, url: String): String {
+    override suspend fun fetch(providerId: String, apiKey: String, url: String): String {
+        lastProviderId = providerId
         lastKey = apiKey
         fetchCalls += url
         return fetchResult
     }
 
-    override suspend fun testApiKey(apiKey: String) = Unit
+    override suspend fun testApiKey(providerId: String, apiKey: String, sessionId: String) = Unit
 }

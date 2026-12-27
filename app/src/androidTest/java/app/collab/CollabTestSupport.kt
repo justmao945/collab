@@ -9,8 +9,8 @@ import android.os.SystemClock
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import app.collab.model.ChildProfile
-import app.collab.model.KimiCompletion
-import app.collab.model.KimiDelta
+import app.collab.model.ModelCompletion
+import app.collab.model.ModelDelta
 import app.collab.model.ModelInfo
 import app.collab.model.ModelWriteRequest
 import app.collab.model.NodeDevice
@@ -29,7 +29,7 @@ import app.collab.model.WorkerCreateRequest
 import app.collab.model.WorkerSnapshot
 import app.collab.net.EventSocketHandle
 import app.collab.net.EventSocketListener
-import app.collab.net.KimiGateway
+import app.collab.net.DirectorGateway
 import app.collab.net.QrPayload
 import app.collab.net.NodeConnection
 import app.collab.net.NodeException
@@ -128,45 +128,49 @@ object CollabTestSupport {
 }
 
 class FakeUiKimiGateway(
-    private val scripted: MutableList<KimiCompletion> = Collections.synchronizedList(mutableListOf()),
-) : KimiGateway {
-    fun enqueue(completion: KimiCompletion) {
+    private val scripted: MutableList<ModelCompletion> = Collections.synchronizedList(mutableListOf()),
+) : DirectorGateway {
+    fun enqueue(completion: ModelCompletion) {
         scripted += completion
     }
 
     override suspend fun streamChat(
+        providerId: String,
+        modelId: String,
         apiKey: String,
+        sessionId: String,
         messages: JsonArray,
         tools: List<ToolSpec>,
         reasoningEffort: String,
-        onDelta: (KimiDelta) -> Unit,
-    ): KimiCompletion {
+        onDelta: (ModelDelta) -> Unit,
+    ): ModelCompletion {
         val next = synchronized(scripted) {
             if (scripted.isNotEmpty()) scripted.removeAt(0) else null
-        } ?: return KimiCompletion(
+        } ?: return ModelCompletion(
             content = "ok",
             reasoning = null,
             toolCalls = emptyList(),
             usage = null,
             finishReason = "stop",
         )
-        next.reasoning?.let { onDelta(KimiDelta(reasoning = it)) }
-        next.content?.let { onDelta(KimiDelta(content = it)) }
-        if (next.toolCalls.isNotEmpty()) onDelta(KimiDelta(toolCallsChanged = true))
+        next.reasoning?.let { onDelta(ModelDelta(reasoning = it)) }
+        next.content?.let { onDelta(ModelDelta(content = it)) }
+        if (next.toolCalls.isNotEmpty()) onDelta(ModelDelta(toolCallsChanged = true))
         return next
     }
 
     override suspend fun webSearch(
+        providerId: String,
         apiKey: String,
         query: String,
         count: Int,
         needContent: Boolean,
     ): String = """{"search_results":[]}"""
 
-    override suspend fun fetch(apiKey: String, url: String): String =
+    override suspend fun fetch(providerId: String, apiKey: String, url: String): String =
         """{"content":""}"""
 
-    override suspend fun testApiKey(apiKey: String) = Unit
+    override suspend fun testApiKey(providerId: String, apiKey: String, sessionId: String) = Unit
 }
 
 class FakeUiNodeGateway : NodeGateway {

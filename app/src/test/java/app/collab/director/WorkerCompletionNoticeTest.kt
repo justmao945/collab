@@ -13,12 +13,12 @@ import app.collab.data.ChatStore
 import app.collab.data.ContextStore
 import app.collab.data.SettingsStore
 import app.collab.data.TodoStore
-import app.collab.model.KimiCompletion
-import app.collab.model.KimiDelta
+import app.collab.model.ModelCompletion
+import app.collab.model.ModelDelta
 import app.collab.model.TokenUsage
 import app.collab.model.ToolSpec
 import app.collab.model.WorkerSnapshot
-import app.collab.net.KimiGateway
+import app.collab.net.DirectorGateway
 import app.collab.storage.JvmAesGcmCipher
 import app.collab.storage.SecretBox
 import java.util.concurrent.atomic.AtomicLong
@@ -46,7 +46,7 @@ class WorkerCompletionNoticeTest {
     fun acceptedCompletionPersistsOneNoticeBeforeTheDirectorSummary() = runBlocking {
         val harness = NoticeHarness()
         try {
-            val kimi = NoticeKimiGateway("Builder finished the release checklist.")
+            val kimi = NoticeDirectorGateway("Builder finished the release checklist.")
             val engine = harness.engine(kimi)
             val worker = worker()
 
@@ -97,7 +97,7 @@ class WorkerCompletionNoticeTest {
     fun recoveryAndRestartDoNotInsertDuplicateNotices() = runBlocking {
         val harness = NoticeHarness()
         try {
-            val kimi = NoticeKimiGateway("Summary after recovery.")
+            val kimi = NoticeDirectorGateway("Summary after recovery.")
             val engine = harness.engine(kimi)
             engine.onWorkerCompletion(worker())
             awaitIdle(engine)
@@ -105,7 +105,7 @@ class WorkerCompletionNoticeTest {
 
             // Process restart: a fresh Director over the same stores replays recovery and the same
             // completion identity. Neither may add a second notice.
-            val restarted = harness.engine(NoticeKimiGateway("Second summary."))
+            val restarted = harness.engine(NoticeDirectorGateway("Second summary."))
             restarted.startRecovery()
             delay(100)
             restarted.onWorkerCompletion(worker())
@@ -145,20 +145,23 @@ private suspend fun awaitIdle(engine: DirectorEngine) {
     delay(50)
 }
 
-private class NoticeKimiGateway(private val answer: String) : KimiGateway {
+private class NoticeDirectorGateway(private val answer: String) : DirectorGateway {
     var requests: Int = 0
         private set
 
     override suspend fun streamChat(
+        providerId: String,
+        modelId: String,
         apiKey: String,
+        sessionId: String,
         messages: JsonArray,
         tools: List<ToolSpec>,
         reasoningEffort: String,
-        onDelta: (KimiDelta) -> Unit,
-    ): KimiCompletion {
+        onDelta: (ModelDelta) -> Unit,
+    ): ModelCompletion {
         requests++
-        onDelta(KimiDelta(content = answer))
-        return KimiCompletion(
+        onDelta(ModelDelta(content = answer))
+        return ModelCompletion(
             content = answer,
             reasoning = null,
             toolCalls = emptyList(),
@@ -168,15 +171,16 @@ private class NoticeKimiGateway(private val answer: String) : KimiGateway {
     }
 
     override suspend fun webSearch(
+        providerId: String,
         apiKey: String,
         query: String,
         count: Int,
         needContent: Boolean,
     ): String = """{"search_results":[]}"""
 
-    override suspend fun fetch(apiKey: String, url: String): String = """{"content":""}"""
+    override suspend fun fetch(providerId: String, apiKey: String, url: String): String = """{"content":""}"""
 
-    override suspend fun testApiKey(apiKey: String) = Unit
+    override suspend fun testApiKey(providerId: String, apiKey: String, sessionId: String) = Unit
 }
 
 /** Stores with a monotonic clock, so timeline order follows real acceptance order. */
@@ -202,13 +206,13 @@ private class NoticeHarness {
         runBlocking { settings.saveApiKey("director-test-key") }
     }
 
-    fun engine(kimi: KimiGateway): DirectorEngine {
+    fun engine(kimi: DirectorGateway): DirectorEngine {
         val tools = DirectorTools(
             todos = TodoStore(FakeTodoDao(), now),
             settings = settings,
             cache = FakeNodeDataStore(paired = null),
             gateway = FakeNodeGateway(),
-            kimi = kimi,
+            directorGateway = kimi,
             chat = chat,
             clock = now,
         )
@@ -218,7 +222,7 @@ private class NoticeHarness {
             contextStore = context,
             settings = settings,
             tools = tools,
-            kimi = kimi,
+            gateway = kimi,
             clock = now,
         )
     }

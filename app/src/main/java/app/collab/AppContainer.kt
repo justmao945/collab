@@ -31,16 +31,17 @@ import app.collab.model.PairedNode
 import app.collab.model.ProfileWriteRequest
 import app.collab.model.ProjectDetail
 import app.collab.model.ProjectWriteRequest
-import app.collab.model.THINKING_EFFORTS
 import app.collab.model.WorkerSnapshot
+import app.collab.net.DirectorGateway
+import app.collab.net.HttpDirectorGateway
 import app.collab.net.HttpNodeClient
-import app.collab.net.KimiClient
-import app.collab.net.KimiGateway
 import app.collab.net.QrFormatException
 import app.collab.net.QrPayloadParser
 import app.collab.net.NodeConnection
 import app.collab.net.NodeGateway
 import app.collab.net.NodeSyncController
+import app.collab.provider.ModelCatalog
+import app.collab.provider.ProviderCatalog
 import app.collab.session.DirectorForegroundService
 import app.collab.storage.AndroidKeystoreCipher
 import app.collab.storage.DbPassphraseStore
@@ -124,7 +125,7 @@ class AppContainer(private val app: Application) {
     var nodeGateway: NodeGateway = HttpNodeClient.create()
 
     @VisibleForTesting
-    var kimiGateway: KimiGateway = KimiClient.create()
+    var directorGateway: DirectorGateway = HttpDirectorGateway.create()
 
     /** Native app-level confirmation bridge for model-initiated task cancellation. */
     val taskCancelConfirmation = TaskCancelConfirmationCoordinator()
@@ -171,7 +172,7 @@ class AppContainer(private val app: Application) {
                 settings = settingsStore,
                 cache = cacheStore,
                 gateway = nodeGateway,
-                kimi = kimiGateway,
+                directorGateway = directorGateway,
                 chat = chatStore,
                 clock = clock,
                 cancelConfirmation = taskCancelConfirmation,
@@ -186,7 +187,7 @@ class AppContainer(private val app: Application) {
                 contextStore = contextStore,
                 settings = settingsStore,
                 tools = tools,
-                kimi = kimiGateway,
+                gateway = directorGateway,
                 clock = clock,
             )
             val syncController = NodeSyncController(
@@ -296,12 +297,12 @@ class AppContainer(private val app: Application) {
     @VisibleForTesting
     suspend fun resetForTests(
         node: NodeGateway = HttpNodeClient.create(),
-        kimi: KimiGateway = KimiClient.create(),
+        gateway: DirectorGateway = HttpDirectorGateway.create(),
     ): Boolean = openMutex.withLock {
         closeLocked()
         deleteLocalFilesAndKeys()
         nodeGateway = node
-        kimiGateway = kimi
+        directorGateway = gateway
         lastOpenError = null
         openLocked()
     }
@@ -315,8 +316,12 @@ class AppContainer(private val app: Application) {
             val clean = text.trim()
             if (clean.isEmpty()) throw ClientError("invalid_input", "Message is empty.")
             if (clean.length > MAX_PROMPT_CHARS) throw ClientError("invalid_input", "Message is too long.")
-            if (!stores.settings.hasApiKey()) {
-                throw ClientError("missing_api_key", "No Kimi Code API key is saved.")
+            val agentSettings = stores.settings.getAgentSettings()
+            val provider = ProviderCatalog.require(
+                ModelCatalog.resolve(agentSettings.providerId, agentSettings.modelId).providerId,
+            )
+            if (!stores.settings.hasApiKey(provider.id)) {
+                throw ClientError("missing_api_key", "No ${provider.name} API key is saved.")
             }
             val engine = director ?: throw ClientError("not_ready", "Director is not ready.")
 
@@ -340,37 +345,61 @@ class AppContainer(private val app: Application) {
         engine.resetContext()
     }
 
-    suspend fun saveAgentSettings(effort: String, thresholdPercent: Int): Result<Unit> =
-        runSuspending {
-            val stores = requireStores()
-            if (effort !in THINKING_EFFORTS) {
-                throw ClientError("invalid_input", "Unsupported thinking effort.")
-            }
-            stores.settings.saveAgentSettings(
-                AgentSettings(
-                    effort = effort,
-                    contextThresholdPercent = thresholdPercent,
-                ),
-            )
-        }
-
-    suspend fun saveApiKey(rawKey: String): Result<Unit> = runSuspending {
+    suspend fun saveAgentSettings(
+        providerId: String,
+        modelId: String,
+        effort: String,
+        thresholdPercent: Int,
+    ): Result<Unit> = runSuspending {
         val stores = requireStores()
-        stores.settings.saveApiKey(rawKey)
+        val provider = ProviderCatalog.require(providerId)
+        val model = ModelCatalog.require(provider.id, modelId)
+        if (effort !in model.efforts) {
+            throw ClientError("invalid_input", "Unsupported thinking effort.")
+        }
+        stores.settings.saveAgentSettings(
+            AgentSettings(
+                providerId = provider.id,
+                modelId = model.modelId,
+                effort = effort,
+                contextThresholdPercent = thresholdPercent,
+            ),
+        )
     }
 
-    suspend fun readApiKey(): String? = runCatching { stores?.settings?.readApiKey() }.getOrNull()
-
-    suspend fun clearApiKey(): Result<Unit> = runSuspending {
-        requireStores().settings.clearApiKey()
+    suspend fun saveApiKey(
+        rawKey: String,
+        providerId: String = ModelCatalog.DEFAULT_PROVIDER_ID,
+    ): Result<Unit> = runSuspending {
+        val stores = requireStores()
+        stores.settings.saveApiKey(rawKey, ProviderCatalog.require(providerId).id)
     }
 
-    suspend fun testApiKey(candidate: String?): Result<Unit> {
+    suspend fun readApiKey(
+        providerId: String = ModelCatalog.DEFAULT_PROVIDER_ID,
+    ): String? = runCatching {
+        stores?.settings?.readApiKey(ProviderCatalog.require(providerId).id)
+    }.getOrNull()
+
+    suspend fun clearApiKey(
+        providerId: String = ModelCatalog.DEFAULT_PROVIDER_ID,
+    ): Result<Unit> = runSuspending {
+        requireStores().settings.clearApiKey(ProviderCatalog.require(providerId).id)
+    }
+
+    suspend fun testApiKey(
+        providerId: String = ModelCatalog.DEFAULT_PROVIDER_ID,
+        candidate: String?,
+    ): Result<Unit> {
+        val provider = ProviderCatalog.require(providerId)
         val key = candidate?.trim()?.takeIf { it.isNotEmpty() }
-            ?: runCatching { stores?.settings?.readApiKey() }.getOrNull()
+            ?: runCatching { stores?.settings?.readApiKey(provider.id) }.getOrNull()
             ?: return Result.failure(ClientError("missing_api_key", "No API key saved."))
+        val sessionId = runCatching {
+            stores?.settings?.getOrCreateSessionId()
+        }.getOrNull() ?: "collab-key-test"
         return try {
-            kimiGateway.testApiKey(key)
+            directorGateway.testApiKey(provider.id, key, sessionId)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

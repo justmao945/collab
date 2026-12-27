@@ -13,12 +13,12 @@ import app.collab.data.ChatStore
 import app.collab.data.ContextStore
 import app.collab.data.SettingsStore
 import app.collab.data.TodoStore
-import app.collab.model.KimiCompletion
-import app.collab.model.KimiDelta
-import app.collab.model.KimiToolCall
+import app.collab.model.ModelCompletion
+import app.collab.model.ModelDelta
+import app.collab.model.ModelToolCall
 import app.collab.model.TokenUsage
 import app.collab.model.ToolSpec
-import app.collab.net.KimiGateway
+import app.collab.net.DirectorGateway
 import app.collab.storage.JvmAesGcmCipher
 import app.collab.storage.SecretBox
 import java.util.concurrent.CopyOnWriteArrayList
@@ -234,7 +234,7 @@ class DirectorActivityAndStreamingTest {
     }
 }
 
-private class PhaseKimiGateway : KimiGateway {
+private class PhaseKimiGateway : DirectorGateway {
     val streamStarted = CompletableDeferred<Unit>()
     val emitContent = CompletableDeferred<Unit>()
     val finishFirstRound = CompletableDeferred<Unit>()
@@ -243,36 +243,40 @@ private class PhaseKimiGateway : KimiGateway {
     val streamCalls = AtomicInteger(0)
 
     override suspend fun streamChat(
+        providerId: String,
+        modelId: String,
         apiKey: String,
+        sessionId: String,
         messages: JsonArray,
         tools: List<ToolSpec>,
         reasoningEffort: String,
-        onDelta: (KimiDelta) -> Unit,
-    ): KimiCompletion {
+        onDelta: (ModelDelta) -> Unit,
+    ): ModelCompletion {
         return when (streamCalls.getAndIncrement()) {
             0 -> {
                 streamStarted.complete(Unit)
                 emitContent.await()
-                onDelta(KimiDelta(content = "Partial"))
+                onDelta(ModelDelta(content = "Partial"))
                 finishFirstRound.await()
-                KimiCompletion(
+                ModelCompletion(
                     content = "Partial",
                     reasoning = "Use web search",
                     toolCalls = listOf(
-                        KimiToolCall("phase_tool", "web_search", """{"query":"phase"}"""),
+                        ModelToolCall("phase_tool", "web_search", """{"query":"phase"}"""),
                     ),
                     usage = null,
                     finishReason = "tool_calls",
                 )
             }
             else -> {
-                onDelta(KimiDelta(content = "Latest answer"))
+                onDelta(ModelDelta(content = "Latest answer"))
                 finalCompletion("Latest answer")
             }
         }
     }
 
     override suspend fun webSearch(
+        providerId: String,
         apiKey: String,
         query: String,
         count: Int,
@@ -283,8 +287,8 @@ private class PhaseKimiGateway : KimiGateway {
         return """{"search_results":[]}"""
     }
 
-    override suspend fun fetch(apiKey: String, url: String): String = """{"content":""}"""
-    override suspend fun testApiKey(apiKey: String) = Unit
+    override suspend fun fetch(providerId: String, apiKey: String, url: String): String = """{"content":""}"""
+    override suspend fun testApiKey(providerId: String, apiKey: String, sessionId: String) = Unit
 }
 
 private suspend fun awaitQuiet(
@@ -304,17 +308,17 @@ private suspend fun awaitQuiet(
     delay(50)
 }
 
-private fun toolRoundCompletion(round: Int): KimiCompletion = KimiCompletion(
+private fun toolRoundCompletion(round: Int): ModelCompletion = ModelCompletion(
     content = null,
     reasoning = "Round $round: listing the document index.",
     toolCalls = listOf(
-        KimiToolCall(id = "call_$round", name = "todo", arguments = """{"action":"list"}"""),
+        ModelToolCall(id = "call_$round", name = "todo", arguments = """{"action":"list"}"""),
     ),
     usage = TokenUsage(promptTokens = 100 + round, completionTokens = 10, totalTokens = 110 + round),
     finishReason = "tool_calls",
 )
 
-private fun finalCompletion(content: String): KimiCompletion = KimiCompletion(
+private fun finalCompletion(content: String): ModelCompletion = ModelCompletion(
     content = content,
     reasoning = null,
     toolCalls = emptyList(),
@@ -340,13 +344,13 @@ private class ActivityFixture {
         runBlocking { settings.saveApiKey("director-test-key") }
     }
 
-    fun engine(kimi: KimiGateway): DirectorEngine {
+    fun engine(kimi: DirectorGateway): DirectorEngine {
         val tools = DirectorTools(
             todos = TodoStore(FakeTodoDao()) { 100L },
             settings = settings,
             cache = FakeNodeDataStore(paired = null),
             gateway = FakeNodeGateway(),
-            kimi = kimi,
+            directorGateway = kimi,
             chat = chat,
             clock = { 100L },
         )
@@ -356,7 +360,7 @@ private class ActivityFixture {
             contextStore = context,
             settings = settings,
             tools = tools,
-            kimi = kimi,
+            gateway = kimi,
             clock = { 100L },
         )
     }
@@ -368,8 +372,8 @@ private class ActivityFixture {
 
 /** Scripted gateway that blocks on an explicit release per model call. */
 private class GatedScriptedKimiGateway(
-    private val script: List<KimiCompletion>,
-) : KimiGateway {
+    private val script: List<ModelCompletion>,
+) : DirectorGateway {
     val started: List<CompletableDeferred<Unit>> = script.indices.map { CompletableDeferred() }
     val release: List<CompletableDeferred<Unit>> = script.indices.map { CompletableDeferred() }
     private val call = AtomicInteger(0)
@@ -377,12 +381,15 @@ private class GatedScriptedKimiGateway(
     fun callCount(): Int = call.get()
 
     override suspend fun streamChat(
+        providerId: String,
+        modelId: String,
         apiKey: String,
+        sessionId: String,
         messages: JsonArray,
         tools: List<ToolSpec>,
         reasoningEffort: String,
-        onDelta: (KimiDelta) -> Unit,
-    ): KimiCompletion {
+        onDelta: (ModelDelta) -> Unit,
+    ): ModelCompletion {
         val index = call.getAndIncrement()
         started[index].complete(Unit)
         release[index].await()
@@ -390,35 +397,39 @@ private class GatedScriptedKimiGateway(
     }
 
     override suspend fun webSearch(
+        providerId: String,
         apiKey: String,
         query: String,
         count: Int,
         needContent: Boolean,
     ): String = """{"search_results":[]}"""
 
-    override suspend fun fetch(apiKey: String, url: String): String = """{"content":""}"""
+    override suspend fun fetch(providerId: String, apiKey: String, url: String): String = """{"content":""}"""
 
-    override suspend fun testApiKey(apiKey: String) = Unit
+    override suspend fun testApiKey(providerId: String, apiKey: String, sessionId: String) = Unit
 }
 
 /** Emits reasoning first, then content chunks spaced wider than the coalescing window. */
 private class DeltaKimiGateway(
     private val chunks: List<String>,
     private val reasoning: String,
-) : KimiGateway {
+) : DirectorGateway {
     override suspend fun streamChat(
+        providerId: String,
+        modelId: String,
         apiKey: String,
+        sessionId: String,
         messages: JsonArray,
         tools: List<ToolSpec>,
         reasoningEffort: String,
-        onDelta: (KimiDelta) -> Unit,
-    ): KimiCompletion {
-        onDelta(KimiDelta(reasoning = reasoning))
+        onDelta: (ModelDelta) -> Unit,
+    ): ModelCompletion {
+        onDelta(ModelDelta(reasoning = reasoning))
         for (chunk in chunks) {
             delay(DirectorEngine.STREAM_COALESCE_MS + 30)
-            onDelta(KimiDelta(content = chunk))
+            onDelta(ModelDelta(content = chunk))
         }
-        return KimiCompletion(
+        return ModelCompletion(
             content = chunks.joinToString(""),
             reasoning = reasoning,
             toolCalls = emptyList(),
@@ -428,13 +439,14 @@ private class DeltaKimiGateway(
     }
 
     override suspend fun webSearch(
+        providerId: String,
         apiKey: String,
         query: String,
         count: Int,
         needContent: Boolean,
     ): String = """{"search_results":[]}"""
 
-    override suspend fun fetch(apiKey: String, url: String): String = """{"content":""}"""
+    override suspend fun fetch(providerId: String, apiKey: String, url: String): String = """{"content":""}"""
 
-    override suspend fun testApiKey(apiKey: String) = Unit
+    override suspend fun testApiKey(providerId: String, apiKey: String, sessionId: String) = Unit
 }

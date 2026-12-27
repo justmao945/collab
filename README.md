@@ -2,13 +2,16 @@
 
 Collab runs coding Worker tasks on an **Agent Node** host from a native Android **Collab** app.
 
-- **Android app (`app/`)**: one native Kotlin/Jetpack Compose Collab with one timeline, plus **Node Config** for paired Agent Nodes. Collab uses Kimi K3.1 Pro through fixed Kimi Code endpoints and keeps its Director Kimi Code key encrypted on the device. Scan the node's terminal QR code to pair, configure the node, create remote Workers, steer or abort them, and follow progress.
-- **Agent Node (`node/`)**: the single Go binary `collab-node` with SQLite persistence. It owns managed Projects, Models, Profiles, provider API keys, pairing/devices, Workers, event/WebSocket replay, logs, and native in-process coding Workers. `collab-node serve` runs it as an independent background service; a separate `collab-node qr` command requests and prints a fresh pairing QR from the running Node. There is no browser console; Node Config lives in the Android app. The phone's Collab chat context and Kimi Code key never leave the phone.
+- **Android app (`app/`)**: one native Kotlin/Jetpack Compose Collab with one timeline, plus **Node Config** for paired Agent Nodes. Collab supports Kimi K3.1 Pro through Kimi Code and DeepSeek V4.1 Flash through OpenCode Go over their fixed Chat Completions endpoints, with per-provider Director keys encrypted on the device. Scan the node's terminal QR code to pair, configure the node, create remote Workers, steer or abort them, and follow progress.
+- **Agent Node (`node/`)**: the single Go binary `collab-node` with SQLite persistence. It owns managed Projects, Models, Profiles, provider API keys, pairing/devices, Workers, event/WebSocket replay, logs, and native in-process coding Workers. `collab-node serve` runs it as an independent background service; a separate `collab-node qr` command requests and prints a fresh pairing QR from the running Node. There is no browser console; Node Config lives in the Android app. The phone's Collab chat context and provider keys never leave the phone.
 
 ## Features
 
 - One Collab and one timeline on Android; no WebView or conversation list.
 - The composer keeps Apps on the left and Send on the right. Sending a new message while Collab is active cancels and cleans up the old Director turn before starting the new one. Thinking/replying/tool status follows the current assistant reply instead of occupying a separate working slot. Tasks retain their separate remote Worker steer/abort controls.
+- Director model selection in **Settings → Agent**: **Kimi K3.1 Pro** (`kimi-code/k3.1-pro`) or **DeepSeek V4.1 Flash** (`opencode-go/deepseek-v4.1-flash`). Each provider has its own API key encrypted on the device, and in **Settings → Large models** you manage the keys for both providers.
+- Director `web_search` and `fetch` route through the selected provider: Kimi Code's search/fetch services for Kimi, or the keyless public search/read stack for OpenCode Go.
+- Director tool calls in one assistant message start concurrently and persist their results in the original call order before the next model round.
 - Documents have no app destination or Director tools. Existing local document tables/data are preserved solely to avoid destructive cleanup; they are not a user-facing feature.
 - Independent background Node: `collab-node serve` runs the foreground Node service, and `collab-node qr` requests and prints a fresh compact Unicode pairing QR from the already-running Node and exits. Closing the QR terminal or its window never affects the Node or its Workers. Scan it in Android to pair; per-device bearer tokens and token invalidation.
 - Android **Node Config**: manage Projects, Models, Profiles, Provider keys, and Node Settings over the authenticated `/v1` API; Devices and Logs are read-only lists. Workers are managed in Tasks.
@@ -25,7 +28,7 @@ Collab runs coding Worker tasks on an **Agent Node** host from a native Android 
 - **Go 1.26+** for the Agent Node (`node/go.mod`).
 - **JDK 17 and Android SDK** for the Android app (`app/build.gradle.kts`, Gradle wrapper included).
 
-The node executes only the two allowlisted native provider/model pairs. Unknown Models fail visibly; there is no host agent binary dependency or production endpoint override. The phone's Director Kimi key is separate and never sent to the node.
+The node executes only the two allowlisted native provider/model pairs. Unknown Models fail visibly; there is no host agent binary dependency or production endpoint override. The phone's Director model context and provider keys are separate and never sent to the node.
 
 ## Build and test
 
@@ -117,7 +120,7 @@ Run `collab-node qr -dataDir /home/you/.local/share/collab` separately in a term
 1. Run `collab-node serve` as the Node service, then run `collab-node qr` in a terminal and scan the fresh pairing QR code it prints using the Android app. Closing the QR terminal or window does not affect the Node or its Workers.
 2. In **Node Config** (**Settings → Agent Node**), manage **Projects** (existing absolute directories; delete refused while referenced by Workers), **Models** (full CRUD; no separate catalog), **Profiles** (create/edit/archive), **Provider keys** (Kimi Code `kimi-code` and opencode-go `opencode-go`; write-only and encrypted), and **Node Settings** (node name, public origin, and limits; runtime details read-only). **Devices** and **Logs** are read-only lists; **Workers** are managed in **Tasks**, not Node Config.
 3. Limit changes are not all immediate: API request/Worker-count checks use new limits immediately, native read/tool limits apply to new Worker runs, pairing TTL changes apply to new codes, and retention limits prune on later event/log writes.
-4. In the Android app, also save your Director Kimi Code API key in Settings. That key stays on the phone; Collab uses fixed Kimi Code endpoints and never sends it to the node.
+4. In the Android app, also choose the Director model and save the selected provider's API key in **Settings** (Kimi Code or OpenCode Go; both provider key cards are under **Settings → Large models**). Keys stay encrypted on the phone; Collab uses the fixed provider endpoints and never sends them to the node.
 
 The Node API is `/v1/*` on the node listener, and live events use WebSocket at `ws://<origin-host>:<port>/v1/ws`. All `/v1/*` routes except `POST /v1/pair` require the paired device bearer token; the same token authenticates Node Config and device operations. Remote Workers continue when the phone disconnects or reconnects.
 
@@ -129,7 +132,7 @@ The Node API is `/v1/*` on the node listener, and live events use WebSocket at `
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Collab is fixed to Kimi K3.1 Pro; its Kimi Code API key is saved encrypted on the device. Android Room v6 uses `fallbackToDestructiveMigration`: an older app database is recreated on open, losing local chat, any legacy document data, and pairing. Release signing reads external properties from `$COLLAB_SIGNING_PROPERTIES` or `~/.local/share/collab/signing.properties`; never commit signing files or secrets.
+Collab supports Kimi K3.1 Pro (Kimi Code) and DeepSeek V4.1 Flash (OpenCode Go); each provider's API key is saved encrypted on the device. Android Room v6 uses `fallbackToDestructiveMigration`: an older app database is recreated on open, losing local chat, any legacy document data, and pairing. Release signing reads external properties from `$COLLAB_SIGNING_PROPERTIES` or `~/.local/share/collab/signing.properties`; never commit signing files or secrets.
 
 ## Trusted-LAN and execution security warning
 

@@ -5,19 +5,24 @@ import app.collab.data.ContextStore
 import app.collab.data.SettingsStore
 import app.collab.director.ContextCompactor
 import app.collab.model.AgentSettings
-import app.collab.model.KimiCompletion
-import app.collab.model.KimiDelta
-import app.collab.model.KimiSchemaException
+import app.collab.model.ModelCompletion
+import app.collab.model.ModelDelta
 import app.collab.model.ModelMessage
 import app.collab.model.ModelToolCall
+import app.collab.model.ProviderSchemaException
+import app.collab.model.ToolSpec
 import app.collab.model.WorkerSnapshot
-import app.collab.net.KimiGateway
+import app.collab.net.DirectorGateway
 import app.collab.net.SyncPayloadParser
+import app.collab.provider.ModelCatalog
+import app.collab.provider.ProviderCatalog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -30,9 +35,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 enum class DirectorPhase { THINKING, RESPONDING, TOOL_CALLING }
 
@@ -56,7 +64,7 @@ class StreamBuffer {
     private val lock = Any()
     private val content = StringBuilder()
 
-    fun append(delta: KimiDelta) {
+    fun append(delta: ModelDelta) {
         synchronized(lock) {
             if (delta.content.isNotEmpty()) content.append(delta.content)
         }
@@ -71,9 +79,9 @@ class StreamBuffer {
 
 /**
  * The single serialized Director. Triggers (user prompts, worker completion events) are queued
- * one at a time. Kimi runs rounds with strict native tools, repairs incomplete tool calls on
- * cancellation/crash, persists encrypted context checkpoints/event tails, and never writes to the
- * database per streamed token.
+ * one at a time. The selected provider runs rounds with strict native tools, repairs incomplete
+ * tool calls on cancellation/crash, persists encrypted context checkpoints/event tails, and never
+ * writes to the database per streamed token.
  */
 class DirectorEngine(
     private val scope: CoroutineScope,
@@ -81,7 +89,7 @@ class DirectorEngine(
     private val contextStore: ContextStore,
     private val settings: SettingsStore,
     private val tools: DirectorTools,
-    private val kimi: KimiGateway,
+    private val gateway: DirectorGateway,
     private val clock: () -> Long = System::currentTimeMillis,
     /** Rounds per checkpoint continuation segment. Reaching it no longer stops the task. */
     private val maxRounds: Int = DEFAULT_MAX_ROUNDS,
@@ -271,7 +279,10 @@ class DirectorEngine(
         val prompt = chat.getPrompt(promptId) ?: return
         if (prompt.status == ChatStore.PROMPT_DONE || prompt.status == ChatStore.PROMPT_CANCELLED) return
         val agentSettings = settings.getAgentSettings()
-        val apiKey = settings.readApiKey()
+        val provider = ProviderCatalog.require(
+            ModelCatalog.resolve(agentSettings.providerId, agentSettings.modelId).providerId,
+        )
+        val apiKey = settings.readApiKey(provider.id)
         if (apiKey.isNullOrBlank()) {
             chat.upsertAssistantMessage(
                 id = "error:$promptId",
@@ -323,7 +334,10 @@ class DirectorEngine(
     private suspend fun processWorkerDone(key: String, workerId: String) {
         val trigger = chat.listUnconsumedTriggers().firstOrNull { it.key == key }
         val agentSettings = settings.getAgentSettings()
-        val apiKey = settings.readApiKey()
+        val provider = ProviderCatalog.require(
+            ModelCatalog.resolve(agentSettings.providerId, agentSettings.modelId).providerId,
+        )
+        val apiKey = settings.readApiKey(provider.id)
         if (apiKey.isNullOrBlank()) {
             chat.markTriggerConsumed(key)
             return
@@ -365,7 +379,7 @@ class DirectorEngine(
     }
 
     /**
-     * Runs Kimi tool rounds until a final assistant message without tool calls was persisted
+     * Runs provider tool rounds until a final assistant message without tool calls was persisted
      * (returns true), or until the overall runaway guard of [totalRoundBudget] rounds is spent
      * (returns false). Rounds run in segments of [maxRounds]; when a segment is exhausted the task
      * automatically continues from the persisted checkpoint at the next unpersisted round index,
@@ -425,16 +439,20 @@ class DirectorEngine(
                     activeAssistantId = "$prefix:$round",
                 )
             }
+            val provider = ProviderCatalog.require(
+                ModelCatalog.resolve(agentSettings.providerId, agentSettings.modelId).providerId,
+            )
             val wireMessages = ModelMessageCodec.toWireMessages(
                 systemPrompt = agentSettings.prompt,
                 digest = work.digest,
                 messages = work.messages,
+                provider = provider,
             )
             val completion = streamRound(
+                agentSettings = agentSettings,
                 apiKey = apiKey,
                 messages = wireMessages,
                 tools = tools.specs(),
-                effort = agentSettings.effort,
             )
             // A cancelled request must not append a late completion or visible response after the
             // user's replacement prompt has interrupted this round.
@@ -454,7 +472,7 @@ class DirectorEngine(
                 assistantMessage.reasoningContent == null &&
                 toolCalls.isEmpty()
             ) {
-                throw KimiSchemaException("Kimi returned an empty completion.")
+                throw ProviderSchemaException("The model returned an empty completion.")
             }
             appendCanonical(work, assistantMessage)
             completion.usage?.promptTokens?.let { tokens ->
@@ -479,9 +497,11 @@ class DirectorEngine(
             }
 
             _state.update { it.copy(phase = DirectorPhase.TOOL_CALLING) }
-            for (call in toolCalls) {
-                val resultJson = tools.execute(call, assistantLocalId)
-                currentCoroutineContext().ensureActive()
+            // Every tool call in the assistant message starts concurrently (like omp); results
+            // are persisted in the original call order once the batch settles.
+            val results = executeToolBatch(toolCalls, assistantLocalId)
+            currentCoroutineContext().ensureActive()
+            for ((call, resultJson) in toolCalls.zip(results)) {
                 val toolMessage = ModelMessageCodec.toolResultMessage(
                     localId = "tool:$assistantLocalId:${call.id}",
                     call = call,
@@ -500,12 +520,42 @@ class DirectorEngine(
 
     private fun totalRoundBudget(): Int = maxTotalRounds.coerceAtLeast(maxRounds.coerceAtLeast(1))
 
+    /**
+     * Launches all tool calls of one assistant message concurrently. A [supervisorScope] keeps
+     * an unexpected failure in one call from cancelling its siblings, while cancellation of the
+     * Director round cancels every in-flight tool. Results preserve the original call order.
+     */
+    private suspend fun executeToolBatch(
+        toolCalls: List<ModelToolCall>,
+        assistantLocalId: String,
+    ): List<String> = supervisorScope {
+        toolCalls.map { call ->
+            async {
+                try {
+                    tools.execute(call, assistantLocalId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    buildJsonObject {
+                        put(
+                            "error",
+                            buildJsonObject {
+                                put("code", "tool_failed")
+                                put("message", (e.message ?: "Tool failed.").take(600))
+                            },
+                        )
+                    }.toString()
+                }
+            }
+        }.awaitAll()
+    }
+
     private suspend fun streamRound(
+        agentSettings: AgentSettings,
         apiKey: String,
         messages: JsonArray,
-        tools: List<app.collab.model.ToolSpec>,
-        effort: String,
-    ): KimiCompletion = coroutineScope {
+        tools: List<ToolSpec>,
+    ): ModelCompletion = coroutineScope {
         val buffer = StreamBuffer()
         var text = ""
         val flushJob = launch {
@@ -521,11 +571,15 @@ class DirectorEngine(
             }
         }
         try {
-            kimi.streamChat(
+            val sessionId = settings.getOrCreateSessionId()
+            gateway.streamChat(
+                providerId = agentSettings.providerId,
+                modelId = agentSettings.modelId,
                 apiKey = apiKey,
+                sessionId = sessionId,
                 messages = messages,
                 tools = tools,
-                reasoningEffort = effort,
+                reasoningEffort = agentSettings.effort,
                 onDelta = { delta -> buffer.append(delta) },
             )
         } finally {
@@ -632,7 +686,7 @@ class DirectorEngine(
     }
 
     private fun normalizeToolCalls(
-        calls: List<app.collab.model.KimiToolCall>,
+        calls: List<ModelToolCall>,
         round: Int,
     ): List<ModelToolCall> {
         val seen = mutableSetOf<String>()
