@@ -106,7 +106,9 @@ fun ChatScreen(
     onComposerHeightChanged: (Int) -> Unit = {},
 ) {
     var showFunctions by rememberSaveable { mutableStateOf(false) }
+    var showContextDetails by rememberSaveable { mutableStateOf(false) }
     var following by rememberSaveable { mutableStateOf(true) }
+    val contextDismissDescription = stringResource(R.string.context_detail_dismiss)
     val listState = rememberLazyListState()
     val timeline = state.timeline
     val openWorker: (String) -> Unit = remember(viewModel) {
@@ -115,8 +117,12 @@ fun ChatScreen(
     val density = LocalDensity.current
     val followThresholdPx = with(density) { TimelineFollow.BOTTOM_THRESHOLD_DP.dp.roundToPx() }
 
-    BackHandler(enabled = showFunctions) {
-        showFunctions = false
+    BackHandler(enabled = showFunctions || showContextDetails) {
+        if (showContextDetails) {
+            showContextDetails = false
+        } else {
+            showFunctions = false
+        }
     }
 
     // Single stick-to-bottom mechanism for the timeline. The latch is re-evaluated only when a
@@ -227,7 +233,7 @@ fun ChatScreen(
                         }
                     }
                 }
-                if (showFunctions) {
+                if (showFunctions || showContextDetails) {
                     Box(
                         modifier = Modifier
                             .matchParentSize()
@@ -235,9 +241,23 @@ fun ChatScreen(
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
-                                onClick = { showFunctions = false },
+                                onClick = {
+                                    showFunctions = false
+                                    showContextDetails = false
+                                },
                             )
-                            .testTag("function_sheet_scrim"),
+                            .then(
+                                if (showContextDetails) {
+                                    Modifier.semantics {
+                                        contentDescription = contextDismissDescription
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .testTag(
+                                if (showContextDetails) "context_detail_scrim" else "function_sheet_scrim",
+                            ),
                     )
                     Box(
                         modifier = Modifier
@@ -246,34 +266,55 @@ fun ChatScreen(
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        FunctionPanel(
-                            runningTasks = UiLogic.runningBadgeCount(state.workers),
-                            onSelect = { item ->
-                                showFunctions = false
-                                viewModel.navigate(
-                                    when (item) {
-                                        FunctionItem.TASKS -> AppRoute.Tasks
-                                        FunctionItem.SETTINGS -> AppRoute.Settings
-                                    },
-                                )
-                            },
-                            modifier = Modifier
-                                .widthIn(max = 720.dp)
-                                .fillMaxWidth(),
-                        )
+                        if (showContextDetails) {
+                            ContextUsagePanel(
+                                lastPromptTokens = state.lastPromptTokens,
+                                contextWindowTokens = state.agentSettings.model.contextWindowTokens,
+                                triggerTokens = state.agentSettings.thresholdTokens,
+                                modifier = Modifier
+                                    .widthIn(max = 720.dp)
+                                    .fillMaxWidth(),
+                            )
+                        } else {
+                            FunctionPanel(
+                                runningTasks = UiLogic.runningBadgeCount(state.workers),
+                                onSelect = { item ->
+                                    showFunctions = false
+                                    viewModel.navigate(
+                                        when (item) {
+                                            FunctionItem.TASKS -> AppRoute.Tasks
+                                            FunctionItem.SETTINGS -> AppRoute.Settings
+                                        },
+                                    )
+                                },
+                                modifier = Modifier
+                                    .widthIn(max = 720.dp)
+                                    .fillMaxWidth(),
+                            )
+                        }
                     }
                 }
             }
             ComposerBar(
                 state = state,
                 functionsOpen = showFunctions,
+                contextDetailsOpen = showContextDetails,
                 onDraftChange = { value ->
                     if (value.isNotEmpty()) showFunctions = false
+                    showContextDetails = false
                     viewModel.onDraftChange(value)
                 },
-                onOpenFunctions = { showFunctions = !showFunctions },
+                onOpenFunctions = {
+                    showContextDetails = false
+                    showFunctions = !showFunctions
+                },
+                onToggleContextDetails = {
+                    showFunctions = false
+                    showContextDetails = !showContextDetails
+                },
                 onSend = {
                     showFunctions = false
+                    showContextDetails = false
                     viewModel.sendDraft()
                 },
                 onHeightChanged = onComposerHeightChanged,

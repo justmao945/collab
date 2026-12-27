@@ -122,6 +122,7 @@ private fun ProviderDetailContent(
     var keyInput by rememberSaveable(provider.id) { mutableStateOf("") }
     var reveal by rememberSaveable(provider.id) { mutableStateOf(false) }
     var loadedApplied by rememberSaveable(provider.id) { mutableStateOf(false) }
+    ProtectRevealedSecret(reveal)
     var copied by remember { mutableStateOf(false) }
     val loadedKey = state.providerKeyLoaded[provider.id]
     val loadedReady = state.providerKeysLoadedReady

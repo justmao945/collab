@@ -34,4 +34,21 @@ class ContextUsageTest {
         assertFalse(ContextUsage.indeterminate(0, directorActive = true))
         assertFalse(ContextUsage.indeterminate(null, directorActive = false))
     }
+
+    @Test
+    fun compactTokenLabelsFollowCraftThresholds() {
+        assertEquals("0", ContextUsage.formatTokens(0))
+        assertEquals("0", ContextUsage.formatTokens(-10))
+        assertEquals("999", ContextUsage.formatTokens(999))
+        assertEquals("1k", ContextUsage.formatTokens(1_000))
+        assertEquals("12.3k", ContextUsage.formatTokens(12_345))
+        assertEquals("100k", ContextUsage.formatTokens(99_999))
+        assertEquals("100k", ContextUsage.formatTokens(100_000))
+        assertEquals("262k", ContextUsage.formatTokens(262_144))
+        assertEquals("524k", ContextUsage.formatTokens(524_288))
+        assertEquals("1M", ContextUsage.formatTokens(1_000_000))
+        assertEquals("1M", ContextUsage.formatTokens(1_048_576))
+        assertEquals("10M", ContextUsage.formatTokens(10_000_000))
+        assertEquals("12M", ContextUsage.formatTokens(12_345_678))
+    }
 }

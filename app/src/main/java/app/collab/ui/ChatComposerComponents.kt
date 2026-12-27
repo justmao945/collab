@@ -54,7 +54,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -75,6 +74,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -108,13 +108,17 @@ import kotlinx.coroutines.isActive
 internal fun ComposerBar(
     state: CollabUiState,
     functionsOpen: Boolean,
+    contextDetailsOpen: Boolean,
     onDraftChange: (String) -> Unit,
     onOpenFunctions: () -> Unit,
+    onToggleContextDetails: () -> Unit,
     onSend: () -> Unit,
     onHeightChanged: (Int) -> Unit,
 ) {
     val canSend = UiLogic.canSend(state.draft)
     val functionsDescription = stringResource(R.string.composer_functions_description)
+    val taskProgress = rememberTaskProgress(state)
+    val taskProgressStateDescription = taskProgressDescription(taskProgress)
     val sendDescription = stringResource(R.string.composer_send_description)
     val contextDetailsDescription = stringResource(R.string.composer_context_details_description)
     val usage = ContextUsage.display(
@@ -135,7 +139,6 @@ internal fun ComposerBar(
         .joinToString(", ")
     val placeholderText = stringResource(R.string.composer_placeholder)
     var focused by remember { mutableStateOf(false) }
-    var showContextDetails by rememberSaveable { mutableStateOf(false) }
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -172,15 +175,22 @@ internal fun ComposerBar(
                         .testTag("composer_functions_button")
                         .semantics {
                             contentDescription = functionsDescription
+                            stateDescription = taskProgressStateDescription
                             role = Role.Button
                         }
                         .clip(CircleShape)
                         .clickable(role = Role.Button, onClick = onOpenFunctions),
                     contentAlignment = Alignment.Center,
                 ) {
+                    TaskProgressRing(
+                        progress = taskProgress,
+                        modifier = Modifier
+                            .size(46.dp)
+                            .testTag("composer_task_progress"),
+                    )
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(38.dp)
                             .clip(CircleShape)
                             .background(
                                 if (functionsOpen) {
@@ -257,8 +267,14 @@ internal fun ComposerBar(
                             onClickLabel = sendDescription,
                             role = Role.Button,
                             onLongClickLabel = contextDetailsDescription,
-                            onLongClick = { showContextDetails = true },
-                            onClick = { if (canSend) onSend() },
+                            onLongClick = onToggleContextDetails,
+                            onClick = {
+                                if (canSend) {
+                                    onSend()
+                                } else if (contextDetailsOpen) {
+                                    onToggleContextDetails()
+                                }
+                            },
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -266,6 +282,7 @@ internal fun ComposerBar(
                         ProgressRing(
                             progress = usage?.percent,
                             indeterminate = indeterminate,
+                            active = state.directorActive && !indeterminate,
                             modifier = Modifier
                                 .size(46.dp)
                                 .testTag("composer_context_ring"),
@@ -299,16 +316,6 @@ internal fun ComposerBar(
                 }
             }
         }
-    }
-    if (showContextDetails) {
-        ContextUsageDialog(
-            modelName = state.agentSettings.model.name,
-            lastPromptTokens = state.lastPromptTokens,
-            contextWindowTokens = state.agentSettings.model.contextWindowTokens,
-            thresholdPercent = state.agentSettings.contextThresholdPercent,
-            triggerTokens = state.agentSettings.thresholdTokens,
-            onDismiss = { showContextDetails = false },
-        )
     }
 }
 
