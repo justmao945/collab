@@ -93,7 +93,7 @@ class ChatTimelineUiTest {
         )
 
         kimi.emitContent.complete(Unit)
-        waitForMarkdown("Partial")
+        waitForText("Partial")
         waitForText("Replying…")
         assertEquals(1, composeRule.onAllNodesWithTag("timeline_assistant").fetchSemanticsNodes().size)
         assertActivityInsideAssistantTimelineRow()
@@ -313,7 +313,7 @@ class ChatTimelineUiTest {
 
     private fun waitForText(text: String) {
         composeRule.waitUntil(10_000) {
-            composeRule.onAllNodesWithText(text, useUnmergedTree = true)
+            composeRule.onAllNodesWithText(text, substring = true, useUnmergedTree = true)
                 .fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.waitForIdle()

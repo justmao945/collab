@@ -645,23 +645,6 @@ class AppContainer(private val app: Application) {
         nodeGateway.getLogs(pairedConnection(requireStores()), limit)
     }
 
-    suspend fun addTodo(text: String): Result<Unit> = runSuspending {
-        requireStores().todos.add(text)
-    }
-
-    suspend fun updateTodo(id: String, text: String? = null, done: Boolean? = null): Result<Unit> =
-        runSuspending {
-            requireStores().todos.update(id, text, done)
-                ?: throw ClientError("not_found", "To-do item not found.")
-            Unit
-        }
-
-    suspend fun deleteTodo(id: String): Result<Unit> = runSuspending {
-        if (!requireStores().todos.delete(id)) {
-            throw ClientError("not_found", "To-do item not found.")
-        }
-    }
-
     private fun requireStores(): AppStores =
         stores ?: throw ClientError("not_ready", "Local collab data is not ready.")
 

@@ -1,10 +1,17 @@
 package app.collab.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +23,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,22 +41,21 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,6 +65,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -67,11 +73,14 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.collab.AppRoute
@@ -79,6 +88,7 @@ import app.collab.CollabUiState
 import app.collab.CollabViewModel
 import app.collab.FunctionItem
 import app.collab.R
+import app.collab.StreamPacing
 import app.collab.TimelineFollow
 import app.collab.TimelineItem
 import app.collab.UiLogic
@@ -86,9 +96,8 @@ import app.collab.data.ChatStore
 import app.collab.director.DirectorPhase
 import app.collab.model.WorkerSnapshot
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(
     state: CollabUiState,
@@ -98,9 +107,12 @@ fun ChatScreen(
     var showFunctions by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val timeline = state.timeline
-    val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val followThresholdPx = with(density) { TimelineFollow.BOTTOM_THRESHOLD_DP.dp.roundToPx() }
+
+    BackHandler(enabled = showFunctions) {
+        showFunctions = false
+    }
 
     // Single stick-to-bottom mechanism for the timeline. The latch is re-evaluated only when a
     // scroll settles, so streaming growth never disengages it, while a user scroll away from the
@@ -208,33 +220,57 @@ fun ChatScreen(
                         }
                     }
                 }
+                if (showFunctions) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.22f))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { showFunctions = false },
+                            )
+                            .testTag("function_sheet_scrim"),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        FunctionPanel(
+                            runningTasks = UiLogic.runningBadgeCount(state.workers),
+                            onSelect = { item ->
+                                showFunctions = false
+                                viewModel.navigate(
+                                    when (item) {
+                                        FunctionItem.TASKS -> AppRoute.Tasks
+                                        FunctionItem.SETTINGS -> AppRoute.Settings
+                                    },
+                                )
+                            },
+                            modifier = Modifier
+                                .widthIn(max = 720.dp)
+                                .fillMaxWidth(),
+                        )
+                    }
+                }
             }
             ComposerBar(
                 state = state,
-                onDraftChange = viewModel::onDraftChange,
-                onOpenFunctions = { showFunctions = true },
-                onSend = viewModel::sendDraft,
+                onDraftChange = { value ->
+                    if (value.isNotEmpty()) showFunctions = false
+                    viewModel.onDraftChange(value)
+                },
+                onOpenFunctions = { showFunctions = !showFunctions },
+                onSend = {
+                    showFunctions = false
+                    viewModel.sendDraft()
+                },
                 onHeightChanged = onComposerHeightChanged,
             )
         }
-    }
-
-    if (showFunctions) {
-        FunctionSheet(
-            runningTasks = UiLogic.runningBadgeCount(state.workers),
-            onDismiss = { showFunctions = false },
-            onSelect = { item ->
-                showFunctions = false
-                val route = when (item) {
-                    FunctionItem.TASKS -> AppRoute.Tasks
-                    FunctionItem.SETTINGS -> AppRoute.Settings
-                }
-                scope.launch {
-                    // Let the sheet dismiss before swapping the full-screen destination.
-                    viewModel.navigate(route)
-                }
-            },
-        )
     }
 }
 
@@ -257,7 +293,7 @@ private fun EmptyChatState(modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        AgentMark(size = 52.dp)
+        AgentMark(size = 64.dp)
         Spacer(Modifier.height(18.dp))
         Text(
             text = stringResource(R.string.welcome_title),
@@ -356,50 +392,24 @@ private fun AssistantRow(item: TimelineItem) {
             .testTag("timeline_assistant"),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            AgentMark(size = 18.dp)
+            AgentMark(size = 24.dp)
             Spacer(Modifier.width(7.dp))
             Text(
                 text = stringResource(R.string.agent_name),
                 style = MaterialTheme.typography.labelMedium,
-                fontSize = 12.sp,
+                fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = FontWeight.SemiBold,
             )
-            item.activePhase?.let { phase ->
-                Spacer(Modifier.width(10.dp))
-                Row(
-                    modifier = Modifier
-                        .testTag("assistant_activity")
-                        .semantics { liveRegion = LiveRegionMode.Polite },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier
-                            .size(13.dp)
-                            .testTag("assistant_activity_animation"),
-                        strokeWidth = 1.7.dp,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(directorPhaseLabel(phase)),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("assistant_activity_status"),
-                    )
-                }
-            }
         }
-        Spacer(Modifier.height(6.dp))
         when {
             item.status == ChatStore.STATUS_ERROR_NO_KEY -> {
+                Spacer(Modifier.height(6.dp))
                 ErrorMessage(text = stringResource(R.string.error_no_api_key))
             }
 
             item.status == ChatStore.STATUS_ERROR -> {
+                Spacer(Modifier.height(6.dp))
                 ErrorMessage(
                     text = if (item.content.isBlank()) {
                         stringResource(R.string.message_error_generic)
@@ -411,11 +421,14 @@ private fun AssistantRow(item: TimelineItem) {
 
             item.status == ChatStore.STATUS_STOPPED -> {
                 if (item.content.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
                     MarkdownText(
                         markdown = item.content,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
                     )
                     Spacer(Modifier.height(4.dp))
+                } else {
+                    Spacer(Modifier.height(6.dp))
                 }
                 Text(
                     text = stringResource(R.string.message_stopped),
@@ -426,13 +439,125 @@ private fun AssistantRow(item: TimelineItem) {
 
             else -> {
                 if (item.content.isNotBlank()) {
-                    MarkdownText(
-                        markdown = item.content,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontSize = 15.sp,
-                    )
+                    Spacer(Modifier.height(6.dp))
+                    if (item.streaming) {
+                        SmoothStreamingText(text = item.content)
+                    } else {
+                        MarkdownText(
+                            markdown = item.content,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontSize = 15.sp,
+                        )
+                    }
+                }
+                item.activePhase?.let { phase ->
+                    if (item.content.isNotBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                    } else {
+                        Spacer(Modifier.height(4.dp))
+                    }
+                    DirectorActivityPill(phase)
                 }
             }
+        }
+    }
+}
+
+/**
+ * Reveals streamed characters at a steady frame-paced cadence instead of exposing each network
+ * burst as one large jump. Compose Text keeps live updates cheap; the completed reply switches to
+ * the native Markwon renderer once the round settles.
+ */
+@Composable
+private fun SmoothStreamingText(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    var revealed by remember { mutableIntStateOf(0) }
+    val latestText = rememberUpdatedState(text)
+    LaunchedEffect(Unit) {
+        var position = 0f
+        var lastFrame = withFrameNanos { it }
+        while (isActive) {
+            val frame = withFrameNanos { it }
+            val elapsedMs = ((frame - lastFrame) / 1_000_000L).coerceAtLeast(0L)
+            lastFrame = frame
+            val targetLength = latestText.value.length
+            if (targetLength < position) position = targetLength.toFloat()
+            val next = StreamPacing.advance(position, targetLength, elapsedMs)
+            if (next != position) {
+                position = next
+                val shown = position.toInt().coerceIn(0, targetLength)
+                if (shown != revealed) revealed = shown
+            }
+        }
+    }
+    val visible = remember(text, revealed) {
+        text.take(revealed.coerceIn(0, text.length))
+    }
+    val transition = rememberInfiniteTransition(label = "stream cursor")
+    val cursorAlpha by transition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 0.9f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 700),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "stream cursor alpha",
+    )
+    val primary = MaterialTheme.colorScheme.primary
+    val display = remember(visible, cursorAlpha, primary) {
+        buildAnnotatedString {
+            append(visible)
+            withStyle(SpanStyle(color = primary.copy(alpha = cursorAlpha))) {
+                append("▍")
+            }
+        }
+    }
+    Text(
+        text = display,
+        modifier = modifier.testTag("assistant_stream_text"),
+        style = MaterialTheme.typography.bodyLarge.copy(
+            fontSize = 15.sp,
+            lineHeight = 24.sp,
+            color = MaterialTheme.colorScheme.onSurface,
+        ),
+    )
+}
+
+@Composable
+private fun DirectorActivityPill(phase: DirectorPhase) {
+    Surface(
+        modifier = Modifier
+            .testTag("assistant_activity")
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, LocalCollabColors.current.cardBorder),
+        tonalElevation = 0.dp,
+        shadowElevation = 1.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier
+                    .size(13.dp)
+                    .testTag("assistant_activity_animation"),
+                strokeWidth = 1.7.dp,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = stringResource(directorPhaseLabel(phase)),
+                style = MaterialTheme.typography.labelMedium,
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("assistant_activity_status"),
+            )
         }
     }
 }
@@ -477,108 +602,81 @@ private fun TaskCard(
     val activity = worker?.currentActivity?.takeIf { it.isNotBlank() }
     val result = worker?.result?.takeIf { it.isNotBlank() }
     val error = worker?.error?.takeIf { it.isNotBlank() }
-    val statusColor = workerStatusColor(status)
-    val shape = RoundedCornerShape(16.dp)
-    val clickModifier = if (workerId != null) {
-        Modifier
-            .clip(shape)
-            .clickable(role = Role.Button) { onOpenWorker(workerId) }
+    val summary = when {
+        error != null -> stringResource(R.string.worker_error_label, error)
+        result != null -> stringResource(R.string.worker_result_label, result)
+        activity != null -> activity
+        else -> brief
+    }
+    val shape = RoundedCornerShape(18.dp)
+    val clickableModifier = if (workerId != null) {
+        Modifier.clickable(role = Role.Button) { onOpenWorker(workerId) }
     } else {
         Modifier
     }
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
             .background(MaterialTheme.colorScheme.surface)
             .border(1.dp, LocalCollabColors.current.cardBorder, shape)
-            .heightIn(min = 56.dp)
-            .then(clickModifier)
-            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .then(clickableModifier)
             .testTag("timeline_task"),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            StatusDot(color = statusColor, size = 7.dp)
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(11.dp),
+        ) {
+            WorkerGlyph(status = status, size = 40.dp)
+            Column(
                 modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = workerStatusLabel(status),
-                style = MaterialTheme.typography.labelMedium,
-                color = statusColor,
-                maxLines = 1,
-            )
-        }
-        if (brief.isNotBlank()) {
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = brief,
-                style = MaterialTheme.typography.bodySmall,
-                fontSize = 12.5.sp,
-                lineHeight = 19.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        when {
-            error != null -> {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = stringResource(R.string.worker_error_label, error),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    WorkerStatusPill(status = status)
+                }
+                if (summary.isNotBlank()) {
+                    Text(
+                        text = summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp,
+                        color = if (error != null) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-
-            result != null -> {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = stringResource(R.string.worker_result_label, result),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            activity != null -> {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = activity,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            if (workerId != null) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_chevron_right),
+                    contentDescription = null,
+                    tint = LocalCollabColors.current.chevron,
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }
     }
-}
-
-@Composable
-fun workerStatusLabel(status: String): String {
-    val res = when (status) {
-        "queued" -> R.string.worker_status_queued
-        "running" -> R.string.worker_status_running
-        "idle" -> R.string.worker_status_idle
-        "failed" -> R.string.worker_status_failed
-        "interrupted" -> R.string.worker_status_interrupted
-        "cancelled" -> R.string.worker_status_cancelled
-        "dead" -> R.string.worker_status_dead
-        else -> R.string.worker_status_unknown
-    }
-    return stringResource(res)
 }
 
 @Composable
@@ -737,54 +835,43 @@ private fun ComposerBar(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FunctionSheet(
+private fun FunctionPanel(
     runningTasks: Int,
-    onDismiss: () -> Unit,
     onSelect: (FunctionItem) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
+    Surface(
+        modifier = modifier.testTag("function_sheet"),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
-        scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.42f),
+        border = BorderStroke(1.dp, LocalCollabColors.current.cardBorder),
         tonalElevation = 0.dp,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        dragHandle = null,
+        shadowElevation = 12.dp,
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 26.dp, bottom = 26.dp)
-                .navigationBarsPadding()
-                .testTag("function_sheet"),
+                .padding(horizontal = 8.dp, vertical = 8.dp)
+                .testTag("function_sheet_grid"),
+            verticalAlignment = Alignment.Top,
         ) {
-            // Keep the quiet four-column geometry with only Tasks and Settings exposed.
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("function_sheet_grid"),
-                verticalAlignment = Alignment.Top,
-            ) {
-                for (item in UiLogic.functionItems) {
-                    FunctionGridItem(
-                        item = item,
-                        badgeCount = if (item == FunctionItem.TASKS) runningTasks else 0,
-                        onClick = { onSelect(item) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                repeat(4 - UiLogic.functionItems.size) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 92.dp)
-                            .testTag("function_sheet_spacer"),
-                    )
-                }
+            for (item in UiLogic.functionItems) {
+                FunctionGridItem(
+                    item = item,
+                    badgeCount = if (item == FunctionItem.TASKS) runningTasks else 0,
+                    onClick = { onSelect(item) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            repeat(4 - UiLogic.functionItems.size) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 82.dp)
+                        .testTag("function_sheet_spacer"),
+                )
             }
         }
     }
@@ -810,16 +897,16 @@ private fun FunctionGridItem(
     val palette = LocalCollabColors.current
     Column(
         modifier = modifier
-            .heightIn(min = 92.dp)
+            .heightIn(min = 82.dp)
             .clip(RoundedCornerShape(18.dp))
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 2.dp, vertical = 8.dp)
+            .padding(horizontal = 2.dp, vertical = 6.dp)
             .testTag(tag),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Top,
     ) {
         Box(contentAlignment = Alignment.TopEnd) {
-            CraftFunctionIcon(item = item, size = 52.dp)
+            CraftFunctionIcon(item = item, size = 48.dp)
             if (badgeCount > 0) {
                 val badgeDescription = stringResource(R.string.function_badge_description, badgeCount)
                 Box(
@@ -844,7 +931,7 @@ private fun FunctionGridItem(
                 }
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.bodySmall,

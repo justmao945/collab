@@ -121,20 +121,30 @@ class TasksWorkerUiTest {
         composeRule.onNodeWithTag("function_item_tasks").performClick()
         waitForTag("tasks_screen")
 
-        waitForText("Director to-do")
+        waitForText("Director plan")
         waitForText("Ship release")
-        waitForText("Workers")
+        waitForText("Current tasks")
+        waitForText("History")
         waitForTag("worker_card_w1")
         waitForText("Model: Kimi K2 · high")
         waitForText("Project: Collab App")
         waitForText("Result: Partial result")
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Director to-do").assertIsDisplayed()
+        composeRule.onNodeWithText("Director plan").assertIsDisplayed()
         composeRule.onNodeWithText("Ship release").assertIsDisplayed()
-        composeRule.onNodeWithText("Workers").assertIsDisplayed()
+        composeRule.onNodeWithText("Current tasks").assertIsDisplayed()
+        composeRule.onNodeWithText("History").assertIsDisplayed()
         composeRule.onNodeWithText("Model: Kimi K2 · high").assertIsDisplayed()
         composeRule.onNodeWithText("Project: Collab App").assertIsDisplayed()
         composeRule.onNodeWithText("Result: Partial result").assertIsDisplayed()
+        assertTrue(
+            "manual todo input must be removed",
+            composeRule.onAllNodesWithTag("todo_add_input").fetchSemanticsNodes().isEmpty(),
+        )
+        assertTrue(
+            "manual todo button must be removed",
+            composeRule.onAllNodesWithTag("todo_add_button").fetchSemanticsNodes().isEmpty(),
+        )
         // Cards are compact: one status header, one-line result, no profile/activity duplicate, no steer composer.
         assertTrue(
             "duplicate status line must be removed from cards",
@@ -155,10 +165,23 @@ class TasksWorkerUiTest {
         composeRule.onNodeWithTag("worker_card_open_w1").performClick()
         waitForTag("worker_detail_screen")
         composeRule.onNodeWithTag("worker_overflow").assertIsDisplayed()
-        composeRule.onNodeWithText("Model: Kimi K2 · high").assertIsDisplayed()
-        composeRule.onNodeWithText("Project: Collab App").assertIsDisplayed()
-        composeRule.onNodeWithText("Activity: Editing files").assertIsDisplayed()
-        composeRule.onNodeWithText("Result: Partial result").assertIsDisplayed()
+        composeRule.onNodeWithTag("worker_detail_status").assertExists()
+        composeRule.onNodeWithTag("worker_detail_list")
+            .performScrollToNode(hasTestTag("worker_detail_model"))
+        composeRule.onNodeWithTag("worker_detail_model").assertIsDisplayed()
+            .assertTextContains("Kimi K2 · high")
+        composeRule.onNodeWithTag("worker_detail_list")
+            .performScrollToNode(hasTestTag("worker_detail_project"))
+        composeRule.onNodeWithTag("worker_detail_project").assertIsDisplayed()
+            .assertTextContains("Collab App")
+        composeRule.onNodeWithTag("worker_detail_list")
+            .performScrollToNode(hasTestTag("worker_detail_activity"))
+        composeRule.onNodeWithTag("worker_detail_activity").assertIsDisplayed()
+            .assertTextContains("Editing files")
+        composeRule.onNodeWithTag("worker_detail_list")
+            .performScrollToNode(hasTestTag("worker_detail_result"))
+        composeRule.onNodeWithTag("worker_detail_result").assertIsDisplayed()
+            .assertTextContains("Partial result")
         assertTrue(gateway.steerCalls.isEmpty())
         assertTrue(gateway.abortCalls.isEmpty())
 

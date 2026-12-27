@@ -174,11 +174,11 @@ class ScreenshotFixtureTest {
 
         composeRule.onNodeWithTag("function_item_tasks").performClick()
         waitForTag("tasks_screen")
-        waitForText("Director to-do")
+        waitForText("Director plan")
         capture("04-tasks-light")
         composeRule.onNodeWithTag("worker_card_open_w-builder").performClick()
         waitForTag("worker_detail_screen")
-        waitForText("State: Running")
+        waitForTag("worker_detail_status")
         capture("04b-worker-detail-light")
         back()
         waitForTag("tasks_screen")

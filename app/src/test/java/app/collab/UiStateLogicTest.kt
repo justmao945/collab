@@ -61,6 +61,27 @@ class UiStateLogicTest {
     }
 
     @Test
+    fun currentAndHistoryWorkersSplitWithoutReorderingCreationOrder() {
+        val workers = listOf(
+            WorkerSnapshot(id = "queued", status = "queued", createdAt = 1),
+            WorkerSnapshot(id = "done", status = "idle", createdAt = 2),
+            WorkerSnapshot(id = "running", status = "running", createdAt = 3),
+            WorkerSnapshot(id = "failed", status = "failed", createdAt = 4),
+            WorkerSnapshot(id = "cancelled", status = "cancelled", createdAt = 5),
+            WorkerSnapshot(id = "interrupted", status = "interrupted", createdAt = 6),
+        )
+        assertEquals(
+            listOf("queued", "running"),
+            UiLogic.currentWorkers(workers).map { it.id },
+        )
+        assertEquals(
+            listOf("done", "failed", "cancelled", "interrupted"),
+            UiLogic.historyWorkers(workers).map { it.id },
+        )
+        assertEquals(workers.size, UiLogic.currentWorkers(workers).size + UiLogic.historyWorkers(workers).size)
+    }
+
+    @Test
     fun profilesFilterArchivedAndModelEffortDisplayIncludesBoth() {
         val profiles = listOf(
             ChildProfile(id = "z", name = "zeta", modelAlias = "kimi", effort = "high"),

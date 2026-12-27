@@ -126,7 +126,7 @@ class ChatUiTest {
         composeRule.onNodeWithTag("function_item_tasks").performClick()
         waitForTag("tasks_screen")
         composeRule.onNodeWithText("Tasks").assertIsDisplayed()
-        composeRule.onNodeWithText("Director to-do").assertIsDisplayed()
+        composeRule.onNodeWithText("Current tasks").assertIsDisplayed()
         composeRule.onNodeWithTag("top_bar_back").performClick()
         waitForTag("chat_screen")
 

@@ -594,27 +594,6 @@ class CollabViewModel(
         }
     }
 
-    fun addTodo(text: String) {
-        viewModelScope.launch {
-            val result = container.addTodo(text)
-            if (result.isFailure) setMessage(errorText(result.exceptionOrNull()))
-        }
-    }
-
-    fun updateTodo(id: String, text: String? = null, done: Boolean? = null) {
-        viewModelScope.launch {
-            val result = container.updateTodo(id, text, done)
-            if (result.isFailure) setMessage(errorText(result.exceptionOrNull()))
-        }
-    }
-
-    fun deleteTodo(id: String) {
-        viewModelScope.launch {
-            val result = container.deleteTodo(id)
-            if (result.isFailure) setMessage(errorText(result.exceptionOrNull()))
-        }
-    }
-
     fun loadNodeSettings() {
         if (_uiState.value.pairedNode == null) return
         _uiState.update { it.copy(nodeSettingsLoading = true) }
@@ -989,8 +968,6 @@ class CollabViewModel(
         is IllegalArgumentException -> {
             val message = error.message.orEmpty()
             when {
-                message.contains("To-do text is too long", ignoreCase = true) ->
-                    UiText(R.string.error_todo_too_long)
                 message.contains("Message is too long", ignoreCase = true) ->
                     UiText(R.string.error_message_too_long)
                 message.contains("Unsupported thinking effort", ignoreCase = true) ->

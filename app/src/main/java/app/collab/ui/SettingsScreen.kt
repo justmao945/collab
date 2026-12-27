@@ -2,6 +2,7 @@ package app.collab.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -50,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -103,10 +106,10 @@ fun SettingsRootScreen(
                     .fillMaxSize()
                     .navigationBarsPadding()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
                 QuietCard {
-                    Column {
+                    Column(modifier = Modifier.padding(6.dp)) {
                         SettingsRow(
                             title = stringResource(R.string.settings_large_models),
                             subtitle = stringResource(R.string.settings_large_models_summary),
@@ -114,7 +117,7 @@ fun SettingsRootScreen(
                             onClick = { viewModel.navigate(AppRoute.LargeModels) },
                             testTag = "settings_large_models",
                         )
-                        Hairline(Modifier.padding(start = 64.dp, end = 14.dp))
+                        Hairline(Modifier.padding(start = 66.dp, end = 14.dp))
                         SettingsRow(
                             title = stringResource(R.string.settings_agent),
                             subtitle = stringResource(R.string.settings_agent_summary),
@@ -122,7 +125,7 @@ fun SettingsRootScreen(
                             onClick = { viewModel.navigate(AppRoute.Agent) },
                             testTag = "settings_agent",
                         )
-                        Hairline(Modifier.padding(start = 64.dp, end = 14.dp))
+                        Hairline(Modifier.padding(start = 66.dp, end = 14.dp))
                         SettingsRow(
                             title = stringResource(R.string.settings_node),
                             subtitle = stringResource(R.string.settings_node_summary),
@@ -164,11 +167,19 @@ fun LargeModelsScreen(
                     .fillMaxSize()
                     .bottomBarAndImePadding()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                Text(
+                    text = stringResource(R.string.settings_provider_keys_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                SectionTitle(stringResource(R.string.settings_providers_section))
                 ProviderCatalog.providers.forEach { provider ->
-                    SectionTitle(provider.name)
                     ProviderKeyCard(
                         provider = provider,
                         state = state,
@@ -178,21 +189,18 @@ fun LargeModelsScreen(
 
                 SectionTitle(stringResource(R.string.settings_models_catalog_title))
                 if (state.models.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.settings_models_catalog_empty),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
-                } else {
                     QuietCard {
-                        Column {
-                            state.models.forEachIndexed { index, model ->
-                                if (index > 0) {
-                                    Hairline(Modifier.padding(horizontal = 14.dp))
-                                }
-                                ModelCatalogRow(model)
-                            }
+                        Text(
+                            text = stringResource(R.string.settings_models_catalog_empty),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        state.models.forEach { model ->
+                            ModelCatalogRow(model)
                         }
                     }
                 }
@@ -226,22 +234,30 @@ private fun ProviderKeyCard(
     val keyPresent = state.providerKeyPresent[provider.id] == true
     val testing = state.keyTestRunning == provider.id
 
-    QuietCard {
+    QuietCard(modifier = Modifier.testTag("provider_card_$prefix")) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                StatusDot(
-                    color = if (keyPresent) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    size = 7.dp,
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                ProviderMark(provider = provider, size = 44.dp)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Text(
+                        text = provider.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                CollabStatusPill(
                     text = stringResource(
                         if (keyPresent) {
                             R.string.provider_api_key_saved_state
@@ -249,13 +265,17 @@ private fun ProviderKeyCard(
                             R.string.provider_api_key_missing_state
                         },
                     ),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (keyPresent) {
+                    containerColor = if (keyPresent) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    contentColor = if (keyPresent) {
                         MaterialTheme.colorScheme.primary
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
-                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.testTag("${prefix}_key_status"),
                 )
             }
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -268,7 +288,11 @@ private fun ProviderKeyCard(
                     text = provider.chatEndpoint,
                     style = MaterialTheme.typography.bodySmall,
                     fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -311,6 +335,12 @@ private fun ProviderKeyCard(
                 },
                 shape = CollabFieldShape,
                 colors = collabTextFieldColors(),
+            )
+            Text(
+                text = stringResource(R.string.settings_provider_storage_hint),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -363,26 +393,28 @@ private fun ProviderKeyCard(
                     )
                 }
             }
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
-                TextButton(
-                    onClick = {
-                        keyInput = ""
-                        reveal = false
-                        viewModel.clearApiKey(provider.id)
-                    },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("${prefix}_clear_button"),
+            if (keyPresent || keyInput.isNotBlank()) {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.CenterEnd,
                 ) {
-                    Text(
-                        text = stringResource(R.string.provider_clear_action),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.error,
-                        fontWeight = FontWeight.Medium,
-                    )
+                    TextButton(
+                        onClick = {
+                            keyInput = ""
+                            reveal = false
+                            viewModel.clearApiKey(provider.id)
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("${prefix}_clear_button"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.provider_clear_action),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
                 }
             }
         }
@@ -395,35 +427,61 @@ private fun ModelCatalogRow(model: ModelInfo) {
     val defaultEffort = model.defaultEffort?.takeIf { it.isNotBlank() }?.let {
         " · " + stringResource(R.string.settings_models_default, effortLabel(it))
     }.orEmpty()
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .testTag("model_row_${model.alias}"),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        Text(
-            text = model.name.ifBlank { model.alias },
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = "${model.alias} · ${model.provider} · ${model.modelId}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = stringResource(R.string.settings_models_efforts, efforts) + defaultEffort,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
+    QuietCard(modifier = Modifier.testTag("model_row_${model.alias}")) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_models),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = model.name.ifBlank { model.alias },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${model.alias} · ${model.provider} · ${model.modelId}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = stringResource(R.string.settings_models_efforts, efforts) + defaultEffort,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 
@@ -463,171 +521,113 @@ fun AgentSettingsScreen(
                     .fillMaxSize()
                     .bottomBarAndImePadding()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                QuietCard {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.agent_prompt_label),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Text(
-                                    text = stringResource(R.string.agent_prompt_readonly_note),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            TextButton(
-                                onClick = { promptExpanded = !promptExpanded },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("agent_prompt_toggle"),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                            ) {
-                                Text(
-                                    text = stringResource(
-                                        if (promptExpanded) {
-                                            R.string.agent_prompt_collapse
-                                        } else {
-                                            R.string.agent_prompt_expand
-                                        },
-                                    ),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
-                        }
-                        // The Director prompt is the built-in DEFAULT_AGENT_PROMPT and is never
-                        // editable; the toggle only reveals the full read-only text.
-                        Text(
-                            text = DEFAULT_AGENT_PROMPT,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontSize = 14.sp,
-                            lineHeight = 21.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = if (promptExpanded) Int.MAX_VALUE else 3,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 2.dp, end = 2.dp, bottom = 10.dp)
-                                .testTag("agent_prompt_text"),
-                        )
-                    }
+                Text(
+                    text = stringResource(R.string.settings_agent_page_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+
+                SectionTitle(stringResource(R.string.settings_agent_route_section))
+                ModelCatalog.models.forEach { model ->
+                    ModelOptionCard(
+                        model = model,
+                        selected = model.key == selectedModel.key,
+                        onClick = {
+                            selectedModelKey = model.key
+                            if (effort !in model.efforts) effort = model.defaultEffort
+                        },
+                    )
                 }
 
+                SectionTitle(stringResource(R.string.settings_agent_preferences_section))
                 QuietCard {
-                    Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                        Text(
-                            text = stringResource(R.string.agent_model_label),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        )
-                        ModelCatalog.models.forEachIndexed { index, model ->
-                            if (index > 0) {
-                                Hairline(Modifier.padding(horizontal = 16.dp))
-                            }
-                            val selected = model.key == selectedModel.key
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .selectable(
-                                        selected = selected,
-                                        role = Role.RadioButton,
-                                        onClick = {
-                                            selectedModelKey = model.key
-                                            if (effort !in model.efforts) effort = model.defaultEffort
-                                        },
-                                    )
-                                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                                    .testTag("agent_model_${model.modelId}"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                StatusDot(
-                                    color = if (selected) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.outlineVariant
-                                    },
-                                    size = 9.dp,
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = stringResource(R.string.agent_effort_label),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = stringResource(R.string.agent_effort_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            SegmentedChoice(
+                                options = selectedModel.efforts.map { option ->
+                                    option to effortLabel(option)
+                                },
+                                selected = effort,
+                                onSelect = { effort = it },
+                                tagPrefix = "agent_effort",
+                            )
+                        }
+                        Hairline()
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            val tokens = state.agentSettings
+                                .copy(
+                                    providerId = selectedModel.providerId,
+                                    modelId = selectedModel.modelId,
+                                    contextThresholdPercent = thresholdPercent,
                                 )
+                                .thresholdTokens
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
                                 Column(
                                     modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
                                 ) {
                                     Text(
-                                        text = model.name,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        fontSize = 15.sp,
+                                        text = stringResource(R.string.agent_threshold_title),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurface,
-                                        fontWeight = if (selected) {
-                                            FontWeight.SemiBold
-                                        } else {
-                                            FontWeight.Medium
-                                        },
                                     )
                                     Text(
-                                        text = "${ProviderCatalog.require(model.providerId).name} · ${model.modelId}",
+                                        text = stringResource(
+                                            R.string.agent_threshold_hint,
+                                            thresholdPercent,
+                                            NumberFormat.getIntegerInstance().format(tokens),
+                                        ),
                                         style = MaterialTheme.typography.bodySmall,
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 16.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
+                                Spacer(Modifier.width(8.dp))
+                                CollabStatusPill(
+                                    text = "$thresholdPercent%",
+                                    containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                    contentColor = MaterialTheme.colorScheme.primary,
+                                )
                             }
-                        }
-                    }
-                }
-
-                SectionTitle(stringResource(R.string.agent_effort_label))
-                SegmentedChoice(
-                    options = selectedModel.efforts.map { option -> option to effortLabel(option) },
-                    selected = effort,
-                    onSelect = { effort = it },
-                    tagPrefix = "agent_effort",
-                )
-
-                QuietCard {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        val tokens = state.agentSettings
-                            .copy(
-                                providerId = selectedModel.providerId,
-                                modelId = selectedModel.modelId,
-                                contextThresholdPercent = thresholdPercent,
+                            CollabSlider(
+                                value = thresholdPercent.toFloat(),
+                                onValueChange = {
+                                    thresholdPercent = it.roundToInt().coerceIn(10, 95)
+                                },
+                                valueRange = 10f..95f,
+                                modifier = Modifier.testTag("agent_threshold_slider"),
                             )
-                            .thresholdTokens
-                        Text(
-                            text = stringResource(
-                                R.string.agent_threshold_label,
-                                thresholdPercent,
-                                NumberFormat.getIntegerInstance().format(tokens),
-                            ),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontSize = 14.sp,
-                            lineHeight = 21.sp,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        CollabSlider(
-                            value = thresholdPercent.toFloat(),
-                            onValueChange = {
-                                thresholdPercent = it.roundToInt().coerceIn(10, 95)
-                            },
-                            valueRange = 10f..95f,
-                            modifier = Modifier.testTag("agent_threshold_slider"),
-                        )
+                        }
                     }
                 }
 
@@ -645,6 +645,86 @@ fun AgentSettingsScreen(
                         .fillMaxWidth()
                         .testTag("agent_save_button"),
                 )
+
+                SectionTitle(stringResource(R.string.settings_agent_context_section))
+                QuietCard {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("agent_prompt_toggle")
+                                .clickable(role = Role.Button) {
+                                    promptExpanded = !promptExpanded
+                                }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.agent_prompt_label),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = stringResource(R.string.agent_prompt_readonly_note),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontSize = 11.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(
+                                    if (promptExpanded) {
+                                        R.string.agent_prompt_collapse
+                                    } else {
+                                        R.string.agent_prompt_expand
+                                    },
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Icon(
+                                painter = painterResource(
+                                    if (promptExpanded) {
+                                        R.drawable.ic_chevron_down
+                                    } else {
+                                        R.drawable.ic_chevron_right
+                                    },
+                                ),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        // The Director prompt is the built-in DEFAULT_AGENT_PROMPT and is never
+                        // editable; the toggle only reveals the full read-only text.
+                        Text(
+                            text = DEFAULT_AGENT_PROMPT,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontSize = 13.5.sp,
+                            lineHeight = 21.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = if (promptExpanded) Int.MAX_VALUE else 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 2.dp, end = 2.dp, bottom = 10.dp)
+                                .testTag("agent_prompt_text"),
+                        )
+                    }
+                }
 
                 QuietCard {
                     SettingsRow(
@@ -696,6 +776,116 @@ fun AgentSettingsScreen(
             },
         )
     }
+}
+
+@Composable
+private fun ModelOptionCard(
+    model: ModelSpec,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val provider = ProviderCatalog.require(model.providerId)
+    val shape = RoundedCornerShape(18.dp)
+    val primary = MaterialTheme.colorScheme.primary
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(
+                if (selected) primary.copy(alpha = 0.06f) else MaterialTheme.colorScheme.surface,
+            )
+            .border(
+                width = 1.dp,
+                color = if (selected) primary else LocalCollabColors.current.cardBorder,
+                shape = shape,
+            )
+            .selectable(
+                selected = selected,
+                role = Role.RadioButton,
+                onClick = onClick,
+            )
+            .testTag("agent_model_${model.modelId}"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            ProviderMark(provider = provider, size = 40.dp)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = model.name,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f, fill = false),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (selected) {
+                        CollabStatusPill(
+                            text = stringResource(R.string.agent_current_model),
+                            containerColor = primary.copy(alpha = 0.12f),
+                            contentColor = primary,
+                        )
+                    }
+                }
+                Text(
+                    text = model.modelId,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "${provider.name} · " + stringResource(
+                        R.string.agent_context_window,
+                        contextWindowText(model.contextWindowTokens),
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) primary else Color.Transparent)
+                    .border(
+                        width = 1.5.dp,
+                        color = if (selected) primary else MaterialTheme.colorScheme.outlineVariant,
+                        shape = CircleShape,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (selected) {
+                    Text(
+                        text = "✓",
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun contextWindowText(tokens: Long): String = when {
+    tokens >= 1_000_000L && tokens % 1_000_000L == 0L -> "${tokens / 1_000_000L}M"
+    tokens >= 1024L && tokens % (1024L * 1024L) == 0L -> "${tokens / (1024L * 1024L)}M"
+    tokens >= 1024L && tokens % 1024L == 0L -> "${tokens / 1024L}K"
+    else -> tokens.toString()
 }
 
 @Composable

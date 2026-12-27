@@ -6,6 +6,7 @@ import app.collab.data.SyncCursor
 import app.collab.db.TodoEntity
 import app.collab.director.DirectorPhase
 import app.collab.director.PendingTaskCancelRequest
+import app.collab.model.ACTIVE_WORKER_STATUSES
 import app.collab.model.AgentSettings
 import app.collab.model.ChildProfile
 import app.collab.model.ModelInfo
@@ -151,6 +152,13 @@ object UiLogic {
      * authoritative order through snapshots, events, Room and UI.
      */
     fun orderWorkers(workers: List<WorkerSnapshot>): List<WorkerSnapshot> = workers
+
+    /** Active tasks preserve the Node's creation order; completed/failed tasks form the history. */
+    fun currentWorkers(workers: List<WorkerSnapshot>): List<WorkerSnapshot> =
+        orderWorkers(workers).filter { it.status in ACTIVE_WORKER_STATUSES }
+
+    fun historyWorkers(workers: List<WorkerSnapshot>): List<WorkerSnapshot> =
+        orderWorkers(workers).filterNot { it.status in ACTIVE_WORKER_STATUSES }
 
     fun visibleProfiles(profiles: List<ChildProfile>): List<ChildProfile> =
         profiles.filterNot { it.archived }

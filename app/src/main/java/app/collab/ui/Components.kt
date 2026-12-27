@@ -1,6 +1,11 @@
 package app.collab.ui
 
 import androidx.annotation.StringRes
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -8,6 +13,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -77,6 +83,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.collab.R
 import app.collab.UiText
+import app.collab.provider.ProviderCatalog
+import app.collab.provider.ProviderSpec
 
 @Composable
 fun UiText.asString(): String =
@@ -206,7 +214,7 @@ fun Hairline(modifier: Modifier = Modifier) {
 @Composable
 fun QuietCard(
     modifier: Modifier = Modifier,
-    shape: androidx.compose.ui.graphics.Shape = MaterialTheme.shapes.large,
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(22.dp),
     color: Color = MaterialTheme.colorScheme.surface,
     content: @Composable () -> Unit,
 ) {
@@ -216,7 +224,7 @@ fun QuietCard(
         color = color,
         border = BorderStroke(1.dp, LocalCollabColors.current.cardBorder),
         tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
+        shadowElevation = 1.dp,
         content = content,
     )
 }
@@ -313,27 +321,28 @@ fun SettingsRow(
     modifier: Modifier = Modifier,
     testTag: String? = null,
 ) {
+    val iconColors = settingsIconColors(iconRes)
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 64.dp)
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 11.dp),
+            .padding(horizontal = 8.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.primaryContainer),
+                .size(44.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Brush.linearGradient(iconColors)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 painter = painterResource(iconRes),
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.size(20.dp),
+                tint = Color.White,
+                modifier = Modifier.size(23.dp),
             )
         }
         Spacer(Modifier.width(12.dp))
@@ -344,7 +353,7 @@ fun SettingsRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
-                fontSize = 15.sp,
+                fontSize = 15.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,
@@ -354,6 +363,8 @@ fun SettingsRow(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -368,6 +379,15 @@ fun SettingsRow(
             modifier = Modifier.size(18.dp),
         )
     }
+}
+
+@Composable
+private fun settingsIconColors(iconRes: Int): List<Color> = when (iconRes) {
+    R.drawable.ic_models -> listOf(Color(0xFF7FC4FF), Color(0xFF3D8BFD))
+    R.drawable.ic_agent -> listOf(Color(0xFFB6A6FF), Color(0xFF7C65F3))
+    R.drawable.ic_node -> listOf(Color(0xFF7FE0BD), Color(0xFF30AC83))
+    R.drawable.ic_children -> listOf(Color(0xFF7FE0D4), Color(0xFF2CA99A))
+    else -> listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primary)
 }
 
 /** Compact single-choice segmented control; each option keeps a 48dp touch target. */
@@ -466,8 +486,185 @@ fun AgentMark(
 fun workerStatusColor(status: String): Color = when (status) {
     "running" -> MaterialTheme.colorScheme.primary
     "queued" -> MaterialTheme.colorScheme.tertiary
+    "idle" -> LocalCollabColors.current.brandEnd
     "failed", "dead" -> MaterialTheme.colorScheme.error
+    "interrupted" -> MaterialTheme.colorScheme.tertiary
     else -> MaterialTheme.colorScheme.onSurfaceVariant
+}
+
+@Composable
+fun workerStatusLabel(status: String): String {
+    val res = when (status) {
+        "queued" -> R.string.worker_status_queued
+        "running" -> R.string.worker_status_running
+        "idle" -> R.string.worker_status_idle
+        "failed" -> R.string.worker_status_failed
+        "interrupted" -> R.string.worker_status_interrupted
+        "cancelled" -> R.string.worker_status_cancelled
+        "dead" -> R.string.worker_status_dead
+        else -> R.string.worker_status_unknown
+    }
+    return stringResource(res)
+}
+
+/** Craft-style status pill: tinted rounded background, optional leading dot, compact height. */
+@Composable
+fun CollabStatusPill(
+    text: String,
+    modifier: Modifier = Modifier,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceVariant,
+    contentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    leadingDot: Boolean = false,
+) {
+    Surface(
+        modifier = modifier,
+        shape = CircleShape,
+        color = containerColor,
+        contentColor = contentColor,
+        tonalElevation = 0.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (leadingDot) {
+                StatusDot(color = contentColor, size = 5.dp)
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 11.sp,
+                lineHeight = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+fun WorkerStatusPill(
+    status: String,
+    modifier: Modifier = Modifier,
+) {
+    val color = workerStatusColor(status)
+    CollabStatusPill(
+        text = workerStatusLabel(status),
+        modifier = modifier,
+        containerColor = color.copy(alpha = 0.14f),
+        contentColor = color,
+        leadingDot = true,
+    )
+}
+
+@Composable
+fun FieldLabel(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = text,
+        modifier = modifier,
+        style = MaterialTheme.typography.labelSmall,
+        fontSize = 11.sp,
+        lineHeight = 15.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.88f),
+    )
+}
+
+@Composable
+fun WorkerGlyph(
+    status: String,
+    modifier: Modifier = Modifier,
+    size: Dp = 44.dp,
+) {
+    val color = workerStatusColor(status)
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(size * 0.3f))
+            .background(color.copy(alpha = 0.14f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_children),
+            contentDescription = null,
+            tint = color,
+            modifier = Modifier.size(size * 0.52f),
+        )
+    }
+}
+
+@Composable
+fun PulsingDots(
+    color: Color,
+    modifier: Modifier = Modifier,
+    dotSize: Dp = 4.dp,
+) {
+    val transition = rememberInfiniteTransition(label = "pulsing dots")
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        for (index in 0 until 3) {
+            val alpha by transition.animateFloat(
+                initialValue = 0.22f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(
+                        durationMillis = 1050,
+                        delayMillis = index * 160,
+                    ),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "pulsing dot $index",
+            )
+            Box(
+                modifier = Modifier
+                    .size(dotSize)
+                    .clip(CircleShape)
+                    .background(color.copy(alpha = alpha)),
+            )
+        }
+    }
+}
+
+@Composable
+fun providerAccentColor(providerId: String): Color {
+    val dark = isSystemInDarkTheme()
+    return when (providerId) {
+        ProviderCatalog.KIMI_CODE -> if (dark) Color(0xFFE7AE50) else Color(0xFFAD6512)
+        ProviderCatalog.OPENCODE_GO -> if (dark) Color(0xFFA99BFF) else Color(0xFF6A55E0)
+        else -> MaterialTheme.colorScheme.primary
+    }
+}
+
+/** Provider tile matching craft's Settings provider marks: tinted rounded square with initial. */
+@Composable
+fun ProviderMark(
+    provider: ProviderSpec,
+    modifier: Modifier = Modifier,
+    size: Dp = 44.dp,
+) {
+    val accent = providerAccentColor(provider.id)
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(size * 0.3f))
+            .background(accent.copy(alpha = 0.14f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = provider.name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?",
+            style = MaterialTheme.typography.titleMedium,
+            fontSize = (size.value * 0.34f).sp,
+            fontWeight = FontWeight.Bold,
+            color = accent,
+        )
+    }
 }
 
 @Composable

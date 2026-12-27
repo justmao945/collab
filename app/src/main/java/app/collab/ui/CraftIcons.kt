@@ -31,7 +31,8 @@ fun CraftFunctionIcon(
 ) {
     val colors = when (item) {
         FunctionItem.TASKS -> listOf(Color(0xFF6C67F2), Color(0xFF4D47D2))
-        FunctionItem.SETTINGS -> listOf(Color(0xFF3C9D8D), Color(0xFF287A70))
+        // Craft's Settings App tile is a lit silver badge; the white gear reads as silver metal.
+        FunctionItem.SETTINGS -> listOf(Color(0xFFE2E8F0), Color(0xFFA9B5C6))
     }
     val shape = RoundedCornerShape(16.dp)
     Box(
@@ -77,19 +78,25 @@ fun CraftFunctionIcon(
 
                 FunctionItem.SETTINGS -> {
                     val center = Offset(w / 2f, h / 2f)
+                    val gearColor = Color.White
                     drawCircle(
-                        color = Color.White,
-                        radius = w * 0.16f,
+                        color = gearColor,
+                        radius = w * 0.17f,
                         center = center,
-                        style = Stroke(width = stroke),
+                        style = Stroke(width = stroke * 1.05f),
                     )
-                    drawCircle(color = Color.White, radius = w * 0.052f, center = center)
+                    drawCircle(
+                        color = gearColor,
+                        radius = w * 0.055f,
+                        center = center,
+                        style = Stroke(width = stroke * 0.75f),
+                    )
                     for (i in 0 until 8) {
                         val angle = (Math.PI * 2 * i / 8).toFloat()
-                        val inner = w * 0.225f
-                        val outer = w * 0.3f
+                        val inner = w * 0.2f
+                        val outer = w * 0.32f
                         drawLine(
-                            color = Color.White,
+                            color = gearColor,
                             start = Offset(
                                 center.x + kotlin.math.cos(angle) * inner,
                                 center.y + kotlin.math.sin(angle) * inner,
@@ -98,7 +105,7 @@ fun CraftFunctionIcon(
                                 center.x + kotlin.math.cos(angle) * outer,
                                 center.y + kotlin.math.sin(angle) * outer,
                             ),
-                            strokeWidth = stroke,
+                            strokeWidth = stroke * 1.25f,
                             cap = StrokeCap.Round,
                         )
                     }

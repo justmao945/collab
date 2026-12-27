@@ -1,7 +1,9 @@
 package app.collab.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,26 +21,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,17 +46,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -80,7 +77,8 @@ fun TasksScreen(
     state: CollabUiState,
     viewModel: CollabViewModel,
 ) {
-    val workers = UiLogic.orderWorkers(state.workers)
+    val currentWorkers = UiLogic.currentWorkers(state.workers)
+    val historyWorkers = UiLogic.historyWorkers(state.workers)
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -119,42 +117,10 @@ fun TasksScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                item(key = "todo_header") {
-                    SectionTitle(stringResource(R.string.todo_section_title))
-                }
-                item(key = "todo_add") {
-                    TodoAddRow(onAdd = viewModel::addTodo)
-                }
-                item(key = "todo_list") {
-                    QuietCard {
-                        if (state.todo.isEmpty()) {
-                            Text(
-                                text = stringResource(R.string.todo_empty),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
-                            )
-                        } else {
-                            Column {
-                                state.todo.forEachIndexed { index, todo ->
-                                    if (index > 0) {
-                                        Hairline(Modifier.padding(horizontal = 12.dp))
-                                    }
-                                    TodoRow(
-                                        todo = todo,
-                                        onToggle = { checked ->
-                                            viewModel.updateTodo(todo.id, done = checked)
-                                        },
-                                        onDelete = { viewModel.deleteTodo(todo.id) },
-                                    )
-                                }
-                            }
-                        }
+                if (state.todo.isNotEmpty()) {
+                    item(key = "plan") {
+                        DirectorPlanCard(state.todo)
                     }
-                }
-                item(key = "workers_header") {
-                    Spacer(Modifier.height(2.dp))
-                    SectionTitle(stringResource(R.string.workers_section_title))
                 }
                 if (state.pairedNode == null) {
                     item(key = "workers_unpaired") {
@@ -164,17 +130,37 @@ fun TasksScreen(
                         )
                     }
                 }
-                if (workers.isEmpty()) {
-                    item(key = "workers_empty") {
-                        Text(
-                            text = stringResource(R.string.workers_empty),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
+                item(key = "current_header") {
+                    TaskSectionHeader(
+                        title = stringResource(R.string.tasks_current_section_title),
+                        count = currentWorkers.size,
+                    )
+                }
+                if (currentWorkers.isEmpty()) {
+                    item(key = "current_empty") {
+                        TaskEmptyLine(stringResource(R.string.tasks_no_active))
                     }
                 } else {
-                    items(items = workers, key = { "worker:${it.id}" }) { worker ->
+                    items(items = currentWorkers, key = { "worker:${it.id}" }) { worker ->
+                        WorkerCard(
+                            worker = worker,
+                            state = state,
+                            onOpen = { viewModel.navigate(AppRoute.WorkerDetail(worker.id)) },
+                        )
+                    }
+                }
+                item(key = "history_header") {
+                    TaskSectionHeader(
+                        title = stringResource(R.string.tasks_history_section_title),
+                        count = historyWorkers.size,
+                    )
+                }
+                if (historyWorkers.isEmpty()) {
+                    item(key = "history_empty") {
+                        TaskEmptyLine(stringResource(R.string.tasks_no_history))
+                    }
+                } else {
+                    items(items = historyWorkers, key = { "worker:${it.id}" }) { worker ->
                         WorkerCard(
                             worker = worker,
                             state = state,
@@ -203,130 +189,182 @@ fun TasksScreen(
     }
 }
 
+/** Read-only task plan shared by the Director; progress is changed only by the model's todo tool. */
 @Composable
-private fun TodoAddRow(onAdd: (String) -> Unit) {
-    var input by rememberSaveable { mutableStateOf("") }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
+private fun DirectorPlanCard(todos: List<TodoEntity>) {
+    val done = todos.count { it.done }
+    QuietCard(
+        modifier = Modifier.testTag("director_plan_card"),
     ) {
-        OutlinedTextField(
-            value = input,
-            onValueChange = { input = it },
-            modifier = Modifier
-                .weight(1f)
-                .testTag("todo_add_input"),
-            singleLine = true,
-            placeholder = {
-                Text(
-                    text = stringResource(R.string.todo_add_hint),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            },
-            shape = CollabFieldShape,
-            colors = collabTextFieldColors(),
-        )
-        Spacer(Modifier.width(8.dp))
-        val enabled = input.isNotBlank()
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .background(
-                    if (enabled) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    },
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            val description = stringResource(R.string.todo_add_action)
-            IconButton(
-                onClick = {
-                    val text = input.trim()
-                    if (text.isNotEmpty()) {
-                        onAdd(text)
-                        input = ""
-                    }
-                },
-                enabled = enabled,
+        Column {
+            Row(
                 modifier = Modifier
-                    .size(48.dp)
-                    .testTag("todo_add_button")
-                    .semantics { contentDescription = description },
+                    .fillMaxWidth()
+                    .padding(horizontal = 15.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = null,
-                    tint = if (enabled) {
-                        MaterialTheme.colorScheme.onPrimary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    modifier = Modifier.size(21.dp),
+                PlanGlyph(
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp),
                 )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.todo_section_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "$done/${todos.size}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Hairline()
+            Column(
+                modifier = Modifier.padding(horizontal = 15.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                todos.forEach { todo ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                            .testTag("todo_item_${todo.id}"),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        PlanStateMark(
+                            done = todo.done,
+                            modifier = Modifier
+                                .padding(top = 1.dp)
+                                .size(16.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = todo.text,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                            color = if (todo.done) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun TodoRow(
-    todo: TodoEntity,
-    onToggle: (Boolean) -> Unit,
-    onDelete: () -> Unit,
+private fun PlanGlyph(
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val stroke = size.width * 0.1f
+        for (index in 0 until 3) {
+            val y = size.height * (0.24f + index * 0.26f)
+            drawCircle(
+                color = color,
+                radius = stroke * 0.7f,
+                center = Offset(size.width * 0.14f, y),
+            )
+            drawLine(
+                color = color,
+                start = Offset(size.width * 0.34f, y),
+                end = Offset(size.width * 0.9f, y),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlanStateMark(
+    done: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val color = if (done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (done) {
+            drawCircle(color = color.copy(alpha = 0.16f), radius = size.minDimension / 2f)
+            val stroke = w * 0.11f
+            drawLine(
+                color = color,
+                start = Offset(w * 0.27f, h * 0.52f),
+                end = Offset(w * 0.45f, h * 0.69f),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round,
+            )
+            drawLine(
+                color = color,
+                start = Offset(w * 0.45f, h * 0.69f),
+                end = Offset(w * 0.75f, h * 0.34f),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round,
+            )
+        } else {
+            drawCircle(
+                color = color.copy(alpha = 0.75f),
+                radius = size.minDimension * 0.32f,
+                style = Stroke(width = w * 0.1f),
+            )
+            drawCircle(
+                color = color.copy(alpha = 0.75f),
+                radius = size.minDimension * 0.09f,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TaskSectionHeader(
+    title: String,
+    count: Int,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 54.dp)
-            .padding(start = 6.dp, end = 2.dp),
+            .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 0.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val toggleDescription = stringResource(R.string.todo_toggle_description, todo.text)
-        Checkbox(
-            checked = todo.done,
-            onCheckedChange = onToggle,
-            modifier = Modifier.semantics { contentDescription = toggleDescription },
-            colors = CheckboxDefaults.colors(
-                checkedColor = MaterialTheme.colorScheme.primary,
-                uncheckedColor = MaterialTheme.colorScheme.outline,
-                checkmarkColor = MaterialTheme.colorScheme.onPrimary,
-            ),
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelMedium,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
         )
         Text(
-            text = todo.text,
-            style = MaterialTheme.typography.bodyMedium,
-            lineHeight = 21.sp,
-            color = if (todo.done) {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            } else {
-                MaterialTheme.colorScheme.onSurface
-            },
-            textDecoration = if (todo.done) TextDecoration.LineThrough else null,
-            modifier = Modifier
-                .weight(1f)
-                .padding(vertical = 8.dp),
-            maxLines = 4,
-            overflow = TextOverflow.Ellipsis,
+            text = count.toString(),
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        val deleteDescription = stringResource(R.string.todo_delete_description, todo.text)
-        IconButton(
-            onClick = onDelete,
-            modifier = Modifier
-                .size(48.dp)
-                .semantics { contentDescription = deleteDescription },
-        ) {
-            Icon(
-                imageVector = Icons.Default.Delete,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(19.dp),
-            )
-        }
     }
+}
+
+@Composable
+private fun TaskEmptyLine(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        fontSize = 13.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+    )
 }
 
 @Composable
@@ -344,63 +382,101 @@ private fun WorkerCard(
         defaultEffortLabel = stringResource(R.string.effort_default),
     )
     val statusColor = workerStatusColor(worker.status)
-    QuietCard(
+    val running = worker.status == "running"
+    val shape = RoundedCornerShape(22.dp)
+    val title = worker.name.ifBlank {
+        worker.brief.lineSequence().firstOrNull().orEmpty().ifBlank { worker.id }
+    }
+    val error = worker.error?.takeIf { it.isNotBlank() }
+    val result = worker.result?.takeIf { it.isNotBlank() }
+    val activity = worker.currentActivity.ifBlank { stringResource(R.string.worker_none) }
+    val summary = when {
+        error != null -> stringResource(R.string.worker_error_label, error)
+        result != null -> stringResource(R.string.worker_result_label, result)
+        else -> stringResource(R.string.worker_activity_label, activity)
+    }
+    Box(
         modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(
+                if (running) {
+                    Brush.linearGradient(
+                        listOf(
+                            statusColor.copy(alpha = 0.11f),
+                            MaterialTheme.colorScheme.surface,
+                        ),
+                    )
+                } else {
+                    SolidColor(MaterialTheme.colorScheme.surface)
+                },
+            )
+            .border(
+                width = 1.dp,
+                color = if (running) {
+                    statusColor.copy(alpha = 0.34f)
+                } else {
+                    LocalCollabColors.current.cardBorder
+                },
+                shape = shape,
+            )
             .testTag("worker_card_${worker.id}"),
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 64.dp)
                 .testTag("worker_card_open_${worker.id}")
                 .clickable(role = Role.Button, onClick = onOpen)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(horizontal = 14.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
+            WorkerGlyph(status = worker.status, size = 46.dp)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                Text(
-                    text = worker.name.ifBlank {
-                        worker.brief.lineSequence().firstOrNull().orEmpty().ifBlank { worker.id }
-                    },
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.width(8.dp))
-                StatusDot(color = statusColor, size = 7.dp)
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = workerStatusLabel(worker.status),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = statusColor,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    WorkerStatusPill(status = worker.status)
+                }
+                WorkerInfoLine(
+                    text = stringResource(R.string.worker_model_label, modelEffort),
                     maxLines = 1,
                 )
+                WorkerInfoLine(
+                    text = stringResource(R.string.worker_project_label, projectName),
+                    maxLines = 1,
+                )
+                WorkerInfoLine(
+                    text = summary,
+                    maxLines = 1,
+                    color = if (error != null) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
             }
-            WorkerInfoLine(stringResource(R.string.worker_model_label, modelEffort))
-            WorkerInfoLine(stringResource(R.string.worker_project_label, projectName))
-            // One-line activity/result summary; steering and full details live on WorkerDetail.
-            val error = worker.error?.takeIf { it.isNotBlank() }
-            val result = worker.result?.takeIf { it.isNotBlank() }
-            val activity = worker.currentActivity.ifBlank { stringResource(R.string.worker_none) }
-            val summary = when {
-                error != null -> stringResource(R.string.worker_error_label, error)
-                result != null -> stringResource(R.string.worker_result_label, result)
-                else -> stringResource(R.string.worker_activity_label, activity)
-            }
-            WorkerInfoLine(
-                text = summary,
-                maxLines = 1,
-                color = if (error != null) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
+            Icon(
+                painter = androidx.compose.ui.res.painterResource(R.drawable.ic_chevron_right),
+                contentDescription = null,
+                tint = LocalCollabColors.current.chevron,
+                modifier = Modifier.size(18.dp),
             )
         }
     }
@@ -500,6 +576,7 @@ fun WorkerDetailScreen(
             defaultEffortLabel = stringResource(R.string.effort_default),
         )
         val statusColor = workerStatusColor(worker.status)
+        val running = worker.status == "running"
         val sendSteer = {
             val message = steerInput.trim()
             if (message.isNotEmpty()) {
@@ -522,139 +599,52 @@ fun WorkerDetailScreen(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .widthIn(max = 720.dp)
-                        .fillMaxSize(),
+                        .fillMaxSize()
+                        .testTag("worker_detail_list"),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    item(key = "header") {
-                        QuietCard {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                Text(
-                                    text = worker.name.ifBlank { worker.id },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    StatusDot(color = statusColor, size = 7.dp)
-                                    Spacer(Modifier.width(7.dp))
-                                    WorkerInfoLine(
-                                        text = stringResource(
-                                            R.string.worker_status_label,
-                                            workerStatusLabel(worker.status),
-                                        ),
-                                        maxLines = 4,
-                                        color = statusColor,
-                                    )
-                                }
-                                WorkerInfoLine(stringResource(R.string.worker_model_label, modelEffort))
-                                WorkerInfoLine(stringResource(R.string.worker_project_label, projectName))
-                                WorkerInfoLine(stringResource(R.string.worker_profile_label, profileName))
-                                WorkerInfoLine(
-                                    stringResource(
-                                        R.string.worker_activity_label,
-                                        worker.currentActivity.ifBlank {
-                                            stringResource(R.string.worker_none)
-                                        },
-                                    ),
-                                    maxLines = 4,
-                                )
-                                WorkerInfoLine(stringResource(R.string.worker_turn_label, worker.turn))
-                            }
-                        }
+                    item(key = "hero") {
+                        WorkerHeroCard(
+                            worker = worker,
+                            projectName = projectName,
+                        )
                     }
-                    if (worker.brief.isNotBlank()) {
-                        item(key = "brief") {
-                            QuietCard {
-                                Box(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-                                    WorkerInfoLine(
-                                        text = stringResource(R.string.worker_brief_label, worker.brief),
-                                        maxLines = 16,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                }
-                            }
-                        }
+                    item(key = "agent") {
+                        WorkerAgentStatusCard(
+                            worker = worker,
+                            modelEffort = modelEffort,
+                            projectName = projectName,
+                            profileName = profileName,
+                            running = running,
+                            statusColor = statusColor,
+                        )
                     }
                     worker.result?.takeIf { it.isNotBlank() }?.let { result ->
                         item(key = "result") {
-                            QuietCard {
-                                Box(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-                                    WorkerInfoLine(
-                                        text = stringResource(R.string.worker_result_label, result),
-                                        maxLines = 16,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    worker.error?.takeIf { it.isNotBlank() }?.let { error ->
-                        item(key = "error") {
-                            BannerMessage(
-                                text = stringResource(R.string.worker_error_label, error),
-                                isError = true,
+                            DetailTextCard(
+                                title = stringResource(R.string.worker_field_result),
+                                value = result,
+                                valueTag = "worker_detail_result",
                             )
                         }
                     }
                     if (worker.changedPaths.isNotEmpty()) {
                         item(key = "changed_paths") {
-                            QuietCard {
-                                Box(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-                                    WorkerInfoLine(
-                                        text = stringResource(
-                                            R.string.worker_changed_paths_label,
-                                            worker.changedPaths.joinToString("\n"),
-                                        ),
-                                        maxLines = 12,
-                                    )
-                                }
-                            }
+                            DetailListCard(
+                                title = stringResource(R.string.worker_field_changed_paths),
+                                items = worker.changedPaths,
+                                cardTag = "worker_detail_changed_paths",
+                            )
                         }
                     }
                     if (worker.testEvidence.isNotEmpty()) {
                         item(key = "test_evidence") {
-                            QuietCard {
-                                Box(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-                                    WorkerInfoLine(
-                                        text = stringResource(
-                                            R.string.worker_test_evidence_label,
-                                            worker.testEvidence.joinToString("\n"),
-                                        ),
-                                        maxLines = 12,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (worker.createdAt > 0 || worker.updatedAt > 0) {
-                        item(key = "timestamps") {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                if (worker.createdAt > 0) {
-                                    WorkerInfoLine(
-                                        stringResource(
-                                            R.string.worker_created_label,
-                                            formatTime(worker.createdAt),
-                                        ),
-                                    )
-                                }
-                                if (worker.updatedAt > 0) {
-                                    WorkerInfoLine(
-                                        stringResource(
-                                            R.string.worker_updated_label,
-                                            formatTime(worker.updatedAt),
-                                        ),
-                                    )
-                                }
-                            }
+                            DetailListCard(
+                                title = stringResource(R.string.worker_field_test_evidence),
+                                items = worker.testEvidence,
+                                cardTag = "worker_detail_test_evidence",
+                            )
                         }
                     }
                     item(key = "bottom_space") { Spacer(Modifier.height(4.dp)) }
@@ -780,6 +770,334 @@ fun WorkerDetailScreen(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun WorkerHeroCard(
+    worker: WorkerSnapshot,
+    projectName: String,
+) {
+    val statusColor = workerStatusColor(worker.status)
+    val shape = RoundedCornerShape(22.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        statusColor.copy(alpha = 0.13f),
+                        MaterialTheme.colorScheme.surface,
+                    ),
+                ),
+            )
+            .border(
+                width = 1.dp,
+                color = if (worker.status == "running") {
+                    statusColor.copy(alpha = 0.34f)
+                } else {
+                    LocalCollabColors.current.cardBorder
+                },
+                shape = shape,
+            )
+            .padding(16.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(13.dp),
+        ) {
+            WorkerGlyph(status = worker.status, size = 52.dp)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = worker.name.ifBlank { worker.id },
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontSize = 18.sp,
+                    lineHeight = 24.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    WorkerStatusPill(
+                        status = worker.status,
+                        modifier = Modifier.testTag("worker_detail_status"),
+                    )
+                    Text(
+                        text = projectName,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkerAgentStatusCard(
+    worker: WorkerSnapshot,
+    modelEffort: String,
+    projectName: String,
+    profileName: String,
+    running: Boolean,
+    statusColor: Color,
+) {
+    val activity = worker.currentActivity.trim()
+    val error = worker.error?.takeIf { it.isNotBlank() }
+    QuietCard {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(11.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(statusColor.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = androidx.compose.ui.res.painterResource(R.drawable.ic_children),
+                        contentDescription = null,
+                        tint = statusColor,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    FieldLabel(stringResource(R.string.worker_role_subagent))
+                }
+                WorkerStatusPill(status = worker.status)
+            }
+            WorkerDetailField(
+                label = stringResource(R.string.worker_field_model),
+                value = modelEffort,
+                valueTag = "worker_detail_model",
+            )
+            if (worker.brief.isNotBlank()) {
+                WorkerDetailField(
+                    label = stringResource(R.string.worker_field_task),
+                    value = worker.brief,
+                    valueTag = "worker_detail_brief",
+                    maxLines = 8,
+                )
+            }
+            if (activity.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    FieldLabel(stringResource(R.string.worker_field_activity))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = activity,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontSize = 13.sp,
+                            lineHeight = 20.sp,
+                            fontWeight = if (running) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (running) statusColor else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .testTag("worker_detail_activity"),
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (running) {
+                            PulsingDots(color = statusColor)
+                        }
+                    }
+                }
+            } else if (worker.status == "queued") {
+                Text(
+                    text = stringResource(R.string.worker_queued_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("worker_detail_activity"),
+                )
+            }
+            if (error != null) {
+                WorkerDetailField(
+                    label = stringResource(R.string.worker_field_error),
+                    value = error,
+                    valueTag = "worker_detail_error",
+                    color = MaterialTheme.colorScheme.error,
+                    maxLines = 6,
+                )
+            }
+            Hairline()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                WorkerMetricCell(
+                    label = stringResource(R.string.worker_field_turn),
+                    value = worker.turn.toString(),
+                    valueTag = "worker_detail_turn",
+                    modifier = Modifier.weight(1f),
+                )
+                WorkerMetricCell(
+                    label = stringResource(R.string.worker_field_project),
+                    value = projectName,
+                    valueTag = "worker_detail_project",
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                WorkerMetricCell(
+                    label = stringResource(R.string.worker_field_profile),
+                    value = profileName,
+                    valueTag = "worker_detail_profile",
+                    modifier = Modifier.weight(1f),
+                )
+                WorkerMetricCell(
+                    label = stringResource(R.string.worker_field_updated),
+                    value = if (worker.updatedAt > 0) formatTime(worker.updatedAt) else stringResource(R.string.worker_none),
+                    valueTag = "worker_detail_updated",
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if (worker.createdAt > 0) {
+                Text(
+                    text = stringResource(R.string.worker_created_label, formatTime(worker.createdAt)),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkerDetailField(
+    label: String,
+    value: String,
+    valueTag: String? = null,
+    maxLines: Int = Int.MAX_VALUE,
+    color: Color = MaterialTheme.colorScheme.onSurface,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        FieldLabel(label)
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            fontSize = 13.sp,
+            lineHeight = 20.sp,
+            color = color,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+            modifier = if (valueTag != null) Modifier.testTag(valueTag) else Modifier,
+        )
+    }
+}
+
+@Composable
+private fun WorkerMetricCell(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    valueTag: String? = null,
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        FieldLabel(label)
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = if (valueTag != null) Modifier.testTag(valueTag) else Modifier,
+        )
+    }
+}
+
+@Composable
+private fun DetailTextCard(
+    title: String,
+    value: String,
+    valueTag: String,
+) {
+    QuietCard {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            FieldLabel(title)
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodyMedium,
+                fontSize = 14.sp,
+                lineHeight = 21.sp,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.testTag(valueTag),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DetailListCard(
+    title: String,
+    items: List<String>,
+    cardTag: String,
+) {
+    QuietCard(modifier = Modifier.testTag(cardTag)) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            FieldLabel(title)
+            items.forEach { item ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 6.dp)
+                            .size(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+                    )
+                    Text(
+                        text = item,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
     }
 }
 

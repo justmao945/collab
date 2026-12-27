@@ -245,13 +245,27 @@ class PolishRegressionUiTest {
         )
         assertTouchTargetAtLeast48Dp("function_item_tasks")
         assertTouchTargetAtLeast48Dp("function_item_settings")
+        val functionPanelBottom = composeRule.onNodeWithTag("function_sheet")
+            .fetchSemanticsNode().boundsInRoot.bottom
+        val composerTop = composeRule.onNodeWithTag("composer_action_button")
+            .fetchSemanticsNode().boundsInRoot.top
+        assertTrue(
+            "functions panel must sit above the composer instead of covering it",
+            functionPanelBottom <= composerTop + 1f,
+        )
 
         composeRule.onNodeWithTag("function_item_tasks").performClick()
         waitForTag("tasks_screen")
-        waitForText("Director to-do")
+        waitForText("Director plan")
+        assertTrue(
+            "manual todo input must be removed",
+            composeRule.onAllNodesWithTag("todo_add_input").fetchSemanticsNodes().isEmpty(),
+        )
+        assertTrue(
+            "manual todo button must be removed",
+            composeRule.onAllNodesWithTag("todo_add_button").fetchSemanticsNodes().isEmpty(),
+        )
         assertTouchTargetAtLeast48Dp("top_bar_back")
-        assertTouchTargetAtLeast48Dp("todo_add_input")
-        assertTouchTargetAtLeast48Dp("todo_add_button")
         assertTouchTargetAtLeast48Dp("worker_card_open_w1")
         assertTouchTargetAtLeast48Dp("tasks_refresh")
 
@@ -369,7 +383,7 @@ class PolishRegressionUiTest {
             "Agent prompt must not be editable",
             composeRule.onAllNodesWithTag("agent_prompt_input").fetchSemanticsNodes().isEmpty(),
         )
-        composeRule.onNodeWithTag("agent_prompt_toggle").performClick()
+        composeRule.onNodeWithTag("agent_prompt_toggle").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("agent_prompt_text").assertTextContains(DEFAULT_AGENT_PROMPT)
         assertTrue(
@@ -414,7 +428,7 @@ class PolishRegressionUiTest {
             viewModel.uiState.value.providerKeyPresent[ProviderCatalog.KIMI_CODE] == true
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("kimi_clear_button").performClick()
+        composeRule.onNodeWithTag("kimi_clear_button").performScrollTo().performClick()
         CollabTestSupport.waitFor("key cleared") {
             viewModel.uiState.value.providerKeyPresent[ProviderCatalog.KIMI_CODE] != true
         }
