@@ -212,9 +212,9 @@ func serve(dataDirFlag, listenFlag, publicOriginFlag string) error {
 	if err != nil {
 		return fmt.Errorf("start event epoch: %w", err)
 	}
-	changed, err := st.ReconcileWorkers(time.Now())
+	changed, err := st.PlanWorkerRecovery(time.Now())
 	if err != nil {
-		return fmt.Errorf("reconcile workers: %w", err)
+		return fmt.Errorf("plan worker recovery: %w", err)
 	}
 
 	node = api.New(api.Runtime{
@@ -224,7 +224,15 @@ func serve(dataDirFlag, listenFlag, publicOriginFlag string) error {
 	}, st, settings)
 
 	for _, wk := range changed {
-		node.Log("warning", "worker", fmt.Sprintf("%s was active at shutdown/restart and is now interrupted", wk.ID))
+		switch wk.Status {
+		case "interrupted":
+			node.Log("warning", "worker", fmt.Sprintf("%s was interrupted during recovery: %s", wk.ID, wk.Error))
+		case "running":
+			node.Log("info", "worker", fmt.Sprintf("%s will resume after restart", wk.ID))
+		}
+	}
+	if err := node.RecoverWorkers(); err != nil {
+		return fmt.Errorf("recover workers: %w", err)
 	}
 	node.Log("info", "node", fmt.Sprintf("starting collab-node %s name=%q origin=%s", api.Version, settings.Name, settings.PublicOrigin))
 	node.Log("info", "node", fmt.Sprintf("event epoch=%s", epoch))

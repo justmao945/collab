@@ -137,6 +137,7 @@ func TestFreshDatabaseInitializesWithCurrentVersionMarker(t *testing.T) {
 	for _, table := range []string{
 		"meta", "devices", "profiles", "workers", "events", "idempotency",
 		"worker_steers", "logs", "settings", "projects", "models", "provider_credentials",
+		"worker_contexts", "worker_messages", "worker_tool_calls",
 	} {
 		if !rawTableExists(t, dbPath, table) {
 			t.Fatalf("fresh database missing table %q", table)

@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"time"
 
 	"collab/node/internal/model"
 )
@@ -15,64 +14,70 @@ const updateWorkerSQL = "UPDATE workers SET project_id=?, profile_id=?, profile_
 func (s *Store) UpdateWorker(rec *model.WorkerRecord) (model.Event, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rec.SyncUsage()
-	model.NormalizeWorker(&rec.Worker)
-	changed, _ := json.Marshal(rec.ChangedPaths)
-	evidence, _ := json.Marshal(rec.TestEvidence)
-	usage, _ := json.Marshal(rec.UsageState)
-	rec.UpdatedAt = nowUTC()
-	tx, err := s.db.Begin()
-	if err != nil {
-		return model.Event{}, err
-	}
-	defer tx.Rollback()
-	res, err := tx.Exec(updateWorkerSQL,
-		rec.ProjectID, rec.ProfileID, rec.ProfileRevision, rec.ProfilePrompt,
-		rec.Name, rec.ModelAlias, rec.ModelName, rec.Effort, rec.Brief,
-		rec.Status, rec.CurrentActivity, rec.Turn, rec.UpdatedAt, rec.Result, rec.Error,
-		string(changed), string(evidence), rec.SessionID, rec.Provider, rec.ModelID,
-		rec.ContextWindow, rec.StartedAt, rec.FinishedAt, string(usage), rec.ID)
-	if err != nil {
-		return model.Event{}, err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return model.Event{}, ErrNotFound
-	}
-	ev, err := s.appendEventTx(tx, "worker.updated", rec.ID, rec.Worker)
-	if err != nil {
-		return model.Event{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return model.Event{}, err
-	}
-	s.emit(ev)
-	return ev, nil
+	return s.updateWorkerLocked(rec)
 }
 
-// StartWorker performs the queued->running transition conditionally. It
-// returns started=false without writing an event if cancellation/another
-// terminal transition already moved the Worker out of queued.
-func (s *Store) StartWorker(rec *model.WorkerRecord) (model.Event, bool, error) {
+// StartWorker performs the queued->running transition conditionally and
+// atomically persists the exact initial system/user messages and
+// awaiting_model=1. It returns started=false without writing anything if
+// cancellation/another terminal transition already moved the Worker out of
+// queued.
+func (s *Store) StartWorker(rec *model.WorkerRecord, initial []model.ContextMessage) (model.Event, bool, error) {
+	if err := validateInitialWorkerMessages(initial); err != nil {
+		return model.Event{}, false, err
+	}
+	rawInitial := make([][]byte, len(initial))
+	totalBytes := 0
+	for i, msg := range initial {
+		raw, err := json.Marshal(msg)
+		if err != nil {
+			return model.Event{}, false, err
+		}
+		rawInitial[i] = raw
+		totalBytes += len(raw)
+	}
+	if totalBytes > model.MaxPersistedWorkerContextBytes {
+		return model.Event{}, false, ErrContextTooLarge
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rec.UpdatedAt = nowUTC()
-	if rec.StartedAt == "" {
-		rec.StartedAt = rec.UpdatedAt
+	updatedAt := nowUTC()
+	startedAt := rec.StartedAt
+	if startedAt == "" {
+		startedAt = updatedAt
+	}
+	activity := rec.CurrentActivity
+	if activity == "" {
+		activity = "Thinking"
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return model.Event{}, false, err
 	}
 	defer tx.Rollback()
-	res, err := tx.Exec(`UPDATE workers SET status='running', current_activity=?, turn=?, error='', context_window=?, started_at=?, updated_at=? WHERE id=? AND status='queued'`,
-		rec.CurrentActivity, rec.Turn, rec.ContextWindow, rec.StartedAt, rec.UpdatedAt, rec.ID)
+	res, err := tx.Exec(`UPDATE workers SET status='running', current_activity=?, turn=1, error='', context_window=?, started_at=?, updated_at=? WHERE id=? AND status='queued'`,
+		activity, rec.ContextWindow, startedAt, updatedAt, rec.ID)
 	if err != nil {
 		return model.Event{}, false, err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return model.Event{}, false, nil
 	}
+	if _, err := tx.Exec(`INSERT INTO worker_contexts(worker_id, last_prompt_tokens, awaiting_model, updated_at) VALUES(?,0,1,?)`,
+		rec.ID, updatedAt); err != nil {
+		return model.Event{}, false, err
+	}
+	for i, raw := range rawInitial {
+		if _, err := tx.Exec(`INSERT INTO worker_messages(worker_id, ordinal, message_json, created_at) VALUES(?,?,?,?)`,
+			rec.ID, i, string(raw), updatedAt); err != nil {
+			return model.Event{}, false, err
+		}
+	}
+	rec.UpdatedAt = updatedAt
+	rec.StartedAt = startedAt
 	rec.Status = "running"
+	rec.CurrentActivity = activity
+	rec.Turn = 1
 	rec.Error = ""
 	ev, err := s.appendEventTx(tx, "worker.updated", rec.ID, rec.Worker)
 	if err != nil {
@@ -115,6 +120,9 @@ func (s *Store) CancelQueuedWorker(workerID string) (model.Worker, bool, error) 
 		rec.UpdatedAt, workerID); err != nil {
 		return model.Worker{}, false, err
 	}
+	if err := cleanupWorkerContextTx(tx, workerID, false); err != nil {
+		return model.Worker{}, false, err
+	}
 	ev, err := s.appendEventTx(tx, "worker.updated", workerID, rec.Worker)
 	if err != nil {
 		return model.Worker{}, false, err
@@ -139,49 +147,4 @@ func (s *Store) CountActiveWorkers(projectID string) (int, error) {
 		err = s.db.QueryRow("SELECT COUNT(*) FROM workers WHERE project_id = ? AND status IN ('queued','running')", projectID).Scan(&n)
 	}
 	return n, err
-}
-
-// ReconcileWorkers marks unfinished workers interrupted after a node restart.
-func (s *Store) ReconcileWorkers(t time.Time) ([]model.Worker, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tx, err := s.db.Begin()
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	rows, err := tx.Query("SELECT " + workerCols + " FROM workers WHERE status IN ('queued','running')")
-	if err != nil {
-		return nil, err
-	}
-	var changed []model.Worker
-	for rows.Next() {
-		rec, err := scanWorker(rows)
-		if err != nil {
-			rows.Close()
-			return nil, err
-		}
-		rec.Status = "interrupted"
-		rec.Error = "node restarted while worker was active"
-		rec.CurrentActivity = ""
-		rec.UpdatedAt = nowUTCAt(t)
-		if rec.StartedAt != "" {
-			rec.FinishedAt = rec.UpdatedAt
-		}
-		if _, err := tx.Exec("UPDATE workers SET status=?, error=?, current_activity='', finished_at=?, updated_at=? WHERE id=?", rec.Status, rec.Error, rec.FinishedAt, rec.UpdatedAt, rec.ID); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		changed = append(changed, rec.Worker)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return changed, nil
 }

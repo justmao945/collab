@@ -268,11 +268,14 @@ func TestTerminalPairingOutputPairAndDeviceCRUD(t *testing.T) {
 	if _, err := st.StartEpoch(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.ReconcileWorkers(time.Now()); err != nil {
+	if _, err := st.PlanWorkerRecovery(time.Now()); err != nil {
 		t.Fatal(err)
 	}
 
 	node := api.New(api.Runtime{DataDir: dataDir, DeviceListen: deviceLn.Addr().String(), Streamer: fakeprovider.New()}, st, settings)
+	if err := node.RecoverWorkers(); err != nil {
+		t.Fatal(err)
+	}
 	httpServer := &http.Server{Handler: node}
 	go func() { _ = httpServer.Serve(deviceLn) }()
 	defer func() {

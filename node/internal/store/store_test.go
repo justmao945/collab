@@ -193,7 +193,8 @@ func TestStartWorkerAndCancelQueuedAreConditional(t *testing.T) {
 	stale := *cancelled
 	stale.CurrentActivity = "Thinking"
 	stale.Turn = 1
-	if ev, started, err := st.StartWorker(&stale); err != nil || started || ev.Type != "" {
+	initialContext := []model.ContextMessage{{Role: "system", Content: "system prompt"}, {Role: "user", Content: "brief"}}
+	if ev, started, err := st.StartWorker(&stale, initialContext); err != nil || started || ev.Type != "" {
 		t.Fatalf("stale queued start = started %v event %+v err %v", started, ev, err)
 	}
 	got, err := st.GetWorker(cancelled.ID)
@@ -210,14 +211,14 @@ func TestStartWorkerAndCancelQueuedAreConditional(t *testing.T) {
 	}
 	startable.CurrentActivity = "Thinking"
 	startable.Turn = 1
-	if ev, started, err := st.StartWorker(startable); err != nil || !started || ev.Type != "worker.updated" || startable.Status != "running" {
+	if ev, started, err := st.StartWorker(startable, initialContext); err != nil || !started || ev.Type != "worker.updated" || startable.Status != "running" {
 		t.Fatalf("queued start = started %v event %+v rec %+v err %v", started, ev, startable.Worker, err)
 	}
 	got, err = st.GetWorker(startable.ID)
 	if err != nil || got.Status != "running" || got.Turn != 1 || got.CurrentActivity != "Thinking" {
 		t.Fatalf("started worker = %+v err=%v", got.Worker, err)
 	}
-	if ev, started, err := st.StartWorker(startable); err != nil || started || ev.Type != "" {
+	if ev, started, err := st.StartWorker(startable, initialContext); err != nil || started || ev.Type != "" {
 		t.Fatalf("duplicate start = started %v event %+v err %v", started, ev, err)
 	}
 	if _, applied, err := st.CancelQueuedWorker(startable.ID); err != nil || applied {
@@ -367,13 +368,21 @@ func TestWorkerReconcileAndSteers(t *testing.T) {
 	rec := model.WorkerRecord{
 		Worker: model.Worker{
 			ID: "w1", ProjectID: "demo", ProfileID: "p1", ProfileRevision: 1, Name: "w", ModelAlias: "m1",
-			ModelName: "M", Brief: "b", Status: "running", CreatedAt: now, UpdatedAt: now,
+			ModelName: "M", Brief: "b", Status: "queued", CreatedAt: now, UpdatedAt: now,
 			ChangedPaths: []string{}, TestEvidence: []string{},
 		},
 		SessionID: "sess", Provider: "fake", ModelID: "m1",
 	}
 	if _, err := st.CreateWorker(&rec); err != nil {
 		t.Fatal(err)
+	}
+	if _, started, err := st.StartWorker(&rec, []model.ContextMessage{
+		{Role: "system", Content: "system"}, {Role: "user", Content: "brief"},
+	}); err != nil || !started {
+		t.Fatalf("start w1 = started %v err %v", started, err)
+	}
+	if _, _, _, err := st.CommitAssistantRound("w1", model.ContextMessage{Role: "assistant", Content: "ready"}, 0, 0, 0, false, 0); err != nil {
+		t.Fatalf("commit assistant = %v", err)
 	}
 	active, err := st.CountActiveWorkers("demo")
 	if err != nil || active != 1 {
@@ -386,9 +395,10 @@ func TestWorkerReconcileAndSteers(t *testing.T) {
 	if err != nil || len(pending) != 1 || pending[0].AppliedAt != "" {
 		t.Fatalf("pending = %+v, %v", pending, err)
 	}
-	applied, err := st.ApplyWorkerSteers("w1", []string{"s1"})
-	if err != nil || len(applied) != 1 || applied[0].AppliedAt == "" || applied[0].Message != "fix tests" {
-		t.Fatalf("applied = %+v, %v", applied, err)
+	applied, steerEvents, messages, err := st.ApplyWorkerSteersWithContext("w1")
+	if err != nil || len(applied) != 1 || applied[0].AppliedAt == "" || applied[0].Message != "fix tests" ||
+		len(steerEvents) != 1 || len(messages) != 1 || messages[0].Role != "user" || messages[0].Content != "fix tests" {
+		t.Fatalf("applied = %+v events=%+v messages=%+v, %v", applied, steerEvents, messages, err)
 	}
 	all, err := st.ListWorkerSteers("w1")
 	if err != nil || len(all) != 1 || all[0].AppliedAt == "" {
@@ -406,16 +416,24 @@ func TestWorkerReconcileAndSteers(t *testing.T) {
 	if !foundAccepted || !foundApplied {
 		t.Fatalf("steer events missing: %+v", events)
 	}
-	changed, err := st.ReconcileWorkers(time.Now())
-	if err != nil || len(changed) != 1 || changed[0].Status != "interrupted" || changed[0].Error == "" {
-		t.Fatalf("reconcile = %+v, %v", changed, err)
+	wc, err := st.GetWorkerContext("w1")
+	if err != nil || len(wc.Messages) != 4 || wc.Messages[3].Role != "user" || wc.Messages[3].Content != "fix tests" {
+		t.Fatalf("steered context = %+v, %v", wc, err)
 	}
-	active, _ = st.CountActiveWorkers("demo")
-	if active != 0 {
-		t.Fatalf("active after reconcile = %d", active)
+	changed, err := st.PlanWorkerRecovery(time.Now())
+	if err != nil || len(changed) != 1 || changed[0].Status != "running" || changed[0].CurrentActivity != "Resuming" {
+		t.Fatalf("plan recovery = %+v, %v", changed, err)
+	}
+	rec, err = st.GetWorker("w1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Status = "cancelled"
+	if _, err := st.UpdateWorker(&rec); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := st.AcceptWorkerSteer("s2", "w1", "too late"); !errors.Is(err, ErrNotRunning) {
-		t.Fatalf("accept after interrupt err = %v", err)
+		t.Fatalf("accept after terminal err = %v", err)
 	}
 }
 

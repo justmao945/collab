@@ -31,6 +31,12 @@ type Supervisor struct {
 	// beforeStartHook is a test-only barrier invoked at the top of the Worker
 	// goroutine before the queued->running transition.
 	beforeStartHook func()
+	// testCrash is a test-only fault injector. Returning true at a checkpoint
+	// returns errSimulatedCrash without writing the next durable transition.
+	testCrash func(stage string) bool
+	// testCommitResultError is a test-only fault injector for a tool-result
+	// commit failure after the tool has already executed.
+	testCommitResultError func() error
 }
 
 // NewSupervisor constructs the native runtime supervisor.
@@ -78,15 +84,51 @@ func (s *Supervisor) Start(workerID string) {
 	run := newWorkerRuntime(s, rec)
 	s.workers[workerID] = run
 	s.mu.Unlock()
+	s.launch(run)
+}
 
+func (s *Supervisor) launch(run *workerRuntime) {
 	go func() {
 		run.run()
 		s.mu.Lock()
-		if s.workers[workerID] == run {
-			delete(s.workers, workerID)
+		if s.workers[run.id] == run {
+			delete(s.workers, run.id)
 		}
 		s.mu.Unlock()
 	}()
+}
+
+// Recover registers all durable queued/running Workers and launches them. It
+// must be called after PlanWorkerRecovery and before the LAN listener accepts
+// requests, so queued aborts and recovered running aborts see a live runtime.
+func (s *Supervisor) Recover() error {
+	s.mu.Lock()
+	if s.shutting {
+		s.mu.Unlock()
+		return nil
+	}
+	recs, err := s.st.ListRecoverableWorkers()
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	launched := make([]*workerRuntime, 0, len(recs))
+	for _, rec := range recs {
+		if rec.Status != "queued" && rec.Status != "running" {
+			continue
+		}
+		if _, ok := s.workers[rec.ID]; ok {
+			continue
+		}
+		run := newWorkerRuntime(s, rec)
+		s.workers[rec.ID] = run
+		launched = append(launched, run)
+	}
+	s.mu.Unlock()
+	for _, run := range launched {
+		s.launch(run)
+	}
+	return nil
 }
 
 // Steer accepts a native steer while the Worker is running (Node Config path, no
@@ -142,8 +184,9 @@ func (s *Supervisor) Abort(ctx context.Context, workerID string) (model.Worker, 
 	return run.abort(ctx)
 }
 
-// Shutdown cancels every active Worker, marks active rows interrupted, kills
-// tool process groups through their contexts, and waits for runtimes to exit.
+// Shutdown cancels every active Worker's provider/tool contexts and waits
+// boundedly for runtimes to stop. Durable resumable state is preserved:
+// queued Workers stay queued and running Workers stay running for recovery.
 func (s *Supervisor) Shutdown() {
 	s.mu.Lock()
 	s.shutting = true

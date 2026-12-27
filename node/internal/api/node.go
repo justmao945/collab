@@ -52,6 +52,12 @@ type Node struct {
 	started time.Time
 }
 
+// RecoverWorkers reconciles durable queued/running Workers before the listener
+// starts accepting requests. Callers run store.PlanWorkerRecovery first.
+func (s *Node) RecoverWorkers() error {
+	return s.supervisor.Recover()
+}
+
 // New constructs the node and registers the store event sink.
 func New(runtime Runtime, st *store.Store, settings config.Settings) *Node {
 	streamer := runtime.Streamer
@@ -271,8 +277,9 @@ func (s *Node) authenticateDevice(r *http.Request) (model.Device, bool) {
 	return dev, true
 }
 
-// Shutdown stops all native Workers, disconnects sockets, and persists active
-// Workers as interrupted.
+// Shutdown disconnects sockets and gracefully stops native Workers, cancelling
+// in-flight provider/tool work while preserving durable resumable queued and
+// running state for startup recovery.
 func (s *Node) Shutdown() {
 	s.hub.CloseAll()
 	s.supervisor.Shutdown()

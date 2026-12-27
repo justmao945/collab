@@ -22,7 +22,7 @@ gofmt:
 # Run the fake-provider single-binary smoke, CLI/QR, local control socket,
 # restart, and pairing/CRUD tests.
 smoke: build
-	cd node && go test -count=1 ./cmd/collab-node -run 'Test(CLIUsageAndErrors|QRWithoutRunningNode|ServeAndQRProcessLifecycle|SingleBinarySmokeWithFakeProvider|SingleBinaryRestartReconcilesActiveWorkerWithoutReplay|TerminalPairingOutputPairAndDeviceCRUD)'
+	cd node && go test -count=1 ./cmd/collab-node -run 'Test(CLIUsageAndErrors|QRWithoutRunningNode|ServeAndQRProcessLifecycle|SingleBinarySmokeWithFakeProvider|SingleBinaryRestartResumesActiveWorkerWithoutToolReplay|TerminalPairingOutputPairAndDeviceCRUD)'
 
 clean:
 	rm -f $(BIN)

@@ -16,7 +16,7 @@ import (
 	"collab/node/internal/store"
 )
 
-func TestSingleBinaryRestartReconcilesActiveWorkerWithoutReplay(t *testing.T) {
+func TestSingleBinaryRestartResumesActiveWorkerWithoutToolReplay(t *testing.T) {
 	if testing.Short() {
 		t.Skip("binary restart test skipped in -short mode")
 	}
@@ -234,24 +234,26 @@ func TestSingleBinaryRestartReconcilesActiveWorkerWithoutReplay(t *testing.T) {
 		t.Fatalf("control socket after restart/in-place stale replacement = %v err=%v", info, err)
 	}
 
-	// Persistent device token and worker records survive; active worker is
-	// marked interrupted and never replayed.
+	// Persistent device token and worker records survive; the active worker
+	// resumes its same turn/provider request rather than being marked
+	// interrupted. Its persisted context prevents duplicate initial messages.
 	idleAfter := getWorker(idleID)
 	if idleAfter["status"] != "idle" || idleAfter["result"] != "Result for: normal idle task" {
 		t.Fatalf("idle worker lost across restart: %+v", idleAfter)
 	}
 	active := getWorker(activeID)
-	if active["status"] != "interrupted" || active["result"] != "" || !strings.Contains(fmt.Sprint(active["error"]), "node restarted") {
+	if active["status"] != "running" || active["result"] != "" || active["error"] != "" ||
+		active["brief"] != "WAIT_ABORT stuck turn" || active["turn"] != float64(1) {
 		t.Fatalf("active worker after restart = %+v\nlogs:\n%s", active, logs2.String())
 	}
 	time.Sleep(300 * time.Millisecond)
 	again := getWorker(activeID)
-	if again["status"] != "interrupted" || again["result"] != "" || again["brief"] != "WAIT_ABORT stuck turn" {
-		t.Fatalf("interrupted worker was unexpectedly replayed: %+v", again)
+	if again["status"] != "running" || again["turn"] != float64(1) || again["brief"] != "WAIT_ABORT stuck turn" {
+		t.Fatalf("resumed worker state changed unexpectedly: %+v", again)
 	}
 
-	// Pending abort idempotency recovered: a fresh retry returns the persisted
-	// terminal worker and completes idempotently.
+	// Pending abort idempotency recovered: a fresh retry cancels the resumed
+	// running worker and completes idempotently.
 	abortBody := map[string]any{"requestId": "pending-abort-after-crash"}
 	res = httpRequest(t, "POST", deviceBase+"/v1/workers/"+activeID+"/abort", abortBody, deviceHeaders)
 	if res.status != 200 {
@@ -259,7 +261,7 @@ func TestSingleBinaryRestartReconcilesActiveWorkerWithoutReplay(t *testing.T) {
 	}
 	abortRaw := string(res.body)
 	var abortResp map[string]any
-	if err := json.Unmarshal(res.body, &abortResp); err != nil || abortResp["id"] != activeID || abortResp["status"] != "interrupted" {
+	if err := json.Unmarshal(res.body, &abortResp); err != nil || abortResp["id"] != activeID || abortResp["status"] != "cancelled" {
 		t.Fatalf("abort retry response = %s err=%v", res.body, err)
 	}
 	res = httpRequest(t, "POST", deviceBase+"/v1/workers/"+activeID+"/abort", abortBody, deviceHeaders)

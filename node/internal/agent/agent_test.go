@@ -396,7 +396,7 @@ func TestContextOverflowRetriesOnceThenFailsVisibly(t *testing.T) {
 	}
 }
 
-func TestShutdownInterruptsActiveWorkerWithoutReplay(t *testing.T) {
+func TestShutdownPreservesResumableWorkerWithoutImmediateReplay(t *testing.T) {
 	started := make(chan struct{})
 	var calls int32
 	streamer := streamFunc(func(ctx context.Context, req provider.Request, onOutput func()) (provider.Result, error) {
@@ -414,18 +414,22 @@ func TestShutdownInterruptsActiveWorkerWithoutReplay(t *testing.T) {
 	}
 	env.sup.Shutdown()
 	rec, err := env.st.GetWorker(env.id)
-	if err != nil || rec.Status != "interrupted" || rec.Error != "node shutting down" || rec.Result != "" || rec.CurrentActivity != "" {
+	if err != nil || rec.Status != "running" || rec.Error != "" || rec.Result != "" || rec.Turn != 1 {
 		t.Fatalf("shutdown worker = %+v err=%v", rec.Worker, err)
+	}
+	wc, err := env.st.GetWorkerContext(env.id)
+	if err != nil || !wc.AwaitingModel || len(wc.Messages) != 2 || len(wc.ToolCalls) != 0 {
+		t.Fatalf("shutdown context = %+v err=%v", wc, err)
 	}
 	time.Sleep(50 * time.Millisecond)
 	if atomic.LoadInt32(&calls) != 1 {
 		t.Fatalf("shutdown replayed model request: calls=%d", calls)
 	}
-	// A fresh Supervisor created after restart does not auto-resume interrupted rows.
+	// A fresh Supervisor alone does not auto-recover; startup must Plan+Recover.
 	env.sup = NewSupervisor(env.st, streamer, func() config.Settings { return env.settings }, nil)
 	time.Sleep(50 * time.Millisecond)
 	if atomic.LoadInt32(&calls) != 1 {
-		t.Fatalf("new supervisor auto-replayed interrupted worker: calls=%d", calls)
+		t.Fatalf("new supervisor auto-replayed unrecovered worker: calls=%d", calls)
 	}
 }
 

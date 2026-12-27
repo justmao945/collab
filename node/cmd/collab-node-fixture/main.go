@@ -214,8 +214,8 @@ func run(readyFile, originHost, listenHost, projectRoot, dataDir, nodeName strin
 	if _, err := st.StartEpoch(); err != nil {
 		return fmt.Errorf("start event epoch: %w", err)
 	}
-	if _, err := st.ReconcileWorkers(time.Now()); err != nil {
-		return fmt.Errorf("reconcile workers: %w", err)
+	if _, err := st.PlanWorkerRecovery(time.Now()); err != nil {
+		return fmt.Errorf("plan worker recovery: %w", err)
 	}
 
 	node = api.New(api.Runtime{
@@ -223,6 +223,9 @@ func run(readyFile, originHost, listenHost, projectRoot, dataDir, nodeName strin
 		DeviceListen: listenAddr,
 		Streamer:     fakeprovider.New(),
 	}, st, settings)
+	if err := node.RecoverWorkers(); err != nil {
+		return fmt.Errorf("recover workers: %w", err)
+	}
 	httpServer = &http.Server{
 		Handler:           node,
 		ReadHeaderTimeout: 10 * time.Second,

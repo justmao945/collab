@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"collab/node/internal/model"
 )
@@ -102,63 +103,98 @@ func (s *Store) AcceptWorkerSteerIdempotent(requestID, workerID, message string)
 	return rec.Worker, response, nil
 }
 
-// ApplyWorkerSteers marks the accepted steers applied and appends their events
-// in one transaction, returning rows in the requested order.
-func (s *Store) ApplyWorkerSteers(workerID string, requestIDs []string) ([]model.WorkerSteer, error) {
-	if len(requestIDs) == 0 {
-		return nil, nil
-	}
+// ApplyWorkerSteersWithContext atomically marks all pending steers applied in
+// acceptance order, appends their user messages to the durable context, and
+// emits worker.steer_applied events. It never applies to a non-running Worker.
+func (s *Store) ApplyWorkerSteersWithContext(workerID string) ([]model.WorkerSteer, []model.Event, []model.ContextMessage, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tx, err := s.db.Begin()
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	defer tx.Rollback()
-	steers := make([]model.WorkerSteer, 0, len(requestIDs))
-	events := make([]model.Event, 0, len(requestIDs))
-	for _, requestID := range requestIDs {
+	status, err := workerStatusTx(tx, workerID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if status != "running" {
+		return nil, nil, nil, ErrNotRunning
+	}
+	var awaiting int
+	err = tx.QueryRow(`SELECT awaiting_model FROM worker_contexts WHERE worker_id = ?`, workerID).Scan(&awaiting)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, nil, fmt.Errorf("%w: missing context header", ErrContextState)
+	}
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if awaiting != 0 {
+		return nil, nil, nil, fmt.Errorf("%w: steer apply while awaiting model", ErrContextState)
+	}
+	rows, err := tx.Query(`SELECT request_id, worker_id, message, accepted_at, applied_at FROM worker_steers
+		WHERE worker_id = ? AND applied_at = '' ORDER BY rowid ASC`, workerID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	pending := make([]model.WorkerSteer, 0)
+	for rows.Next() {
 		var st model.WorkerSteer
-		err := tx.QueryRow(`SELECT request_id, worker_id, message, accepted_at, applied_at FROM worker_steers WHERE request_id = ?`,
-			requestID).Scan(&st.RequestID, &st.WorkerID, &st.Message, &st.AcceptedAt, &st.AppliedAt)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, ErrNotFound
+		if err := rows.Scan(&st.RequestID, &st.WorkerID, &st.Message, &st.AcceptedAt, &st.AppliedAt); err != nil {
+			rows.Close()
+			return nil, nil, nil, err
 		}
+		pending = append(pending, st)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, nil, nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, nil, err
+	}
+	if len(pending) == 0 {
+		return nil, nil, nil, nil
+	}
+	now := nowUTC()
+	steers := make([]model.WorkerSteer, 0, len(pending))
+	events := make([]model.Event, 0, len(pending))
+	messages := make([]model.ContextMessage, 0, len(pending))
+	for _, st := range pending {
+		st.AppliedAt = now
+		if _, err := tx.Exec(`UPDATE worker_steers SET applied_at = ? WHERE request_id = ?`, now, st.RequestID); err != nil {
+			return nil, nil, nil, err
+		}
+		msg := model.ContextMessage{Role: "user", Content: st.Message}
+		if _, err := appendWorkerMessageTx(tx, workerID, msg, now); err != nil {
+			return nil, nil, nil, err
+		}
+		ev, err := s.appendEventTx(tx, "worker.steer_applied", workerID, map[string]string{
+			"requestId": st.RequestID, "message": st.Message,
+		})
 		if err != nil {
-			return nil, err
-		}
-		if st.WorkerID != workerID {
-			return nil, ErrNotFound
-		}
-		if st.AppliedAt == "" {
-			st.AppliedAt = nowUTC()
-			if _, err := tx.Exec(`UPDATE worker_steers SET applied_at = ? WHERE request_id = ?`, st.AppliedAt, requestID); err != nil {
-				return nil, err
-			}
-			ev, err := s.appendEventTx(tx, "worker.steer_applied", workerID, map[string]string{
-				"requestId": requestID, "message": st.Message,
-			})
-			if err != nil {
-				return nil, err
-			}
-			events = append(events, ev)
+			return nil, nil, nil, err
 		}
 		steers = append(steers, st)
+		messages = append(messages, msg)
+		events = append(events, ev)
+	}
+	if _, err := tx.Exec(`UPDATE worker_contexts SET updated_at = ? WHERE worker_id = ?`, now, workerID); err != nil {
+		return nil, nil, nil, err
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	for _, ev := range events {
 		s.emit(ev)
 	}
-	return steers, nil
+	return steers, events, messages, nil
 }
 
 // ListWorkerSteers returns steers for a worker in acceptance order.
 func (s *Store) ListWorkerSteers(workerID string) ([]model.WorkerSteer, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.db.Query("SELECT request_id, worker_id, message, accepted_at, applied_at FROM worker_steers WHERE worker_id = ? ORDER BY accepted_at ASC, rowid ASC", workerID)
+	rows, err := s.db.Query("SELECT request_id, worker_id, message, accepted_at, applied_at FROM worker_steers WHERE worker_id = ? ORDER BY rowid ASC", workerID)
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +214,7 @@ func (s *Store) ListWorkerSteers(workerID string) ([]model.WorkerSteer, error) {
 func (s *Store) ListPendingSteers(workerID string) ([]model.WorkerSteer, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.db.Query("SELECT request_id, worker_id, message, accepted_at, applied_at FROM worker_steers WHERE worker_id = ? AND applied_at = '' ORDER BY accepted_at ASC, rowid ASC", workerID)
+	rows, err := s.db.Query("SELECT request_id, worker_id, message, accepted_at, applied_at FROM worker_steers WHERE worker_id = ? AND applied_at = '' ORDER BY rowid ASC", workerID)
 	if err != nil {
 		return nil, err
 	}
