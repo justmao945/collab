@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -25,6 +26,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -62,7 +65,65 @@ internal fun ProviderUsageCard(
     } else {
         R.string.provider_usage_hint
     }
-    SectionTitle(stringResource(titleRes))
+    val statusText = providerUsageStatusText(state = state, emptyRes = emptyRes)
+    val refreshDescription = stringResource(R.string.provider_usage_refresh)
+    val refreshEnabled = state is ProviderUsageState.Ready || state is ProviderUsageState.Error
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 4.dp)
+            .testTag("provider_usage_header"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = stringResource(titleRes),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (!statusText.isNullOrBlank()) {
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        IconButton(
+            onClick = onRefresh,
+            enabled = refreshEnabled,
+            modifier = Modifier
+                .size(48.dp)
+                .testTag("provider_usage_refresh")
+                .semantics { contentDescription = refreshDescription },
+        ) {
+            if (state is ProviderUsageState.Loading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = null,
+                    tint = if (refreshEnabled) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                    },
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
     QuietCard(modifier = Modifier.testTag("provider_usage_${provider.id}")) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -86,44 +147,20 @@ internal fun ProviderUsageCard(
                     )
                 }
                 ProviderUsageState.Error -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
+                    TextButton(
+                        onClick = onRefresh,
+                        modifier = Modifier.testTag("provider_usage_retry"),
                     ) {
-                        TextButton(
-                            onClick = onRefresh,
-                            modifier = Modifier.testTag("provider_usage_retry"),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.provider_usage_error_retry),
-                                style = MaterialTheme.typography.bodySmall,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
+                        Text(
+                            text = stringResource(R.string.provider_usage_error_retry),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.error,
+                        )
                     }
                 }
                 is ProviderUsageState.Ready -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.End,
-                    ) {
-                        IconButton(
-                            onClick = onRefresh,
-                            modifier = Modifier
-                                .size(36.dp)
-                                .testTag("provider_usage_refresh"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = stringResource(R.string.provider_usage_refresh),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(19.dp),
-                            )
-                        }
-                    }
                     if (current.usage.limits.isEmpty()) {
                         Text(
                             text = stringResource(R.string.provider_usage_no_limits),
@@ -146,6 +183,36 @@ internal fun ProviderUsageCard(
                 lineHeight = 16.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
             )
+        }
+    }
+}
+
+@Composable
+private fun providerUsageStatusText(
+    state: ProviderUsageState,
+    emptyRes: Int,
+): String? = when (val current = state) {
+    ProviderUsageState.Loading -> stringResource(R.string.provider_usage_loading)
+    ProviderUsageState.NotConfigured -> stringResource(emptyRes)
+    ProviderUsageState.Error -> stringResource(R.string.provider_usage_error_status)
+    is ProviderUsageState.Ready -> {
+        val limits = current.usage.limits
+        if (limits.isEmpty()) {
+            null
+        } else {
+            val anyRateLimited = limits.any { it.rateLimited }
+            val anyReached = limits.any { it.percent >= 100.0 }
+            val nextReset = limits.firstNotNullOfOrNull { it.resetsAt?.takeIf(String::isNotBlank) }
+            listOfNotNull(
+                when {
+                    anyRateLimited -> stringResource(R.string.provider_usage_rate_limited)
+                    anyReached -> stringResource(R.string.provider_usage_limit_reached)
+                    else -> null
+                },
+                nextReset?.let {
+                    stringResource(R.string.provider_usage_reset, ProviderUsageFormat.resetTime(it))
+                } ?: stringResource(R.string.provider_usage_reset_unavailable),
+            ).joinToString(" · ")
         }
     }
 }

@@ -13,6 +13,7 @@
     <string name="provider_usage_loading">读取中…</string>
     <string name="provider_usage_empty">保存 API Key 后显示</string>
     <string name="provider_plan_usage_empty">保存套餐 API Key 后显示</string>
+    <string name="provider_usage_error_status">无法获取用量</string>
     <string name="provider_usage_error_retry">获取失败，点击重试</string>
     <string name="provider_usage_refresh">刷新用量</string>
     <string name="provider_usage_limit_rolling">5小时</string>

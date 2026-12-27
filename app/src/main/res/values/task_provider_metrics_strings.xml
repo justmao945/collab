@@ -13,6 +13,7 @@
     <string name="provider_usage_loading">Loading…</string>
     <string name="provider_usage_empty">Save an API key to see usage limits</string>
     <string name="provider_plan_usage_empty">Save a plan API key to see it</string>
+    <string name="provider_usage_error_status">Usage unavailable</string>
     <string name="provider_usage_error_retry">Could not load. Tap to retry</string>
     <string name="provider_usage_refresh">Refresh usage</string>
     <string name="provider_usage_limit_rolling">5 hours</string>

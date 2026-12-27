@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import app.collab.provider.ProviderCatalog
 import app.collab.provider.ProviderUsage
 import app.collab.provider.ProviderUsageLimit
@@ -112,6 +113,14 @@ class ProviderUsageUiTest {
         }
         assertEquals(ProviderCatalog.KIMI_CODE to "sk-first", gateway.providerUsageCalls[0])
         waitForText("25%")
+        waitForTag("provider_usage_header")
+        waitForText("Resets")
+        val minTouchPx = 48f *
+            InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
+        val refreshBounds = composeRule.onNodeWithTag("provider_usage_refresh")
+            .fetchSemanticsNode().boundsInRoot
+        assertEquals("refresh action width stays a compact 48dp target", minTouchPx, refreshBounds.width, 1.5f)
+        assertEquals("refresh action height stays a 48dp target", minTouchPx, refreshBounds.height, 1.5f)
 
         composeRule.onNodeWithTag("kimi_key_input").performTextReplacement("sk-second")
         composeRule.waitForIdle()
@@ -129,6 +138,7 @@ class ProviderUsageUiTest {
                 viewModel.uiState.value.providerUsage[ProviderCatalog.KIMI_CODE] ==
                 ProviderUsageState.Error
         }
+        waitForText("Usage unavailable")
         waitForText("Could not load. Tap to retry")
 
         gateway.providerUsageResponder = { _, key ->
