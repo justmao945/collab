@@ -2,6 +2,7 @@ package provider
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -100,24 +101,26 @@ func newCompletion(onOutput func(), now func() time.Time) *completion {
 
 func (c *completion) markOutput() {
 	at := c.now()
+	if c.firstOutputAt.IsZero() {
+		c.firstOutputAt = at
+	}
+	c.lastOutputAt = at
 	if !c.sawOutput {
 		c.sawOutput = true
 		if c.onOutput != nil {
 			c.onOutput()
 		}
 	}
-	if c.firstOutputAt.IsZero() {
-		c.firstOutputAt = at
-	}
-	c.lastOutputAt = at
 }
 
-func (c *completion) push(payload string) (done bool, err error) {
-	if strings.TrimSpace(payload) == "[DONE]" {
+var doneMarker = []byte("[DONE]")
+
+func (c *completion) push(payload []byte) (done bool, err error) {
+	if bytes.Equal(bytes.TrimSpace(payload), doneMarker) {
 		return true, nil
 	}
 	var chunk streamChunk
-	if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
+	if err := json.Unmarshal(payload, &chunk); err != nil {
 		return false, fmt.Errorf("malformed model stream chunk: %w", err)
 	}
 	if chunk.Error != nil {
@@ -254,17 +257,22 @@ type boundedReader struct {
 }
 
 func (r *boundedReader) Read(p []byte) (int, error) {
-	if r.remaining <= 0 {
+	if r.remaining < 0 {
 		return 0, errors.New("model stream exceeded the maximum byte limit")
+	}
+	if r.remaining == 0 {
+		var probe [1]byte
+		n, err := r.r.Read(probe[:])
+		if n > 0 {
+			return 0, errors.New("model stream exceeded the maximum byte limit")
+		}
+		return 0, err
 	}
 	if int64(len(p)) > r.remaining {
 		p = p[:r.remaining]
 	}
 	n, err := r.r.Read(p)
 	r.remaining -= int64(n)
-	if r.remaining <= 0 && err == nil {
-		return n, errors.New("model stream exceeded the maximum byte limit")
-	}
 	return n, err
 }
 
@@ -303,14 +311,14 @@ func parseSSEWithClock(r io.Reader, onOutput func(), now func() time.Time) (Resu
 	limited := &boundedReader{r: r, remaining: 32 << 20}
 	reader := bufio.NewReaderSize(limited, 32<<10)
 	comp := newCompletion(onOutput, now)
-	var data strings.Builder
+	var data []byte
 	dispatch := func() (bool, error) {
-		if data.Len() == 0 {
+		if len(data) == 0 {
 			return false, nil
 		}
-		payload := data.String()
-		data.Reset()
-		return comp.push(payload)
+		done, err := comp.push(data)
+		data = data[:0]
+		return done, err
 	}
 	for {
 		line, err := readSSELine(reader, maxEventLineBytes)
@@ -343,13 +351,13 @@ func parseSSEWithClock(r io.Reader, onOutput func(), now func() time.Time) (Resu
 			continue
 		}
 		value = strings.TrimPrefix(value, " ")
-		if data.Len()+len(value)+1 > maxEventBytes {
+		if len(data)+len(value)+1 > maxEventBytes {
 			return Result{}, errors.New("model stream event exceeded the maximum length")
 		}
-		if data.Len() > 0 {
-			data.WriteByte('\n')
+		if len(data) > 0 {
+			data = append(data, '\n')
 		}
-		data.WriteString(value)
+		data = append(data, value...)
 	}
 	// A stream may end cleanly without a trailing blank line.
 	if done, err := dispatch(); err != nil {

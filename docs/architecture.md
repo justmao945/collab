@@ -29,7 +29,7 @@ flowchart TD
 
 - Startup rejects legacy SQLite/credential artifacts, acquires `node.lock`, validates strict config/devices/tasks (active/queued Workers must match a configured project and frozen root), and fails closed on malformed committed records or cross-task duplicate `requestId`.
 - Task batches append with fsync; only a final unterminated torn append is trimmed. Diagnostic logs are one shared redacted JSONL file per UTC day, lazily rolled over, fixed-retention, non-authoritative, and never drive recovery/polling.
-- Recovery: queued starts; `awaiting_model` resumes the provider request (replay may duplicate billing); pending/read-only tools continue and done results reuse; running mutating/unknown tools interrupt without replay; terminals never revive; graceful shutdown preserves resumable state. See [`node-agent-loop.md`](node-agent-loop.md).
+- Recovery: queued starts; `awaiting_model` resumes the provider request (replay may duplicate billing); ordered read-only tool segments (max 4 concurrent) use atomic call-index-ordered checkpoints; pending/running reads may replay; running mutating/unknown tools interrupt without replay; terminals never revive, retain metadata/result but no context, and have no explicit resume API; graceful shutdown preserves resumable state. See [`node-agent-loop.md`](node-agent-loop.md).
 
 ## Android boundary
 
@@ -42,5 +42,5 @@ flowchart TD
 ## Trust limits
 
 - Trusted private LAN and same-user host only: plaintext HTTP with bearer tokens; provider keys are plaintext in `config.json` (`0600` in `0700` dataDir), never exposed through APIs/logs/QR, and excluded from bash child environments; backups are sensitive.
-- Go `os.Root` containment is name-resolution only (not inode isolation; no inter-Worker lock); bash is unsandboxed Node-user execution with host file/network access and detached descendants that may outlive abort/timeout. Project roots and `/v1/projects/read` are disjoint from `dataDir` and reject symlink escapes.
+- Go `os.Root` containment is name-resolution only (not inode isolation; concurrent read-only tool calls rely on documented `os.Root` goroutine safety and no inter-Worker lock); bash and edit/write remain sequential barriers and bash is unsandboxed Node-user execution with host file/network access and detached descendants that may outlive abort/timeout. Project roots and `/v1/projects/read` are disjoint from `dataDir` and reject symlink escapes.
 - Legacy SQLite/encrypted credential files are refused; a fresh dataDir, re-pair, and desktop reconfiguration are required. Android never receives or stores Node provider keys.

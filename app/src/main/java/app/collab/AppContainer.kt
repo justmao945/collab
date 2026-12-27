@@ -158,7 +158,7 @@ class AppContainer(private val app: Application) {
                 transactions = tx,
                 clock = clock,
             )
-            val contextStore = ContextStore(db.contextDao(), tx, clock)
+            val contextStore = ContextStore(db.contextDao(), tx, clock = clock)
             val todoStore = TodoStore(db.todoDao(), clock)
             val documentStore = DocumentStore(db.documentDao(), tx, clock)
             val cacheStore = NodeCacheStore(db, clock)

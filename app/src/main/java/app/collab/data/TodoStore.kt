@@ -16,11 +16,16 @@ class TodoStore(
 
     suspend fun get(id: String): TodoEntity? = dao.getById(id)
 
-    suspend fun add(text: String): TodoEntity {
+    suspend fun add(text: String): TodoEntity = add(text, UUID.randomUUID().toString())
+
+    /** Adds with a stable caller-owned id; a replay returns the existing item unchanged. */
+    suspend fun add(text: String, id: String): TodoEntity {
+        require(id.isNotBlank()) { "To-do id is required" }
+        dao.getById(id)?.let { return it }
         val clean = validateText(text)
         val now = clock()
         val todo = TodoEntity(
-            id = UUID.randomUUID().toString(),
+            id = id,
             text = clean,
             done = false,
             createdAt = now,

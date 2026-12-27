@@ -27,9 +27,16 @@ class ContextCorruptionException(message: String) : Exception(message)
 class ContextStore(
     private val dao: ContextDao,
     private val transactions: TransactionRunner,
+    private val decodeCheckpoint: (String) -> List<ModelMessage> = ::decodeContextCheckpoint,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val mutex = Mutex()
+
+    /**
+     * Non-null localIds known to belong to the current checkpoint. Guarded by [mutex].
+     * The event tail is intentionally not cached; its unique DB index remains the tail guard.
+     */
+    private var checkpointLocalIds: Set<String>? = null
 
     suspend fun load(): LoadedContext = mutex.withLock { loadLocked() }
 
@@ -57,13 +64,8 @@ class ContextStore(
      */
     suspend fun append(message: ModelMessage): Boolean = mutex.withLock {
         val localId = message.localId
-        if (localId != null) {
-            val checkpoint = dao.getCheckpoint()
-            if (checkpoint != null) {
-                val checkpointMessages = decodeMessages(checkpoint.messagesJson)
-                if (checkpointMessages.any { it.localId == localId }) return@withLock false
-            }
-        }
+        val knownCheckpointIds = cachedCheckpointLocalIdsLocked()
+        if (localId != null && localId in knownCheckpointIds) return@withLock false
         val rowId = dao.insertEvent(
             ContextEventEntity(
                 localId = localId,
@@ -84,13 +86,15 @@ class ContextStore(
     }
 
     suspend fun updatePromptTokens(tokens: Long) = mutex.withLock {
-        val checkpoint = dao.getCheckpoint() ?: ContextCheckpointEntity(updatedAt = clock())
+        val existing = dao.getCheckpoint()
+        val checkpoint = existing ?: ContextCheckpointEntity(updatedAt = clock())
         dao.putCheckpoint(
             checkpoint.copy(
                 lastPromptTokens = tokens.coerceAtLeast(0),
                 updatedAt = clock(),
             ),
         )
+        if (existing == null) checkpointLocalIds = emptySet()
     }
 
     suspend fun clear() = mutex.withLock {
@@ -106,11 +110,25 @@ class ContextStore(
             )
             dao.deleteAllEvents()
         }
+        checkpointLocalIds = emptySet()
+    }
+
+    private suspend fun cachedCheckpointLocalIdsLocked(): Set<String> {
+        checkpointLocalIds?.let { return it }
+        val checkpoint = dao.getCheckpoint()
+        val ids = checkpoint?.let { decodeCheckpoint(it.messagesJson) }
+            ?.mapNotNull { it.localId }
+            ?.toSet()
+            .orEmpty()
+        checkpointLocalIds = ids
+        return ids
     }
 
     private suspend fun loadLocked(): LoadedContext {
+        checkpointLocalIds = null
         val checkpoint = dao.getCheckpoint()
-        val checkpointMessages = checkpoint?.let { decodeMessages(it.messagesJson) }.orEmpty()
+        val checkpointMessages = checkpoint?.let { decodeCheckpoint(it.messagesJson) }.orEmpty()
+        checkpointLocalIds = checkpointMessages.mapNotNull { it.localId }.toSet()
         val events = dao.getEvents()
         val seen = checkpointMessages.mapNotNull { it.localId }.toMutableSet()
         val tail = mutableListOf<ModelMessage>()
@@ -160,31 +178,33 @@ class ContextStore(
             )
             dao.deleteAllEvents()
         }
+        checkpointLocalIds = messages.mapNotNull { it.localId }.toSet()
     }
+}
 
-    private fun decodeMessages(json: String): List<ModelMessage> {
-        val array = try {
-            ModelMessageCodec.StorageJson.parseToJsonElement(json)
+/** Decodes persisted checkpoint messages; malformed bytes surface a bounded corruption error. */
+internal fun decodeContextCheckpoint(json: String): List<ModelMessage> {
+    val array = try {
+        ModelMessageCodec.StorageJson.parseToJsonElement(json)
+    } catch (_: Exception) {
+        throw ContextCorruptionException(
+            "Director context checkpoint is malformed; local chat is preserved.",
+        )
+    }
+    val list = array as? kotlinx.serialization.json.JsonArray
+        ?: throw ContextCorruptionException(
+            "Director context checkpoint is malformed; local chat is preserved.",
+        )
+    return list.map { element ->
+        try {
+            ModelMessageCodec.StorageJson.decodeFromJsonElement(
+                ModelMessage.serializer(),
+                element,
+            )
         } catch (_: Exception) {
             throw ContextCorruptionException(
-                "Director context checkpoint is malformed; local chat is preserved.",
+                "Director context checkpoint contains an invalid message; local chat is preserved.",
             )
-        }
-        val list = array as? kotlinx.serialization.json.JsonArray
-            ?: throw ContextCorruptionException(
-                "Director context checkpoint is malformed; local chat is preserved.",
-            )
-        return list.map { element ->
-            try {
-                ModelMessageCodec.StorageJson.decodeFromJsonElement(
-                    ModelMessage.serializer(),
-                    element,
-                )
-            } catch (_: Exception) {
-                throw ContextCorruptionException(
-                    "Director context checkpoint contains an invalid message; local chat is preserved.",
-                )
-            }
         }
     }
 }

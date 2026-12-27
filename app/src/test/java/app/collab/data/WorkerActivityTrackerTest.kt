@@ -2,6 +2,10 @@ package app.collab.data
 
 import app.collab.model.PairedNode
 import app.collab.model.WorkerSummary
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -63,5 +67,32 @@ class WorkerActivityTrackerTest {
         tracker.setTrackedActiveWorkers(TrackedActiveWorkers("node-1", "device-1", setOf("w1")))
         tracker.setTrackedActiveWorkers(null)
         assertNull(tracker.value)
+    }
+
+    @Test
+    fun concurrentMutationTrackingPreservesBothActiveIds() = runBlocking {
+        val tracker = SlowReadTracker()
+        coroutineScope {
+            launch {
+                tracker.trackWorkerMutation(paired, WorkerSummary(id = "w1", status = "running"))
+            }
+            launch {
+                tracker.trackWorkerMutation(paired, WorkerSummary(id = "w2", status = "queued"))
+            }
+        }
+        assertEquals(setOf("w1", "w2"), tracker.value?.workerIds)
+    }
+
+    private class SlowReadTracker : WorkerActivityTracker {
+        var value: TrackedActiveWorkers? = null
+        override suspend fun getTrackedActiveWorkers(): TrackedActiveWorkers? {
+            val snapshot = value
+            delay(50)
+            return snapshot
+        }
+
+        override suspend fun setTrackedActiveWorkers(value: TrackedActiveWorkers?) {
+            this.value = value
+        }
     }
 }

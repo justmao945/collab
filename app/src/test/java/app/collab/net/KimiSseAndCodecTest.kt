@@ -214,4 +214,15 @@ class KimiSseAndCodecTest {
         assertEquals(7, completion.usage?.promptTokens)
         assertFalse(accumulator.done)
     }
+
+    @Test
+    fun nullErrorFieldIsIgnoredOnNormalStreamChunk() {
+        val accumulator = ChatSseAccumulator()
+        accumulator.consumeData(
+            """{"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"error":null}""",
+        )
+        val completion = accumulator.complete()
+        assertEquals("ok", completion.content)
+        assertEquals("stop", completion.finishReason)
+    }
 }

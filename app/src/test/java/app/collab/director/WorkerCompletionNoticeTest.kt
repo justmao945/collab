@@ -197,7 +197,7 @@ private class NoticeHarness {
         transactions = InlineTestRunner,
         clock = now,
     )
-    private val context = ContextStore(FakeContextStoreDao(), InlineTestRunner, now)
+    private val context = ContextStore(FakeContextStoreDao(), InlineTestRunner, clock = now)
     private val settings = SettingsStore(
         FakeSettingsDao(),
         SecretBox(JvmAesGcmCipher(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())),

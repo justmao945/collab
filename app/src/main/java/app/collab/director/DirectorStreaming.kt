@@ -5,12 +5,15 @@ import app.collab.model.AgentSettings
 import app.collab.model.ModelCompletion
 import app.collab.model.ToolSpec
 import app.collab.net.DirectorGateway
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 
 /** Runs one streaming provider round and coalesces visible answer deltas into DirectorState. */
@@ -50,12 +53,16 @@ internal suspend fun streamDirectorRound(
             onDelta = { delta -> buffer.append(delta) },
         )
     } finally {
-        flushJob.cancel()
-        val contentDelta = buffer.drain()
-        if (contentDelta.isNotEmpty()) {
-            text += contentDelta
-            state.update {
-                it.copy(streamingText = text, phase = DirectorPhase.RESPONDING)
+        // Stop and join the flush loop before the final drain. Otherwise a flush already past
+        // its delay could race with this final update on the shared text accumulator.
+        withContext(NonCancellable) {
+            flushJob.cancelAndJoin()
+            val contentDelta = buffer.drain()
+            if (contentDelta.isNotEmpty()) {
+                text += contentDelta
+                state.update {
+                    it.copy(streamingText = text, phase = DirectorPhase.RESPONDING)
+                }
             }
         }
     }

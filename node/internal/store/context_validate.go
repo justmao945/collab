@@ -17,7 +17,7 @@ func validateInitialWorkerMessages(messages []model.ContextMessage) error {
 }
 
 func validateCompletedContextHistory(messages []model.ContextMessage) error {
-	open := make(map[string]bool)
+	var open []string
 	for i, m := range messages {
 		switch m.Role {
 		case "system":
@@ -34,13 +34,13 @@ func validateCompletedContextHistory(messages []model.ContextMessage) error {
 					return fmt.Errorf("%w: malformed historical tool call", ErrContextState)
 				}
 				seen[call.ID] = true
-				open[call.ID] = true
+				open = append(open, call.ID)
 			}
 		case "tool":
-			if m.ToolCallID == "" || !open[m.ToolCallID] {
-				return fmt.Errorf("%w: tool result without matching call", ErrContextState)
+			if m.ToolCallID == "" || len(open) == 0 || m.ToolCallID != open[0] {
+				return fmt.Errorf("%w: tool result without matching call in call order", ErrContextState)
 			}
-			delete(open, m.ToolCallID)
+			open = open[1:]
 		case "user":
 			if len(open) > 0 {
 				return fmt.Errorf("%w: user before tool results", ErrContextState)
@@ -119,6 +119,7 @@ func ValidateWorkerContext(rec model.WorkerRecord, wc model.WorkerContext) error
 	}
 	byIndex := make(map[int]model.WorkerToolCall, len(msg.ToolCalls))
 	resultOrdinals := make(map[int]bool, len(msg.ToolCalls))
+	resultRows := make(map[int]int, len(msg.ToolCalls))
 	for _, row := range wc.ToolCalls {
 		if row.AssistantOrdinal != latest {
 			return fmt.Errorf("%w: ledger for non-latest assistant", ErrContextState)
@@ -150,6 +151,7 @@ func ValidateWorkerContext(rec model.WorkerRecord, wc model.WorkerContext) error
 				return fmt.Errorf("%w: duplicate tool result ordinal", ErrContextState)
 			}
 			resultOrdinals[row.ResultOrdinal] = true
+			resultRows[row.ResultOrdinal] = row.CallIndex
 		default:
 			return fmt.Errorf("%w: invalid ledger state", ErrContextState)
 		}
@@ -158,6 +160,7 @@ func ValidateWorkerContext(rec model.WorkerRecord, wc model.WorkerContext) error
 	if len(byIndex) != len(msg.ToolCalls) {
 		return fmt.Errorf("%w: active tool ledger is incomplete", ErrContextState)
 	}
+	expectedCall := 0
 	for i := latest + 1; i < len(wc.Messages); i++ {
 		message := wc.Messages[i]
 		switch message.Role {
@@ -165,6 +168,10 @@ func ValidateWorkerContext(rec model.WorkerRecord, wc model.WorkerContext) error
 			if !resultOrdinals[i] {
 				return fmt.Errorf("%w: tool result without done ledger row", ErrContextState)
 			}
+			if callIndex, ok := resultRows[i]; !ok || callIndex != expectedCall {
+				return fmt.Errorf("%w: tool results are not in call order", ErrContextState)
+			}
+			expectedCall++
 		case "user":
 			if len(resultOrdinals) != len(msg.ToolCalls) {
 				return fmt.Errorf("%w: steer applied before all tool results", ErrContextState)

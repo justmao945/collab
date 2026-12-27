@@ -9,6 +9,7 @@ import app.collab.data.WorkerSummaryStore
 import app.collab.data.trackWorkerMutation
 import app.collab.model.NodeAgentDetail
 import app.collab.model.PairedNode
+import app.collab.model.RemoteNodeCachePolicy
 import app.collab.model.WorkerSummary
 import app.collab.net.NodeConnection
 import app.collab.net.NodeGateway
@@ -71,7 +72,7 @@ class AppNodeSession(
         }
         val requestId = cache.requestIdForKey(key, "worker_steer")
         val worker = gateway.steerWorker(connection, workerId, requestId, clean)
-        return recordMutation(worker)
+        return recordMutation(worker, connection)
     }
 
     suspend fun abortWorker(workerId: String, intentKey: String?): WorkerSummary {
@@ -83,12 +84,16 @@ class AppNodeSession(
         }
         val requestId = cache.requestIdForKey(key, "worker_abort")
         val worker = gateway.abortWorker(connection, workerId, requestId)
-        return recordMutation(worker)
+        return recordMutation(worker, connection)
     }
 
-    private suspend fun recordMutation(worker: WorkerSummary): WorkerSummary {
+    private suspend fun recordMutation(worker: WorkerSummary, connection: NodeConnection): WorkerSummary {
+        val owner = cache.getPaired()
+        if (!RemoteNodeCachePolicy.ownsCache(owner, connection.nodeId, connection.deviceId)) {
+            throw ClientError("pairing_changed", "Agent Node pairing changed during the request.")
+        }
         val current = workers.mergeMutation(worker)
-        cache.trackWorkerMutation(cache.getPaired(), current)
+        cache.trackWorkerMutation(owner!!, current)
         chat.upsertWorkerCard(current)
         workers.requestCatchUpCallback?.invoke()
         return current

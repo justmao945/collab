@@ -1,8 +1,6 @@
 package agent
 
 import (
-	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -13,7 +11,6 @@ import (
 	"collab/node/internal/config"
 	"collab/node/internal/model"
 	"collab/node/internal/provider"
-	"collab/node/internal/redact"
 	"collab/node/internal/store"
 	"collab/node/internal/tools"
 )
@@ -184,6 +181,9 @@ func (a *workerRuntime) setupRuntime() (*workerSetup, error) {
 	if err != nil {
 		return nil, err
 	}
+	if a.sup.testRegistryHook != nil {
+		a.sup.testRegistryHook(registry)
+	}
 	return &workerSetup{
 		root:     root,
 		spec:     spec,
@@ -273,104 +273,6 @@ func latestAssistantIndex(messages []provider.Message) int {
 		}
 	}
 	return -1
-}
-
-func (a *workerRuntime) runToolBatch(setup *workerSetup, mc *modelContext, wc *model.WorkerContext, latestIdx int, latest provider.Message) error {
-	rowsByIndex := make(map[int]model.WorkerToolCall, len(wc.ToolCalls))
-	for _, row := range wc.ToolCalls {
-		if row.AssistantOrdinal != latestIdx || row.CallIndex < 0 || row.CallIndex >= len(latest.ToolCalls) {
-			return interrupted(model.WorkerContextInconsistentError)
-		}
-		if _, dup := rowsByIndex[row.CallIndex]; dup {
-			return interrupted(model.WorkerContextInconsistentError)
-		}
-		call := latest.ToolCalls[row.CallIndex]
-		if row.CallID != call.ID || row.ToolName != call.Function.Name {
-			return interrupted(model.WorkerContextInconsistentError)
-		}
-		rowsByIndex[row.CallIndex] = row
-	}
-	if len(rowsByIndex) != len(latest.ToolCalls) {
-		return interrupted(model.WorkerContextInconsistentError)
-	}
-	rows := make([]model.WorkerToolCall, len(latest.ToolCalls))
-	for i, call := range latest.ToolCalls {
-		row, ok := rowsByIndex[i]
-		if !ok {
-			return interrupted(model.WorkerContextInconsistentError)
-		}
-		rows[i] = row
-		if row.State == model.ToolCallDone {
-			if row.ResultOrdinal < 0 || row.ResultOrdinal >= len(mc.Messages) {
-				return interrupted(model.WorkerContextInconsistentError)
-			}
-			result := mc.Messages[row.ResultOrdinal]
-			if result.Role != "tool" || result.ToolCallID != call.ID {
-				return interrupted(model.WorkerContextInconsistentError)
-			}
-			continue
-		}
-		switch row.State {
-		case model.ToolCallUnknown:
-			return interrupted(model.UnknownToolError(row.ToolName))
-		case model.ToolCallRunning:
-			if !model.IsReadOnlyTool(row.ToolName) {
-				return interrupted(model.UnknownToolError(row.ToolName))
-			}
-		case model.ToolCallPending:
-		default:
-			return interrupted(model.WorkerContextInconsistentError)
-		}
-		if err := a.checkStop(); err != nil {
-			return err
-		}
-		raw, err := normalizeToolArguments(call.Function.Arguments)
-		if err != nil {
-			return fmt.Errorf("tool call %q (%s) %w", call.ID, call.Function.Name, err)
-		}
-		if a.testCrash("before_tool_start") {
-			return errSimulatedCrash
-		}
-		if err := a.markToolRunning(row.AssistantOrdinal, row.CallIndex); err != nil {
-			return err
-		}
-		row.State = model.ToolCallRunning
-		rows[i] = row
-		if a.testCrash("tool_start_recorded") {
-			return errSimulatedCrash
-		}
-		outcome := setup.registry.Run(a.ctx, call.Function.Name, json.RawMessage(raw))
-		if err := a.checkStop(); err != nil {
-			return err
-		}
-		if a.ctx.Err() != nil {
-			return errStopped
-		}
-		if a.testCrash("before_tool_commit") {
-			return errSimulatedCrash
-		}
-		resultMsg := model.ContextMessage{Role: "tool", ToolCallID: call.ID, Content: outcome.Content}
-		resultOrdinal, err := a.commitToolResult(row.AssistantOrdinal, row.CallIndex, resultMsg, outcome.ChangedPaths, outcome.TestEvidence)
-		if err != nil {
-			if errors.Is(err, errStopped) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || a.ctx.Err() != nil {
-				return err
-			}
-			if !model.IsReadOnlyTool(call.Function.Name) {
-				a.log("error", "persist "+call.Function.Name+" tool result: "+redact.Error(err))
-				return interrupted(model.UnknownToolError(call.Function.Name))
-			}
-			return err
-		}
-		mc.addToolResult(call.ID, call.Function.Name, outcome.Content)
-		row.State = model.ToolCallDone
-		row.ResultOrdinal = resultOrdinal
-		rows[i] = row
-		if a.testCrash("tool_committed") {
-			return errSimulatedCrash
-		}
-	}
-	wc.ToolCalls = rows
-	return nil
 }
 
 // boundary applies pending steers atomically before either starting the next

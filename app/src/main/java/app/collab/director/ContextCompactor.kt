@@ -22,6 +22,10 @@ data class CompactionResult(
  * 4. The recent suffix is always kept intact.
  */
 object ContextCompactor {
+    /**
+     * Remote read-only results that may be shaken during compaction. This is not a concurrency
+     * allowlist: some of these tools still mutate local caches, cards, or active tracking.
+     */
     val READ_ONLY_TOOL_NAMES: Set<String> = setOf(
         "web_search",
         "fetch",
@@ -191,14 +195,16 @@ object ContextCompactor {
         }
         val lines = mutableListOf<String>()
         var omitted = 0
+        var projectedChars = builder.length
         for (group in oldGroups) {
             for (message in group.messages) {
                 val line = digestLine(message)
-                val projected = builder.length + 1 + lines.sumOf { it.length + 1 } + line.length + 1
+                val projected = projectedChars + 1 + line.length
                 if (projected > MAX_DIGEST_CHARS) {
                     omitted++
                 } else {
                     lines += line
+                    projectedChars = projected
                 }
             }
         }

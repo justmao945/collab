@@ -52,9 +52,9 @@ interface NodeDataStore : WorkerActivityTracker {
 
     suspend fun requestIdForKey(key: String, kind: String): String
 
-    suspend fun replaceProjects(projects: List<ProjectInfo>)
+    suspend fun replaceProjectsOwnedBy(identity: NodeIdentity, projects: List<ProjectInfo>): Boolean
 
-    suspend fun replaceAgents(agents: List<NodeAgent>)
+    suspend fun replaceAgentsOwnedBy(identity: NodeIdentity, agents: List<NodeAgent>): Boolean
 }
 
 /** Persistent requestId store keyed by operation; inserted before the network mutation. */
@@ -117,14 +117,41 @@ class NodeCacheStore(
     fun observeAgents(): Flow<List<NodeAgent>> =
         observePairedCache(profileDao.observeAll().map { rows -> rows.map { it.toModel() } })
 
-    override suspend fun getTrackedActiveWorkers(): TrackedActiveWorkers? {
+    override suspend fun getTrackedActiveWorkers(): TrackedActiveWorkers? = readTrackedActive()
+
+    override suspend fun setTrackedActiveWorkers(value: TrackedActiveWorkers?) {
+        writeTrackedActive(value)
+    }
+
+    override suspend fun updateTrackedActiveWorkers(
+        paired: PairedNode,
+        transform: (Set<String>) -> Set<String>,
+    ): TrackedActiveWorkers? = db.withTransaction {
+        if (!RemoteNodeCachePolicy.ownsCache(getPaired(), paired.nodeId, paired.deviceId)) {
+            return@withTransaction null
+        }
+        val identity = RemoteNodeCachePolicy.identity(paired)
+        val existing = readTrackedActive()
+            ?.takeIf { it.nodeId == identity.nodeId && it.deviceId == identity.deviceId }
+            ?.workerIds
+            .orEmpty()
+        val next = TrackedActiveWorkers(
+            nodeId = identity.nodeId,
+            deviceId = identity.deviceId,
+            workerIds = transform(existing),
+        )
+        writeTrackedActive(next)
+        next
+    }
+
+    private suspend fun readTrackedActive(): TrackedActiveWorkers? {
         val raw = settingsDao.get(KEY_TRACKED_ACTIVE_WORKERS) ?: return null
         return runCatching {
             NodeJson.decodeFromString(TrackedActiveWorkers.serializer(), raw)
         }.getOrNull()
     }
 
-    override suspend fun setTrackedActiveWorkers(value: TrackedActiveWorkers?) {
+    private suspend fun writeTrackedActive(value: TrackedActiveWorkers?) {
         if (value == null) {
             settingsDao.delete(KEY_TRACKED_ACTIVE_WORKERS)
         } else {
@@ -205,7 +232,35 @@ class NodeCacheStore(
         syncStateDao.deleteAll()
     }
 
-    override suspend fun replaceProjects(projects: List<ProjectInfo>) {
+    override suspend fun replaceProjectsOwnedBy(
+        identity: NodeIdentity,
+        projects: List<ProjectInfo>,
+    ): Boolean = db.withTransaction {
+        if (!owns(identity)) return@withTransaction false
+        replaceProjectsLocked(projects)
+        true
+    }
+
+    override suspend fun replaceAgentsOwnedBy(
+        identity: NodeIdentity,
+        agents: List<NodeAgent>,
+    ): Boolean = db.withTransaction {
+        if (!owns(identity)) return@withTransaction false
+        replaceAgentsLocked(agents)
+        true
+    }
+
+    /** Low-level atomic replacement for callers that already checked pairing ownership. */
+    suspend fun replaceProjects(projects: List<ProjectInfo>) {
+        db.withTransaction { replaceProjectsLocked(projects) }
+    }
+
+    /** Low-level atomic replacement for callers that already checked pairing ownership. */
+    suspend fun replaceAgents(agents: List<NodeAgent>) {
+        db.withTransaction { replaceAgentsLocked(agents) }
+    }
+
+    private suspend fun replaceProjectsLocked(projects: List<ProjectInfo>) {
         val now = clock()
         projectDao.deleteAll()
         projectDao.upsertAll(
@@ -215,7 +270,7 @@ class NodeCacheStore(
         )
     }
 
-    override suspend fun replaceAgents(agents: List<NodeAgent>) {
+    private suspend fun replaceAgentsLocked(agents: List<NodeAgent>) {
         val now = clock()
         profileDao.deleteAll()
         profileDao.upsertAll(agents.filter { it.id.isNotBlank() }.map { it.toEntity(now) })
@@ -239,10 +294,10 @@ class NodeCacheStore(
         // Polling must not rewrite identical read-only rows or emit needless Room invalidations.
         val currentProjects = projectDao.getAll().map { it.id to it.name }
         val nextProjects = projects.filter { it.id.isNotBlank() }.map { it.id to it.name }
-        if (currentProjects != nextProjects) replaceProjects(projects)
+        if (currentProjects != nextProjects) replaceProjectsLocked(projects)
         val currentAgents = profileDao.getAll().map { it.toModel().copy(modelId = "") }
         val nextAgents = agents.filter { it.id.isNotBlank() }.map { it.copy(modelId = "") }
-        if (currentAgents != nextAgents) replaceAgents(agents)
+        if (currentAgents != nextAgents) replaceAgentsLocked(agents)
         true
     }
 

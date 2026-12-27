@@ -18,7 +18,10 @@ import kotlinx.coroutines.flow.map
 class WorkerSummaryStore {
     private val lock = Any()
     private val _workers = MutableStateFlow<List<WorkerSummary>>(emptyList())
+    private var localMutationVersion = 0L
     val workers: StateFlow<List<WorkerSummary>> = _workers.asStateFlow()
+    /** Monotonic version for local writes, so a poll cannot publish an older snapshot over them. */
+    val mutationVersion: Long get() = synchronized(lock) { localMutationVersion }
     val activeCount: Flow<Int> = _workers
         .map { list -> list.count { it.status in ACTIVE_WORKER_STATUSES } }
         .distinctUntilChanged()
@@ -32,12 +35,30 @@ class WorkerSummaryStore {
     fun get(id: String): WorkerSummary? = _workers.value.firstOrNull { it.id == id }
 
     fun clear() {
-        synchronized(lock) { _workers.value = emptyList() }
+        synchronized(lock) {
+            _workers.value = emptyList()
+            localMutationVersion++
+        }
     }
 
     fun replaceAuthoritative(workers: List<WorkerSummary>) {
-        synchronized(lock) { _workers.value = workers }
+        synchronized(lock) {
+            _workers.value = workers
+            localMutationVersion++
+        }
     }
+
+    /**
+     * Publishes an authoritative snapshot only if no local write happened after its version was
+     * observed. A stale poll returns false instead of overwriting newer mutation/detail state.
+     */
+    fun replaceAuthoritativeIfUnchanged(workers: List<WorkerSummary>, expectedVersion: Long): Boolean =
+        synchronized(lock) {
+            if (localMutationVersion != expectedVersion) return false
+            _workers.value = workers
+            localMutationVersion++
+            true
+        }
 
     /** Detail refresh updates an existing row in place; a new id appends in creation order. */
     fun upsertDetail(worker: WorkerSummary) {
@@ -49,6 +70,7 @@ class WorkerSummaryStore {
             } else {
                 current + worker
             }
+            localMutationVersion++
         }
     }
 
@@ -62,6 +84,7 @@ class WorkerSummaryStore {
             val index = list.indexOfFirst { it.id == worker.id }
             if (index < 0) {
                 _workers.value = list + worker
+                localMutationVersion++
                 return worker
             }
             val existing = list[index]
@@ -69,6 +92,7 @@ class WorkerSummaryStore {
             if (merged != existing) {
                 _workers.value = list.toMutableList().also { it[index] = merged }
             }
+            localMutationVersion++
             return merged
         }
     }
@@ -90,6 +114,7 @@ class WorkerSummaryStore {
                 current = existing
                 shouldCatchUp = existing != worker
             }
+            localMutationVersion++
         }
         if (shouldCatchUp) requestCatchUpCallback?.invoke()
         return current

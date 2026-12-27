@@ -5,6 +5,8 @@ import app.collab.data.NodeDataStore
 import app.collab.data.WorkerSummaryStore
 import app.collab.data.trackWorkerMutation
 import app.collab.model.ACTIVE_WORKER_STATUSES
+import app.collab.model.PairedNode
+import app.collab.model.RemoteNodeCachePolicy
 import app.collab.model.TERMINAL_WORKER_STATUSES
 import app.collab.model.WorkerSummary
 import app.collab.net.NodeConnection
@@ -66,6 +68,7 @@ internal suspend fun executeTaskWaitTool(
     val missing = ordered.filter { it !in summaries }
     val hasActive = summaries.values.any { it.status !in TERMINAL_WORKER_STATUSES }
     val nodeConnection = if (missing.isNotEmpty() || hasActive) openConnection() else null
+    if (nodeConnection != null) ensureStillOwned(cache, nodeConnection)
 
     val trackedActive = HashSet<String>()
     val httpSlots = Semaphore(TASK_WAIT_MAX_IN_FLIGHT_HTTP)
@@ -75,8 +78,9 @@ internal suspend fun executeTaskWaitTool(
                 async { id to fetchRequestedWorker(gateway, nodeConnection, id, httpSlots) }
             }.awaitAll()
         }
+        ensureStillOwned(cache, nodeConnection)
         for ((id, worker) in fetched) {
-            summaries[id] = applyDirectWorker(worker, workers, cache, chat, trackedActive)
+            summaries[id] = applyDirectWorker(worker, nodeConnection, workers, cache, chat, trackedActive)
         }
     }
 
@@ -88,18 +92,28 @@ internal suspend fun executeTaskWaitTool(
                 }
                 if (activeIds.isEmpty()) return@withTimeoutOrNull
                 delay(pollIntervalMs)
+                ensureStillOwned(cache, nodeConnection)
                 val results = coroutineScope {
                     activeIds.map { id ->
                         async { id to fetchForPoll(gateway, nodeConnection, id, httpSlots) }
                     }.awaitAll()
                 }
+                ensureStillOwned(cache, nodeConnection)
                 for ((id, result) in results) {
                     result.getOrNull()?.let { worker ->
-                        summaries[id] = applyDirectWorker(worker, workers, cache, chat, trackedActive)
+                        summaries[id] = applyDirectWorker(
+                            worker,
+                            nodeConnection,
+                            workers,
+                            cache,
+                            chat,
+                            trackedActive,
+                        )
                     }
                 }
             }
         }
+        ensureStillOwned(cache, nodeConnection)
     }
     return taskWaitJson(ordered.map { summaries.getValue(it) })
 }
@@ -138,11 +152,13 @@ private suspend fun fetchForPoll(
 
 private suspend fun applyDirectWorker(
     worker: WorkerSummary,
+    connection: NodeConnection,
     workers: WorkerSummaryStore,
     cache: NodeDataStore,
     chat: ChatStore,
     trackedActive: MutableSet<String>,
 ): WorkerSummary {
+    val owner = ownedPaired(cache, connection)
     val existing = workers.get(worker.id)
     val current = if (existing == null) {
         workers.mergeMutation(worker)
@@ -150,10 +166,22 @@ private suspend fun applyDirectWorker(
         workers.mergeObserved(worker)
     }
     if (current.status in ACTIVE_WORKER_STATUSES && trackedActive.add(current.id)) {
-        cache.trackWorkerMutation(cache.getPaired(), current)
+        cache.trackWorkerMutation(owner, current)
     }
     chat.upsertWorkerCard(current)
     return current
+}
+
+private suspend fun ensureStillOwned(cache: NodeDataStore, connection: NodeConnection) {
+    ownedPaired(cache, connection)
+}
+
+private suspend fun ownedPaired(cache: NodeDataStore, connection: NodeConnection): PairedNode {
+    val paired = cache.getPaired()
+    if (!RemoteNodeCachePolicy.ownsCache(paired, connection.nodeId, connection.deviceId)) {
+        throw NodeException(0, "pairing_changed", "Agent Node pairing changed during task_wait.")
+    }
+    return paired!!
 }
 
 private fun taskWaitJson(summaries: List<WorkerSummary>): String = buildJsonObject {

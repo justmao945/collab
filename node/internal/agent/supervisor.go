@@ -12,6 +12,7 @@ import (
 	"collab/node/internal/model"
 	"collab/node/internal/provider"
 	"collab/node/internal/store"
+	"collab/node/internal/tools"
 )
 
 // ErrNotRunning means the Worker is not currently accepting steer commands.
@@ -37,6 +38,11 @@ type Supervisor struct {
 	// testCommitResultError is a test-only fault injector for a tool-result
 	// commit failure after the tool has already executed.
 	testCommitResultError func() error
+	// testToolHook is a test-only observer invoked around each actual tool run
+	// with phase "start" and "done". It must remain bounded and concurrency-safe.
+	testToolHook func(ctx context.Context, phase, callID, toolName string)
+	// testRegistryHook is a test-only seam applied to each Worker's tool registry.
+	testRegistryHook func(*tools.Registry)
 }
 
 // NewSupervisor constructs the native runtime supervisor.

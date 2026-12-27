@@ -1,7 +1,6 @@
 package app.collab.net
 
 import app.collab.data.NodeSyncCache
-import app.collab.data.TrackedActiveWorkers
 import app.collab.data.WorkerActivityTracker
 import app.collab.data.WorkerSummaryStore
 import app.collab.model.ACTIVE_WORKER_STATUSES
@@ -140,11 +139,10 @@ class NodeSyncController(
                     // ChatStore's trigger key dedupes a retry after a partially completed wake.
                     onWorkerTerminal(detail)
                 }
-                val next = tracked.toMutableSet()
-                if (detail.status in ACTIVE_WORKER_STATUSES) next.add(workerId) else next.remove(workerId)
-                activityTracker.setTrackedActiveWorkers(
-                    TrackedActiveWorkers(identity.nodeId, identity.deviceId, next),
-                )
+                val active = detail.status in ACTIVE_WORKER_STATUSES
+                activityTracker.updateTrackedActiveWorkers(paired) { current ->
+                    if (active) current + workerId else current - workerId
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -193,6 +191,7 @@ class NodeSyncController(
             _nodeInfo.value = info
             val projects = gateway.getProjects(connection)
             val agents = gateway.getAgents(connection)
+            val workerMutationVersion = workers.mutationVersion
             var list = fetchAllWorkers(connection)
             val watched = watchedWorkerId.value
             if (!watched.isNullOrBlank() && list.any { it.id == watched }) {
@@ -217,7 +216,20 @@ class NodeSyncController(
                 .map { it.id }
                 .toSet()
             val activeBefore = trackedActive + inMemoryActive
-            workers.replaceAuthoritative(list)
+            if (!workers.replaceAuthoritativeIfUnchanged(list, workerMutationVersion)) {
+                // A Director/UI mutation or direct task_wait observation landed while this poll
+                // was in flight. Keep that newer local state and let the next poll/catch-up
+                // reconcile the worker list and active tracking.
+                _status.update {
+                    it.copy(
+                        syncing = false,
+                        connected = true,
+                        lastSyncedAt = clock(),
+                        lastError = null,
+                    )
+                }
+                return
+            }
             val byId = list.associateBy { it.id }
             for (workerId in activeBefore) {
                 val worker = byId[workerId] ?: continue
@@ -230,9 +242,12 @@ class NodeSyncController(
                 .filter { it.status in ACTIVE_WORKER_STATUSES }
                 .map { it.id }
                 .toSet()
-            activityTracker.setTrackedActiveWorkers(
-                TrackedActiveWorkers(identity.nodeId, identity.deviceId, nextActive),
-            )
+            activityTracker.updateTrackedActiveWorkers(target) { current ->
+                // Preserve ids added by a concurrent Director/UI mutation during this poll while
+                // retiring ids observed terminal by the fetched snapshot.
+                val addedConcurrently = current - trackedActive
+                nextActive + addedConcurrently
+            }
             _status.update {
                 it.copy(syncing = false, connected = true, lastSyncedAt = clock(), lastError = null)
             }

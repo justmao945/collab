@@ -24,10 +24,12 @@ import app.collab.db.TodoDao
 import app.collab.db.TodoEntity
 import app.collab.db.TransactionRunner
 import app.collab.model.NodeAgent
+import app.collab.model.NodeIdentity
 import app.collab.model.NodeInfo
 import app.collab.model.NodeProvider
 import app.collab.model.PairedNode
 import app.collab.model.ProjectInfo
+import app.collab.model.RemoteNodeCachePolicy
 import app.collab.model.WorkerCreateRequest
 import app.collab.model.WorkerSummary
 import app.collab.net.NodeConnection
@@ -232,13 +234,23 @@ class FakeNodeDataStore(
         requestKeys += key to kind
         return idempotency.requestIdForKey(key, kind)
     }
-    override suspend fun replaceProjects(projects: List<ProjectInfo>) {
+    override suspend fun replaceProjectsOwnedBy(
+        identity: NodeIdentity,
+        projects: List<ProjectInfo>,
+    ): Boolean {
+        if (!RemoteNodeCachePolicy.ownsCache(paired, identity.nodeId, identity.deviceId)) return false
         this.projects.clear()
         this.projects += projects
+        return true
     }
-    override suspend fun replaceAgents(agents: List<NodeAgent>) {
+    override suspend fun replaceAgentsOwnedBy(
+        identity: NodeIdentity,
+        agents: List<NodeAgent>,
+    ): Boolean {
+        if (!RemoteNodeCachePolicy.ownsCache(paired, identity.nodeId, identity.deviceId)) return false
         this.agents.clear()
         this.agents += agents
+        return true
     }
 }
 
@@ -253,11 +265,14 @@ class FakeNodeGateway : NodeGateway {
     var getNodeHandler: (NodeConnection) -> NodeInfo = { nodeInfo }
     var projects: List<ProjectInfo> = emptyList()
     var agents: List<NodeAgent> = emptyList()
+    var getProjectsHandler: (suspend () -> List<ProjectInfo>)? = null
+    var getAgentsHandler: (suspend () -> List<NodeAgent>)? = null
     var agentDetails: Map<String, NodeAgentDetail> = emptyMap()
     var providers: List<NodeProvider> = emptyList()
     var workers: List<WorkerSummary> = emptyList()
     var getWorkerHandler: (suspend (String) -> WorkerSummary?)? = null
     var workerPages: List<WorkerPage>? = null
+    var getWorkersHandler: (suspend (Boolean, String?, Int) -> WorkerPage)? = null
     var readProjectResult: JsonObject = JsonObject(emptyMap())
     var pairHandler: (app.collab.net.QrPayload, String) -> NodeConnection = { qr, deviceName ->
         NodeConnection(
@@ -304,12 +319,12 @@ class FakeNodeGateway : NodeGateway {
 
     override suspend fun getProjects(connection: NodeConnection): List<ProjectInfo> {
         calls += "getProjects"
-        return projects
+        return getProjectsHandler?.invoke() ?: projects
     }
 
     override suspend fun getAgents(connection: NodeConnection): List<NodeAgent> {
         calls += "getAgents"
-        return agents
+        return getAgentsHandler?.invoke() ?: agents
     }
 
     override suspend fun getAgent(connection: NodeConnection, id: String): NodeAgentDetail {
@@ -341,6 +356,7 @@ class FakeNodeGateway : NodeGateway {
         limit: Int,
     ): WorkerPage {
         calls += "getWorkers:$activeOnly:$after:$limit"
+        getWorkersHandler?.let { handler -> return handler(activeOnly, after, limit) }
         val pages = workerPages
         if (pages != null) {
             val index = after?.toIntOrNull() ?: 0

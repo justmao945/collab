@@ -336,4 +336,50 @@ class NodeSyncControllerTest {
         assertNull(controller.nodeInfo.value)
         assertFalse(controller.status.value.connected)
     }
+
+    @Test
+    fun concurrentLocalWorkerMutationPreventsStalePollSnapshotFromPublishing() = runTest {
+        val gateway = FakeNodeGateway()
+        val cache = FakeSyncCache(paired)
+        val store = WorkerSummaryStore()
+        var fetches = 0
+        gateway.getWorkersHandler = { _, _, _ ->
+            fetches++
+            if (fetches == 1) {
+                // Simulate a Director/UI mutation completing while the poll's list request is
+                // in flight, after the poll observed its starting version.
+                store.mergeMutation(worker("w-new", "running", updatedAt = 2000))
+                WorkerPage(listOf(worker("w-old", "idle", updatedAt = 1000)), "")
+            } else {
+                WorkerPage(
+                    listOf(
+                        worker("w-old", "idle", updatedAt = 1000),
+                        worker("w-new", "running", updatedAt = 2000),
+                    ),
+                    "",
+                )
+            }
+        }
+        val controller = NodeSyncController(
+            scope = backgroundScope,
+            cache = cache,
+            activityTracker = tracker,
+            workers = store,
+            gateway = gateway,
+            foreground = MutableStateFlow(false),
+            onWorkerTerminal = {},
+            activePollMs = 100L,
+            idlePollMs = 1_000L,
+        )
+
+        assertTrue(controller.refreshNow().isSuccess)
+        assertEquals(listOf("w-new"), store.snapshot().map { it.id })
+        assertNull("stale poll must not overwrite newer active tracking", tracker.tracked)
+        assertTrue(controller.status.value.connected)
+        assertNull(controller.status.value.lastError)
+
+        assertTrue(controller.refreshNow().isSuccess)
+        assertEquals(listOf("w-old", "w-new"), store.snapshot().map { it.id })
+        assertEquals(setOf("w-new"), tracker.tracked?.workerIds)
+    }
 }

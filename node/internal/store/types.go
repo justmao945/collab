@@ -49,15 +49,16 @@ type pendingRequest struct {
 }
 
 type taskState struct {
-	rec         model.WorkerRecord
-	context     *model.WorkerContext
-	diagnostics []model.WorkerToolCall
-	steers      []model.WorkerSteer
-	idempotency []taskIdempotency
-	seq         int64
-	batches     int
-	fileSize    int64
-	path        string
+	rec          model.WorkerRecord
+	context      *model.WorkerContext
+	contextBytes int // validated sum of marshaled context message sizes
+	diagnostics  []model.WorkerToolCall
+	steers       []model.WorkerSteer
+	idempotency  []taskIdempotency
+	seq          int64
+	batches      int
+	fileSize     int64
+	path         string
 }
 
 // Store is the sole owner of Node runtime files. All mutations serialize
@@ -133,15 +134,16 @@ func copyTaskState(in *taskState) *taskState {
 		return nil
 	}
 	out := &taskState{
-		rec:         copyWorkerRecord(in.rec),
-		context:     copyContext(in.context),
-		diagnostics: append([]model.WorkerToolCall{}, in.diagnostics...),
-		steers:      append([]model.WorkerSteer{}, in.steers...),
-		idempotency: append([]taskIdempotency{}, in.idempotency...),
-		seq:         in.seq,
-		batches:     in.batches,
-		fileSize:    in.fileSize,
-		path:        in.path,
+		rec:          copyWorkerRecord(in.rec),
+		context:      copyContext(in.context),
+		contextBytes: in.contextBytes,
+		diagnostics:  append([]model.WorkerToolCall{}, in.diagnostics...),
+		steers:       append([]model.WorkerSteer{}, in.steers...),
+		idempotency:  append([]taskIdempotency{}, in.idempotency...),
+		seq:          in.seq,
+		batches:      in.batches,
+		fileSize:     in.fileSize,
+		path:         in.path,
 	}
 	return out
 }

@@ -145,6 +145,39 @@ func (a *workerRuntime) commitAssistantResult(result provider.Result) (int, erro
 	return ordinal, nil
 }
 
+func (a *workerRuntime) markReadToolCallsRunning(assistantOrdinal int, callIndexes []int) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.finalized || a.aborting || a.shuttingDown || a.rec.Status != "running" {
+		return errStopped
+	}
+	rec, err := a.sup.st.MarkReadToolCallsRunning(a.id, assistantOrdinal, callIndexes)
+	if err != nil {
+		return mapStoreContextError(err)
+	}
+	a.rec = rec
+	return nil
+}
+
+func (a *workerRuntime) commitReadToolResults(assistantOrdinal int, results []store.ReadToolResult) ([]int, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.finalized || a.aborting || a.shuttingDown || a.rec.Status != "running" {
+		return nil, errStopped
+	}
+	if a.sup.testCommitResultError != nil {
+		if err := a.sup.testCommitResultError(); err != nil {
+			return nil, err
+		}
+	}
+	rec, ordinals, err := a.sup.st.CommitReadToolResults(a.id, assistantOrdinal, results)
+	if err != nil {
+		return nil, mapStoreContextError(err)
+	}
+	a.rec = rec
+	return ordinals, nil
+}
+
 func (a *workerRuntime) markToolRunning(assistantOrdinal, callIndex int) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()

@@ -99,8 +99,12 @@ func (s *Store) ApplyWorkerSteersWithContext(workerID string) ([]model.WorkerSte
 	if st.context.AwaitingModel {
 		return nil, nil, fmt.Errorf("%w: steer apply while awaiting model", ErrContextState)
 	}
+	for _, row := range st.context.ToolCalls {
+		if row.State != model.ToolCallDone {
+			return nil, nil, fmt.Errorf("%w: steer apply with unresolved tool ledger rows", ErrContextState)
+		}
+	}
 	now := nowUTC()
-	newCtx := copyContext(st.context)
 	newSteers := append([]model.WorkerSteer{}, st.steers...)
 	applied := []model.WorkerSteer{}
 	messages := []model.ContextMessage{}
@@ -110,11 +114,7 @@ func (s *Store) ApplyWorkerSteersWithContext(workerID string) ([]model.WorkerSte
 		}
 		newSteers[i].AppliedAt = now
 		applied = append(applied, newSteers[i])
-		msg := model.ContextMessage{Role: "user", Content: newSteers[i].Message}
-		if _, err := appendMessageChecked(newCtx, msg); err != nil {
-			return nil, nil, err
-		}
-		messages = append(messages, msg)
+		messages = append(messages, model.ContextMessage{Role: "user", Content: newSteers[i].Message})
 	}
 	if len(applied) == 0 {
 		return nil, nil, nil

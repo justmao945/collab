@@ -183,7 +183,11 @@ class ChatCompletionsClient internal constructor(
             call.execute().use { response ->
                 coroutineContext.ensureActive()
                 if (!response.isSuccessful) {
-                    val errorBody = response.body?.string().orEmpty().take(MAX_ERROR_BODY_CHARS)
+                    val errorBody = response.body?.let { body ->
+                        val buffer = okio.Buffer()
+                        body.source().read(buffer, MAX_ERROR_BODY_CHARS.toLong())
+                        buffer.readUtf8()
+                    }.orEmpty()
                     throw parseProviderHttpError(json, response.code, errorBody)
                 }
                 val body = response.body

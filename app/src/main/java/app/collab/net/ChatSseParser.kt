@@ -82,7 +82,7 @@ class ChatSseAccumulator(
         val obj = element as? JsonObject
             ?: throw ProviderSchemaException("Model SSE payload must be a JSON object.")
 
-        obj["error"]?.let { errorElement ->
+        obj["error"]?.takeIf { it !is JsonNull }?.let { errorElement ->
             throw parseStreamError(errorElement)
         }
 

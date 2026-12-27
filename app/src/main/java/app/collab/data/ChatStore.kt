@@ -11,6 +11,8 @@ import app.collab.model.WorkerSummary
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Visible endless timeline, pending prompts and persisted worker-completion trigger dedupe.
@@ -23,6 +25,8 @@ class ChatStore(
     private val transactions: TransactionRunner,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
+    private val workerCardMutex = Mutex()
+
     fun observeTimeline(): Flow<List<TimelineMessageEntity>> = timelineDao.observeAll()
 
     fun observeUnconsumedTriggers(): Flow<Int> = triggerDao.observeUnconsumedCount()
@@ -94,22 +98,27 @@ class ChatStore(
      * output content; live status/activity/stats come from the in-memory summary in UI.
      */
     suspend fun upsertWorkerCard(worker: WorkerSummary) {
-        val id = workerCardId(worker.id)
-        val existing = timelineDao.getById(id)
-        val createdAt = existing?.createdAt ?: worker.createdAt.takeIf { it > 0 } ?: clock()
-        val title = worker.name.takeIf { it.isNotBlank() } ?: worker.id
-        val card = TimelineMessageEntity(
-            id = id,
-            role = ROLE_TASK,
-            content = "",
-            createdAt = createdAt,
-            status = worker.status,
-            kind = KIND_TASK,
-            refId = worker.id,
-            title = title,
-        )
-        if (existing == card) return
-        timelineDao.upsert(card)
+        // Preserve createdAt across concurrent card updates and serialize get-then-upsert so a
+        // slower stale caller cannot overwrite a newer status/title for the same worker id.
+        workerCardMutex.withLock {
+            transactions.run {
+                val id = workerCardId(worker.id)
+                val existing = timelineDao.getById(id)
+                val createdAt = existing?.createdAt ?: worker.createdAt.takeIf { it > 0 } ?: clock()
+                val title = worker.name.takeIf { it.isNotBlank() } ?: worker.id
+                val card = TimelineMessageEntity(
+                    id = id,
+                    role = ROLE_TASK,
+                    content = "",
+                    createdAt = createdAt,
+                    status = worker.status,
+                    kind = KIND_TASK,
+                    refId = worker.id,
+                    title = title,
+                )
+                if (existing != card) timelineDao.upsert(card)
+            }
+        }
     }
 
     suspend fun listActivePrompts(): List<PendingPromptEntity> = pendingPromptDao.getActive()

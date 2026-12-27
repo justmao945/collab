@@ -372,6 +372,8 @@ class DirectorEngine(
         roundBudget: Int,
     ): RoundSegmentOutcome {
         var round = startRound
+        val toolSpecs = tools.specs()
+        val systemPrompt = DirectorPrompt.systemPrompt(toolSpecs)
         while (round < startRound + roundBudget) {
             activePrefix = prefix
             activeRound = round
@@ -385,9 +387,8 @@ class DirectorEngine(
             val provider = ProviderCatalog.require(
                 ModelCatalog.resolve(agentSettings.providerId, agentSettings.modelId).providerId,
             )
-            val toolSpecs = tools.specs()
             val wireMessages = ModelMessageCodec.toWireMessages(
-                systemPrompt = DirectorPrompt.systemPrompt(toolSpecs),
+                systemPrompt = systemPrompt,
                 digest = work.digest,
                 messages = work.messages,
                 provider = provider,
@@ -440,15 +441,15 @@ class DirectorEngine(
 
             if (toolCalls.isEmpty()) {
                 context.saveCheckpoint(work)
-                context.maybeCompact(work, agentSettings, DirectorPrompt.systemPrompt(toolSpecs)) {
+                context.maybeCompact(work, agentSettings, systemPrompt) {
                     _state.update { it.copy(lastPromptTokens = null) }
                 }
                 return RoundSegmentOutcome(finished = true, roundsRun = round - startRound + 1)
             }
 
             _state.update { it.copy(phase = DirectorPhase.TOOL_CALLING) }
-            // Every tool call in the assistant message starts concurrently (like omp); results
-            // are persisted in the original call order once the batch settles.
+            // Mutating and remote-orchestration tools are never launched concurrently. Calls run
+            // sequentially in model order and results are persisted in that same order.
             val results = executeDirectorToolBatch(tools, toolCalls, assistantLocalId)
             currentCoroutineContext().ensureActive()
             for ((call, resultJson) in toolCalls.zip(results)) {
@@ -461,7 +462,7 @@ class DirectorEngine(
                 context.appendCanonical(work, toolMessage)
             }
             context.saveCheckpoint(work)
-            context.maybeCompact(work, agentSettings, DirectorPrompt.systemPrompt(toolSpecs)) {
+            context.maybeCompact(work, agentSettings, systemPrompt) {
                 _state.update { it.copy(lastPromptTokens = null) }
             }
             round++

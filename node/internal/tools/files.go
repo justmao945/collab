@@ -1,7 +1,6 @@
 package tools
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,7 +9,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -43,16 +41,17 @@ func (r *Registry) runRead(ctx context.Context, raw json.RawMessage) Outcome {
 	if limit == 0 || limit > r.limits.MaxReadLines {
 		limit = r.limits.MaxReadLines
 	}
-	data, err := r.readFileLimited(name, r.limits.MaxReadFileBytes)
+	data, err := r.readFileLimited(ctx, name, r.limits.MaxReadFileBytes)
 	if err != nil {
 		return failure(err)
 	}
 	if err := validateText(data); err != nil {
 		return failure(err)
 	}
-	lines := strings.Split(string(data), "\n")
+	text := string(data)
+	lines := strings.Split(text, "\n")
 	total := len(lines)
-	if len(data) > 0 && strings.HasSuffix(string(data), "\n") {
+	if len(data) > 0 && strings.HasSuffix(text, "\n") {
 		total--
 	}
 	if offset > total {
@@ -68,10 +67,8 @@ func (r *Registry) runRead(ctx context.Context, raw json.RawMessage) Outcome {
 			return failure(err)
 		}
 		line := lines[idx]
-		if idx < len(lines)-1 || !strings.HasSuffix(string(data), "\n") {
-			if idx < len(lines)-1 {
-				line += "\n"
-			}
+		if idx < len(lines)-1 {
+			line += "\n"
 		}
 		if int64(b.Len()+len(line)) > r.limits.MaxReadBytes {
 			remain := int(r.limits.MaxReadBytes) - b.Len()
@@ -119,15 +116,9 @@ func (r *Registry) runList(ctx context.Context, raw json.RawMessage) Outcome {
 		return failure(err)
 	}
 	defer f.Close()
-	entries, err := f.ReadDir(-1)
+	entries, truncated, err := r.readDirectoryLimited(ctx, f, r.limits.MaxDirectoryEntries)
 	if err != nil {
 		return failure(err)
-	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
-	limit := r.limits.MaxDirectoryEntries
-	truncated := len(entries) > limit
-	if truncated {
-		entries = entries[:limit]
 	}
 	out := make([]map[string]any, 0, len(entries))
 	for _, e := range entries {
@@ -175,7 +166,7 @@ func (r *Registry) runEdit(ctx context.Context, raw json.RawMessage) Outcome {
 	if info, err := r.root.Lstat(name); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		return failure(errors.New("refusing to edit a symlink"))
 	}
-	data, err := r.readFileLimited(name, int64(r.limits.MaxWriteBytes))
+	data, err := r.readFileLimited(ctx, name, int64(r.limits.MaxWriteBytes))
 	if err != nil {
 		return failure(err)
 	}
@@ -204,8 +195,9 @@ func (r *Registry) runEdit(ctx context.Context, raw json.RawMessage) Outcome {
 	if err != nil {
 		return failure(err)
 	}
-	if err := r.atomicWrite(name, []byte(next), info.Mode().Perm()); err != nil {
-		return failure(err)
+	renamed, err := r.atomicWrite(name, []byte(next), info.Mode().Perm())
+	if err != nil {
+		return mutationFailure(err, renamed)
 	}
 	effects := Outcome{}
 	if next != content {
@@ -252,15 +244,16 @@ func (r *Registry) runWrite(ctx context.Context, raw json.RawMessage) Outcome {
 			return failure(errors.New("destination is not a regular file"))
 		}
 		perm = info.Mode().Perm()
-		old, err = r.readFileLimited(name, int64(r.limits.MaxWriteBytes))
+		old, err = r.readFileLimited(ctx, name, int64(r.limits.MaxWriteBytes))
 		if err != nil {
 			return failure(err)
 		}
 	} else if !isNotExist(err) {
 		return failure(err)
 	}
-	if err := r.atomicWrite(name, []byte(args.Content), perm); err != nil {
-		return failure(err)
+	renamed, err := r.atomicWrite(name, []byte(args.Content), perm)
+	if err != nil {
+		return mutationFailure(err, renamed)
 	}
 	effects := Outcome{}
 	if !existed || string(old) != args.Content {
@@ -397,162 +390,3 @@ func (r *Registry) runGlob(ctx context.Context, raw json.RawMessage) Outcome {
 }
 
 const maxWalkEntries = 10000
-
-type grepMatch struct {
-	Path string `json:"path"`
-	Line int    `json:"line"`
-	Text string `json:"text"`
-}
-
-func (r *Registry) runGrep(ctx context.Context, raw json.RawMessage) Outcome {
-	var args struct {
-		Pattern string `json:"pattern"`
-		Path    string `json:"path"`
-		Glob    string `json:"glob"`
-		Limit   int    `json:"limit"`
-	}
-	if err := decodeArgs(raw, &args); err != nil {
-		return failure(err)
-	}
-	if len(args.Pattern) > r.limits.MaxPatternBytes || args.Pattern == "" {
-		return failure(errors.New("pattern is required and must be within the size limit"))
-	}
-	re, err := regexp.Compile(args.Pattern)
-	if err != nil {
-		return failure(fmt.Errorf("invalid regular expression: %w", err))
-	}
-	base, err := cleanRelative(args.Path, true)
-	if err != nil {
-		return failure(err)
-	}
-	globPattern := ""
-	if strings.TrimSpace(args.Glob) != "" {
-		if len(args.Glob) > r.limits.MaxPatternBytes {
-			return failure(errors.New("glob exceeds the limit"))
-		}
-		globPattern, err = validateGlobPattern(args.Glob)
-		if err != nil {
-			return failure(err)
-		}
-	}
-	limit := args.Limit
-	if limit <= 0 || limit > r.limits.MaxGrepMatches {
-		limit = r.limits.MaxGrepMatches
-	}
-	info, err := r.root.Stat(base)
-	if err != nil {
-		return failure(err)
-	}
-	if !info.IsDir() {
-		if !info.Mode().IsRegular() {
-			return failure(errors.New("search path is not a regular file or directory"))
-		}
-		rel := filepath.ToSlash(base)
-		if globPattern != "" && !matchGlob(globPattern, path.Base(rel)) && !matchGlob(globPattern, rel) {
-			return success(map[string]any{"matches": []grepMatch{}, "truncated": false, "files": 0}, Outcome{})
-		}
-		matches, truncated, err := r.grepFile(ctx, rel, re, limit)
-		if err != nil {
-			return failure(err)
-		}
-		return success(map[string]any{"matches": matches, "truncated": truncated, "files": 1}, Outcome{})
-	}
-
-	matches := make([]grepMatch, 0)
-	truncated := false
-	files := 0
-	err = fs.WalkDir(r.root.FS(), base, func(p string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if err := r.hasContext(ctx); err != nil {
-			return err
-		}
-		if p == "." {
-			return nil
-		}
-		if p == ".git" || strings.HasPrefix(p, ".git/") {
-			if d.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if d.Type()&os.ModeSymlink != 0 || d.IsDir() {
-			return nil
-		}
-		if !d.Type().IsRegular() {
-			return nil
-		}
-		if globPattern != "" && !matchGlob(globPattern, p) && !matchGlob(globPattern, path.Base(p)) {
-			return nil
-		}
-		files++
-		if files > maxGrepFiles {
-			truncated = true
-			return fs.SkipAll
-		}
-		found, fileTruncated, err := r.grepFile(ctx, p, re, limit-len(matches))
-		if err != nil {
-			// Unreadable, oversized, or binary files are skipped rather than
-			// aborting a repository-wide search.
-			return nil
-		}
-		matches = append(matches, found...)
-		if fileTruncated || len(matches) >= limit {
-			truncated = true
-			return fs.SkipAll
-		}
-		return nil
-	})
-	if err != nil && !errors.Is(err, context.Canceled) {
-		return failure(err)
-	}
-	if err := r.hasContext(ctx); err != nil {
-		return failure(err)
-	}
-	return success(map[string]any{"matches": matches, "truncated": truncated, "files": files}, Outcome{})
-}
-
-const maxGrepFiles = 5000
-
-func (r *Registry) grepFile(ctx context.Context, rel string, re *regexp.Regexp, limit int) ([]grepMatch, bool, error) {
-	if limit <= 0 {
-		return nil, true, nil
-	}
-	data, err := r.readFileLimited(rel, r.limits.MaxReadFileBytes)
-	if err != nil {
-		return nil, false, err
-	}
-	if validateText(data) != nil {
-		return nil, false, errors.New("not UTF-8 text")
-	}
-	scanner := bufio.NewScanner(strings.NewReader(string(data)))
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	out := make([]grepMatch, 0)
-	lineNo := 0
-	truncated := false
-	for scanner.Scan() {
-		lineNo++
-		if err := r.hasContext(ctx); err != nil {
-			return nil, false, err
-		}
-		line := scanner.Text()
-		if re.MatchString(line) {
-			if len(out) >= limit {
-				truncated = true
-				break
-			}
-			text, cut := truncateUTF8Bytes(line, r.limits.MaxLineBytes)
-			if cut {
-				truncated = true
-			}
-			out = append(out, grepMatch{Path: rel, Line: lineNo, Text: text})
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		// A line longer than the scanner cap is skipped; other lines still
-		// provide bounded results only if scanning reached EOF.
-		return out, true, nil
-	}
-	return out, truncated, nil
-}

@@ -1,43 +1,10 @@
 package store
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"collab/node/internal/model"
 )
-
-func contextBytes(messages []model.ContextMessage) (int, error) {
-	total := 0
-	for _, msg := range messages {
-		raw, err := json.Marshal(msg)
-		if err != nil {
-			return 0, err
-		}
-		total += len(raw)
-		if total > model.MaxPersistedWorkerContextBytes {
-			return 0, ErrContextTooLarge
-		}
-	}
-	return total, nil
-}
-
-func appendMessageChecked(ctx *model.WorkerContext, msg model.ContextMessage) (int, error) {
-	raw, err := json.Marshal(msg)
-	if err != nil {
-		return -1, err
-	}
-	total, err := contextBytes(ctx.Messages)
-	if err != nil {
-		return -1, err
-	}
-	if total+len(raw) > model.MaxPersistedWorkerContextBytes {
-		return -1, ErrContextTooLarge
-	}
-	ordinal := len(ctx.Messages)
-	ctx.Messages = append(ctx.Messages, msg)
-	return ordinal, nil
-}
 
 func requireRunningStateLocked(s *Store, workerID string) (*taskState, error) {
 	st := s.tasks[workerID]
@@ -71,12 +38,8 @@ func (s *Store) CommitAssistantRound(workerID string, assistant model.ContextMes
 	if len(st.context.ToolCalls) != 0 {
 		return model.WorkerRecord{}, -1, fmt.Errorf("%w: assistant commit with existing ledger", ErrContextState)
 	}
-	ctx := copyContext(st.context)
 	msg := assistant
-	ordinal, err := appendMessageChecked(ctx, msg)
-	if err != nil {
-		return model.WorkerRecord{}, -1, err
-	}
+	ordinal := len(st.context.Messages)
 	ledger := make([]model.WorkerToolCall, 0, len(msg.ToolCalls))
 	for i, call := range msg.ToolCalls {
 		ledger = append(ledger, model.WorkerToolCall{
@@ -84,16 +47,15 @@ func (s *Store) CommitAssistantRound(workerID string, assistant model.ContextMes
 			ToolName: call.Function.Name, State: model.ToolCallPending, ResultOrdinal: -1,
 		})
 	}
-	ctx.ToolCalls = ledger
-	ctx.AwaitingModel = false
+	lastPromptTokens := st.context.LastPromptTokens
 	if usageReported {
 		if promptTokens < 0 {
 			promptTokens = 0
 		}
-		ctx.LastPromptTokens = promptTokens
+		lastPromptTokens = promptTokens
 	}
-	if ctx.LastPromptTokens < 0 {
-		ctx.LastPromptTokens = 0
+	if lastPromptTokens < 0 {
+		lastPromptTokens = 0
 	}
 	rec := copyWorkerRecord(st.rec)
 	rec.UsageState.RecordRound(promptTokens, completionTokens, cacheHitTokens, usageReported, generationMs)
@@ -104,7 +66,7 @@ func (s *Store) CommitAssistantRound(workerID string, assistant model.ContextMes
 	ops := []taskOp{
 		{Op: "worker.put", Worker: &rec},
 		{Op: "context.messages_append", Messages: &msgs},
-		{Op: "context.header", Header: &contextHeader{AwaitingModel: false, LastPromptTokens: ctx.LastPromptTokens}},
+		{Op: "context.header", Header: &contextHeader{AwaitingModel: false, LastPromptTokens: lastPromptTokens}},
 		{Op: "tool_calls.put", ToolCalls: &ledger},
 	}
 	if err := s.commitTaskOpsLocked(st, ops, false); err != nil {
@@ -216,10 +178,10 @@ func (s *Store) CommitToolResult(workerID string, assistantOrdinal, callIndex in
 	if st.context.AwaitingModel {
 		return model.WorkerRecord{}, -1, fmt.Errorf("%w: tool result while awaiting model", ErrContextState)
 	}
-	ctx := copyContext(st.context)
+	ledger := append([]model.WorkerToolCall{}, st.context.ToolCalls...)
 	idx := -1
-	for i := range ctx.ToolCalls {
-		if ctx.ToolCalls[i].AssistantOrdinal == assistantOrdinal && ctx.ToolCalls[i].CallIndex == callIndex {
+	for i := range ledger {
+		if ledger[i].AssistantOrdinal == assistantOrdinal && ledger[i].CallIndex == callIndex {
 			idx = i
 			break
 		}
@@ -227,20 +189,16 @@ func (s *Store) CommitToolResult(workerID string, assistantOrdinal, callIndex in
 	if idx < 0 {
 		return model.WorkerRecord{}, -1, fmt.Errorf("%w: tool ledger row not found", ErrContextState)
 	}
-	row := &ctx.ToolCalls[idx]
+	row := &ledger[idx]
 	if row.State != model.ToolCallRunning || row.CallID != result.ToolCallID {
 		return model.WorkerRecord{}, -1, fmt.Errorf("%w: tool result does not match running call", ErrContextState)
 	}
-	resultOrdinal, err := appendMessageChecked(ctx, result)
-	if err != nil {
-		return model.WorkerRecord{}, -1, err
-	}
+	resultOrdinal := len(st.context.Messages)
 	now := nowUTC()
 	row.State = model.ToolCallDone
 	row.ResultOrdinal = resultOrdinal
 	row.CompletedAt = now
 	row.Error = ""
-	ledger := ctx.ToolCalls
 	rec := copyWorkerRecord(st.rec)
 	rec.ChangedPaths, rec.TestEvidence = mergeWorkerEffects(rec.ChangedPaths, rec.TestEvidence, outcomePaths, outcomeEvidence)
 	rec.CurrentActivity = "Thinking"

@@ -83,9 +83,30 @@ func (a *workerRuntime) streamOnce(spec provider.Spec, mc *modelContext, toolDef
 		Messages:  append([]provider.Message(nil), mc.Messages...),
 		Tools:     toolDefs,
 	}
+	output := make(chan struct{}, 1)
+	streamDone := make(chan struct{})
+	activityDone := make(chan struct{})
+	go func() {
+		defer close(activityDone)
+		select {
+		case <-output:
+			_, _ = a.setActivity("Responding")
+		case <-streamDone:
+			select {
+			case <-output:
+				_, _ = a.setActivity("Responding")
+			default:
+			}
+		}
+	}()
 	result, err := a.sup.streamer.Stream(a.ctx, req, func() {
-		_, _ = a.setActivity("Responding")
+		select {
+		case output <- struct{}{}:
+		default:
+		}
 	})
+	close(streamDone)
+	<-activityDone
 	if err != nil {
 		if a.ctx.Err() != nil {
 			return provider.Result{}, a.ctx.Err()

@@ -197,9 +197,6 @@ func (s *Store) StartWorker(rec *model.WorkerRecord, initial []model.ContextMess
 	if err := validateInitialWorkerMessages(initial); err != nil {
 		return false, err
 	}
-	if err := validateContextSize(&model.WorkerContext{Messages: initial}); err != nil {
-		return false, err
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := s.tasks[rec.ID]
@@ -295,9 +292,6 @@ func (s *Store) ReplaceWorkerContext(workerID string, messages []model.ContextMe
 	if err := ValidateWorkerContext(model.WorkerRecord{Worker: model.Worker{ID: workerID}}, model.WorkerContext{
 		Messages: messages, AwaitingModel: true,
 	}); err != nil {
-		return err
-	}
-	if err := validateContextSize(&model.WorkerContext{Messages: messages}); err != nil {
 		return err
 	}
 	if lastPromptTokens < 0 {

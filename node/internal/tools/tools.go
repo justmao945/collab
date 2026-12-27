@@ -58,6 +58,10 @@ type Registry struct {
 	root     *os.Root
 	rootPath string
 	limits   Limits
+
+	// test-only deterministic I/O seams; nil in production.
+	testIOHook  func(ctx context.Context, operation string)
+	testSyncDir func(dir string) error
 }
 
 // New opens the project root for the lifetime of a Worker run.
@@ -78,6 +82,13 @@ type Outcome struct {
 	Content      string
 	ChangedPaths []string
 	TestEvidence []string
+	// UnknownMutation marks a tool call whose workspace mutation may have
+	// happened but whose durability/outcome could not be confirmed. The Worker
+	// must interrupt with UnknownToolError instead of committing a result.
+	UnknownMutation bool
+	// InternalError carries the bounded diagnostic cause for UnknownMutation;
+	// it is never included in the public Worker API or model content.
+	InternalError error
 }
 
 type toolFailure struct {
@@ -131,6 +142,15 @@ func (r *Registry) hasContext(ctx context.Context) error {
 		return nil
 	}
 	return ctx.Err()
+}
+
+func mutationFailure(err error, renamed bool) Outcome {
+	out := failure(err)
+	if renamed {
+		out.UnknownMutation = true
+		out.InternalError = err
+	}
+	return out
 }
 
 // Definitions returns the stable function schemas for every native tool.
@@ -187,16 +207,47 @@ func toolDef(name, description string, properties map[string]any, required []str
 	}
 }
 
+const maxReadToolTimeout = 30 * time.Second
+
+func isReadOnlyToolName(name string) bool {
+	switch name {
+	case "read", "list", "glob", "grep":
+		return true
+	default:
+		return false
+	}
+}
+
+// readToolTimeout derives the bounded per-call timeout for read-only tools
+// from the existing command timeout limit.
+func (r *Registry) readToolTimeout() time.Duration {
+	timeout := r.limits.CommandTimeout
+	if timeout <= 0 || timeout > maxReadToolTimeout {
+		timeout = maxReadToolTimeout
+	}
+	return timeout
+}
+
 // Run dispatches one model tool call. Errors are returned as model-visible
-// tool failures rather than terminating the Worker loop.
+// tool failures rather than terminating the Worker loop. Read-only tools get a
+// bounded per-call timeout that is distinct from parent Worker cancellation.
 func (r *Registry) Run(ctx context.Context, name string, rawArgs json.RawMessage) (out Outcome) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			out = failure(fmt.Errorf("tool failed unexpectedly: %v", recovered))
 		}
 	}()
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := r.hasContext(ctx); err != nil {
 		return failure(err)
+	}
+	parentCtx := ctx
+	if isReadOnlyToolName(name) {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, r.readToolTimeout())
+		defer cancel()
 	}
 	switch name {
 	case "read":
@@ -215,6 +266,9 @@ func (r *Registry) Run(ctx context.Context, name string, rawArgs json.RawMessage
 		out = r.runBash(ctx, rawArgs)
 	default:
 		return failure(fmt.Errorf("unknown tool %q", name))
+	}
+	if isReadOnlyToolName(name) && parentCtx.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return failure(fmt.Errorf("%s tool timed out", name))
 	}
 	return out
 }

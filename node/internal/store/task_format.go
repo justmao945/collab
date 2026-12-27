@@ -145,9 +145,11 @@ func taskStateFromSnapshot(snap taskSnapshot, path string, seq int64) (*taskStat
 		seq:         seq, path: path,
 	}
 	if st.context != nil {
-		if err := validateContextSize(st.context); err != nil {
+		size, err := contextMessagesBytes(st.context.Messages)
+		if err != nil {
 			return nil, err
 		}
+		st.contextBytes = size
 	}
 	if err := validateTaskIdempotency(st.idempotency); err != nil {
 		return nil, err
@@ -177,11 +179,6 @@ func contextMessagesBytes(messages []model.ContextMessage) (int, error) {
 		}
 	}
 	return total, nil
-}
-
-func validateContextSize(ctx *model.WorkerContext) error {
-	_, err := contextMessagesBytes(ctx.Messages)
-	return err
 }
 
 func validateTaskIdempotency(list []taskIdempotency) error {
@@ -218,10 +215,12 @@ func applyTaskOps(st *taskState, ops []taskOp) error {
 			if op.Context == nil {
 				return errors.New("invalid context.put op")
 			}
-			if err := validateContextSize(op.Context); err != nil {
+			size, err := contextMessagesBytes(op.Context.Messages)
+			if err != nil {
 				return err
 			}
 			st.context = copyContext(op.Context)
+			st.contextBytes = size
 		case "context.header":
 			if st.context == nil || op.Header == nil {
 				return errors.New("context.header requires context")
@@ -235,21 +234,28 @@ func applyTaskOps(st *taskState, ops []taskOp) error {
 			if st.context == nil || op.Messages == nil {
 				return errors.New("messages append requires context")
 			}
-			candidate := append(append([]model.ContextMessage{}, st.context.Messages...), (*op.Messages)...)
-			if err := validateContextSize(&model.WorkerContext{Messages: candidate}); err != nil {
+			added, err := contextMessagesBytes(*op.Messages)
+			if err != nil {
 				return err
 			}
-			st.context.Messages = candidate
+			if st.contextBytes+added > model.MaxPersistedWorkerContextBytes {
+				return ErrContextTooLarge
+			}
+			st.context.Messages = append(st.context.Messages, (*op.Messages)...)
+			st.contextBytes += added
 		case "context.messages_replace":
 			if st.context == nil || op.Messages == nil {
 				return errors.New("messages replace requires context")
 			}
-			if err := validateContextSize(&model.WorkerContext{Messages: *op.Messages}); err != nil {
+			size, err := contextMessagesBytes(*op.Messages)
+			if err != nil {
 				return err
 			}
 			st.context.Messages = append([]model.ContextMessage{}, (*op.Messages)...)
+			st.contextBytes = size
 		case "context.delete":
 			st.context = nil
+			st.contextBytes = 0
 		case "tool_calls.put":
 			if st.context == nil || op.ToolCalls == nil {
 				return errors.New("tool_calls.put requires context")
