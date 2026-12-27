@@ -2,9 +2,9 @@
 
 ## Layout and commands
 
-- `node/` — Go `collab-node` Agent Node with file-only storage, in-process Workers, latest-only `/v1` API, deterministic fake provider. Node redesign is complete.
-- `app/` — Android Collab app, current with the file-based Node contract: read-only Node discovery, QR pairing/rescan, foreground polling of stats-only WorkerSummary, and local Room v7 chat/Director state.
-- `docs/node-api.md`, `docs/architecture.md` describe the current Node and Android boundary. `Makefile` runs Node Go build/tests/smoke; Android uses the existing Gradle project under `app/`.
+- `node/` — Go `collab-node` Agent Node: file-only storage, in-process Workers, latest-only `/v1` API, deterministic fake provider.
+- `app/` — current Android Collab app: read-only Node client, QR pairing/rescan, foreground summary polling, local Room v7 Chat/Director state.
+- `docs/node-api.md` is the exact config/CLI/route/DTO/recovery contract; `docs/architecture.md` covers ownership and boundaries.
 
 ```bash
 make build        # bin/collab-node
@@ -13,29 +13,26 @@ make smoke        # deterministic CLI/QR/smoke/restart tests
 cd node && go test ./... && go vet ./...
 ```
 
-- Never make live billable provider calls; fake providers/transports only.
-- Do not commit, push, restart live service, or edit Android unless explicitly assigned.
+- Never make live billable provider calls; use fakes/transports only.
+- Do not commit, push, restart the live service, or edit Android unless explicitly assigned.
 - Keep every source file ≤500 lines; split responsibilities.
 
-## Node invariants
+## Rules and invariants
 
-- **No SQL/SQLite, no control socket, no events/WebSocket.** Reject legacy `collab.db*`/`credentials.key`/`provider_credentials.json`; never migrate/delete. Latest-only routes/fields/CLI.
-- **Files:** `dataDir` `0700`; `node.lock` exclusive flock; desktop-authored `config.json` (`0600`, never rewritten by Node); `devices.json` atomic nodeId-bound SHA-256 token hashes; `pairing.json` persistent flock target; `tasks/<workerId>.jsonl` per-Worker authority; `logs/YYYY-MM-DD.jsonl` daily shared redacted diagnostics (7 UTC dates). No provider credential sidecars.
-- **CLI:** only `serve [-dataDir]`, `qr [-dataDir]`, `-version`/`--version`, help. No `-listen`/`-publicOrigin`; configuration only `config.json`. First run in fresh dataDir creates safe defaults and tries narrow `~/Collab`; existing config read-only/validated; missing config + authoritative state fails.
-- **Config roots:** canonical unique project roots disjoint from canonical `dataDir`; `/v1/projects/read` rejects root overlap and symlink-to-dataDir/task/config escapes fail closed without leaking content. No project config HTTP writes.
-- **Provider keys:** plaintext `providerKeys` in `config.json` loaded at startup; empty/missing values mean unconfigured (normalized out of the effective map); configured-status API only; redacted from errors/logs, excluded from bash child env allowlist; trusted same-user host storage, not a sandbox. Backups sensitive.
-- **Pairing:** QR works offline/online; `qr` derives origin from listen (specific host or exactly one wildcard LAN IPv4; no persisted publicOrigin/guessing), writes hashed 5-minute one-time code under pairing file flock+fsync then prints QR `{v,nodeId,origin,code,name}`. `POST /v1/pair` request `{nodeId,code,deviceName}` rejects wrong nodeId without consuming, marks `used=true`+fsync then commits devices.json; crash fails closed. Pairing file inode never renamed/deleted.
-- **Fixed built-ins:** Models `deepseek-v4.1-flash` (`opencode-go`, DeepSeek V4.1 Flash) and `k3.1-pro` (`kimi-code`, Kimi K3.1 Pro), effort `max`; Agents `task` and `designer`, fixed prompts; safe fixed limits. Worker create exact body `{requestId,projectId,profileId,brief}`; reject unknown fields incl `modelAlias`/`effort`; precheck selected provider key before queueing.
-- **Task JSONL:** leading snapshot + batches with per-task strictly increasing `seq`, timestamp, SHA-256 over exact payload; atomic ops; append line+fsync then memory/ack; create temp+fsync+rename+dir fsync; per-task compaction temp snapshot+rename+dir fsync. Only final unterminated torn tail may truncate+fsync; any newline-terminated invalid/checksum/sequence/state corruption or cross-task duplicate requestId fails startup closed. No shared context journal.
-- **Idempotency:** completed request responses stored in owning task file (create/steer/abort); global requestId index rebuilt scanning all tasks; pending memory-only; replay after restart; conflicts 409.
-- **Recovery:** PlanWorkerRecovery before listener; RecoverWorkers before serving. Queued starts; awaiting_model resumes same turn (provider replay may duplicate billing); pending/read-only running continue; done reused; mutating running/unknown interrupted `UnknownToolError` never replay; post-mutation commit failure interrupts unknown; final persisted assistant finalizes without provider call; terminal/cancelled never revive; applied steers survive; graceful shutdown preserves resumable state. Missing/corrupt context fails closed interrupt.
-- **Public protocol:** only `GET /healthz`, `POST /v1/pair`, `GET /v1/node` (`nodeId,nodeName,version,startedAt`), `GET /v1/projects` (read-only derived), `POST /v1/projects/read`, `GET /v1/agents` (static metadata incl description/provider/modelId/revision, no Prompt), `GET /v1/providers` (id/name/configured only), `/v1/workers` list/create/get/steer/abort. No config writes, models/profiles CRUD, devices/logs API, events, ws, sync epoch/snapshots. Old routes 404/405.
-- **WorkerSummary only public Worker DTO:** id/name, frozen project/profile/model IDs+names, profileRevision/effort, status/timestamps/elapsed/turn, active-only currentActivity, bounded redacted error, measured usage block with null unavailable values, counts `{changedFiles,testEvidence}`. `requests` counts every successful provider round, including rounds without a usage block; tokens/cache/context/speed stay null until at least one round reports usage. Never expose brief/result/prompt/reasoning/messages/context/tool output/path/evidence arrays/internal root. No fabricated pass/fail.
-- **Logs:** one shared redacted daily file per UTC date; lazy rollover; 7-day cleanup; no secrets/prompts/context/model or tool output/results/paths; non-authoritative; no `/v1/logs`.
-- **Android identity/pairing:** `nodeId + deviceId` is pairing/cache identity; `origin` is last-working connection state only. Rescanning a QR with the same `nodeId` verifies the existing token at the scanned origin via authenticated `GET /v1/node` and updates origin/name without consuming the QR or adding a device; 401/403 falls back to fresh `POST /v1/pair`; transport/5xx/mismatch never overwrites. Different or legacy no-nodeId pairing clears remote caches and re-pairs; local unpair clears only phone state.
-- **Android UI:** Settings → Agents shows local Chat/Director settings plus read-only child agents from `/v1/agents`; Settings → Models is phone-local Director provider accounts only; Agent Node is read-only connection/status/pairing help (Sync now, rescan/re-pair, local unpair). No mobile Node config/provider-key/project/device/log editors. Node provider keys exist only in desktop config.json.
-- **Android polling:** foreground-only `NodeSyncController` (~2s active / ~15s idle) reads paginated WorkerSummary list + detail for open Worker; resume, route entry, pairing changes, and Sync now reconcile fully; no events/WS/background push. `WorkerSummaryStore` is memory-only; clear/ignore legacy remote Worker rows, keep Room v7 schema and local Chat. History is stats-only; active Workers support steer/abort. Persist only active worker IDs bound to `nodeId`+`deviceId` for completion detection after restart; completion triggers are summary-only/deduped, never output.
+- **Latest-only, file-only Node:** no SQL/SQLite, control socket, events, WebSocket, or config-write API; no legacy routes/fields/aliases or migrations. Legacy `collab.db*`/`credentials.key`/`provider_credentials.json` are refused; require a fresh dataDir and re-pair.
+- **Desktop config boundary:** `config.json` is the sole Node config and is never rewritten by Node; Android cannot edit Node config/projects/Provider keys/devices. Provider keys are plaintext in `config.json` (`0600` in `0700` dataDir) by design; redact from errors/logs and exclude from bash child environments. Android never receives Node keys; Director keys/context stay phone-local.
+- **First run/config safety:** only a truly fresh dataDir bootstraps safe defaults; existing config is strictly validated and never rewritten, while missing config with existing devices/tasks fails startup. Do not edit live external config or restart the service unless the user explicitly asks.
+- **Fixed built-ins:** `task` and `designer` Agents, fixed provider/model allowlist and effort `max`, fixed internal limits; no Models/Profiles CRUD. Worker creation requires explicit `requestId`/`projectId`/`profileId`/`brief`, rejects unknown/override fields, and prechecks the selected provider key.
+- **Pairing:** file-based `pairing.json` flock flow with hashed one-time codes and offline/online `qr`; no control socket. `POST /v1/pair` consumes once before atomic `devices.json` token-hash commit; crash fails closed. See `docs/node-api.md`.
+- **Worker durability:** `tasks/<workerId>.jsonl` is the sole Worker authority (checksummed snapshot+batches, fsync/compaction, fail-closed corruption). Active/queued Workers must match a configured project and frozen root on startup; malformed committed records/cross-task duplicate requestIds fail closed. Recovery may resume queued/awaiting-model/pending or read-only work, but never replays mutating or unknown tools; terminal Workers never revive; graceful shutdown preserves resumable state.
+- **Idempotency:** completed `requestId` responses live in the owning task JSONL and replay after restart; pending reservations are memory-only; conflicts return 409.
+- **Deployment trust:** trusted private LAN and same-user host only; Node HTTP is plaintext with bearer tokens and must never be exposed publicly. Backups of config keys, device hashes, and task JSONL are sensitive.
+- **Public boundary:** read APIs and `WorkerSummary` are stats/status/frozen metadata only—never result text, brief, prompt, reasoning, messages/context, tool output, or path/evidence arrays. Logs are daily redacted non-authoritative files with no API.
+- **Filesystem safety:** project roots/read must remain disjoint from `dataDir` and fail closed on symlink escapes. File tools use `os.Root` name containment (not inode isolation); bash is unsandboxed Node-user execution.
+- **Android preservation:** keep Room v7 and local Chat/Director data intact; clear/ignore legacy remote Worker cache rows, keep live summaries in memory, and never cache historical output. Pairing identity is `nodeId+deviceId` with `origin` as last-working address only; rescanning the same nodeId verifies the existing token and updates origin without consuming the QR or creating a device; foreground polling is stats-only and read-only; local unpair/re-pair never edit Node config.
+- **Android tracking/UI:** persist only active Worker IDs (bound to `nodeId+deviceId`) plus deduped summary-only completion triggers for restart completion detection, never output. Settings remain Agents (local Chat + read-only child agents), Models (local Director providers only), and read-only Agent Node status/pair help.
 
-## Security
+## Verification
 
-Trusted private LAN HTTP and same-user host only. File tools use Go `os.Root` containment (not inode isolation; no inter-Worker lock). Bash is unsandboxed node-user execution. Plaintext config keys and task JSONL are sensitive backups; `/v1/projects/read` must stay disjoint from dataDir and fail closed on symlink escapes.
+- Node: `make test` and `make smoke` (or the `node/` Go commands above).
+- Android uses the existing Gradle project under `app/`; keep deterministic/fake provider tests only.
