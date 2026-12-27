@@ -264,10 +264,25 @@ class SettingsRegressionUiTest {
         waitForText("Synced from Agent Node")
         waitForText("No profiles · pair an Agent Node")
         waitForText("Not paired")
+        waitForText("Not signed in")
+        assertTrue(
+            "Agent card footer strip must be removed",
+            composeRule.onAllNodesWithTag("agent_sign_in_row").fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithTag("agent_children_sync_now")
+                    .fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithText("Not signed in — this agent cannot run", substring = true)
+                    .fetchSemanticsNodes().isEmpty(),
+        )
+        composeRule.onNodeWithTag("agent_row_director").performClick()
+        waitForTag("settings_agent_screen")
+        composeRule.onNodeWithTag("agent_model_sign_in").assertIsDisplayed()
+        composeRule.onNodeWithTag("top_bar_back").performClick()
+        waitForTag("settings_agents_screen")
         composeRule.onNodeWithTag("agent_row_children").performClick()
         waitForTag("settings_child_agents_screen")
         waitForText("Pair an Agent Node to load and edit child agent profiles synced from it.")
         composeRule.onNodeWithTag("child_agents_new").assertIsNotEnabled()
+        composeRule.onNodeWithTag("child_agents_refresh").assertIsEnabled()
         assertTrue(
             "Unpaired child agents must not show chat provider sign-in state",
             composeRule.onAllNodesWithText("Signed in", substring = true)

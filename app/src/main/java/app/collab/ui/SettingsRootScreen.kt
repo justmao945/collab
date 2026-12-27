@@ -150,7 +150,6 @@ fun AgentsSettingsScreen(
             profiles.firstOrNull()?.intendedUse?.takeIf { it.isNotBlank() }?.let(::add)
         }.joinToString(" · ")
     }
-    val childSyncUnavailable = childAgentsSyncUnavailable(state)
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -183,9 +182,6 @@ fun AgentsSettingsScreen(
                     "${stringResource(R.string.agent_effort_label)} ${effortLabel(settings.effort)}",
                 ).joinToString(" · "),
                 ready = directorReady,
-                warning = if (directorReady) null else stringResource(R.string.agent_not_signed_in),
-                warningActionLabel = if (directorReady) null else stringResource(R.string.agent_sign_in),
-                onWarningAction = { viewModel.navigate(AppRoute.ProviderDetail(provider.id)) },
                 onClick = { viewModel.navigate(AppRoute.Agent) },
                 testTag = "agent_row_director",
             )
@@ -199,22 +195,6 @@ fun AgentsSettingsScreen(
                 ready = paired != null,
                 readyLabel = stringResource(R.string.node_paired),
                 notReadyLabel = stringResource(R.string.node_not_paired),
-                warning = if (childSyncUnavailable) {
-                    stringResource(R.string.child_agents_sync_unavailable)
-                } else {
-                    null
-                },
-                warningActionLabel = if (childSyncUnavailable) {
-                    stringResource(R.string.node_sync_now_action)
-                } else {
-                    null
-                },
-                onWarningAction = if (childSyncUnavailable) {
-                    { viewModel.syncNow() }
-                } else {
-                    null
-                },
-                warningActionTag = "agent_children_sync_now",
                 onClick = { viewModel.navigate(AppRoute.ChildAgents) },
                 testTag = "agent_row_children",
             )
