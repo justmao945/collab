@@ -1,6 +1,6 @@
 # Collab
 
-Collab runs coding Workers on an Agent Node (`collab-node`, Go) for the Android app; Node uses file-only storage and Android pairs over the LAN and polls stats.
+A native Android app for running coding agents on your own computer, with durable background tasks, project-aware context, and simple LAN pairing.
 
 Prerequisites: Go 1.26+ and the existing Android Gradle project in `app/`; never make live billable provider calls in tests/checks (use deterministic fakes).
 

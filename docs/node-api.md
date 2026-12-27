@@ -57,8 +57,8 @@ Only `GET /healthz` (`{status:"ok",version}`) and `POST /v1/pair` are unauthenti
 | `GET /v1/node` | `{nodeId,nodeName,version,startedAt}` |
 | `GET /v1/projects` | `{projects:[{id,name,root,activeWorkers}]}` read-only |
 | `POST /v1/projects/read` | `{projectId,path,offset,limit}` confined file/directory read |
-| `GET /v1/agents` | `{agents:[{id,name,description,provider,modelAlias,modelName,modelId,effort,revision}]}` lightweight static list (only `task`; no Prompt/tools) |
-| `GET /v1/agents/{id}` | `{id,name,description,provider,modelAlias,modelName,modelId,effort,revision,contextWindow,prompt,tools:[{name,description}]}` static built-in detail; unknown/removed ID 404, wrong method 405 |
+| `GET /v1/agents` | `{agents:[{id,name,description,provider,modelAlias,modelName,modelId,effort,revision}]}` lightweight static list (only `task`; no Prompt/tools/threshold) |
+| `GET /v1/agents/{id}` | `{id,name,description,provider,modelAlias,modelName,modelId,effort,revision,contextWindow,contextThresholdPercent,prompt,tools:[{name,description}]}` static built-in detail; `contextThresholdPercent` is the fixed `config.ContextCompactionPercent` (50); unknown/removed ID 404, wrong method 405 |
 | `GET /v1/providers` | `{providers:[{id,name,configured}]}` only; empty/missing key = `false` |
 | `GET /v1/workers` | `{workers:[WorkerSummary],nextCursor}`; `limit` 1–200 (default 100), `active=true|false`, `after=<id>` |
 | `POST /v1/workers` | body exactly `{requestId,projectId,profileId,brief}` → `WorkerSummary` |
@@ -66,7 +66,7 @@ Only `GET /healthz` (`{status:"ok",version}`) and `POST /v1/pair` are unauthenti
 | `POST /v1/workers/{id}/steer` | `{requestId,message}` → `WorkerSummary` (running only) |
 | `POST /v1/workers/{id}/abort` | `{requestId}` → `WorkerSummary` |
 
-Unknown request fields are rejected (`400 invalid_request`); requests/fields use fixed internal limits. Providers are `opencode-go` (OpenCode Go) and `kimi-code` (Kimi Code), with the fixed Kimi model definition retained internally. The only built-in Agent is `task` = OpenCode Go / DeepSeek V4.1 Flash, effort `max`; `designer` is removed and has no alias. Detail returns only the fixed public built-in instruction and tool names/descriptions, never Worker prompts/messages, roots, provider keys, or runtime secrets; unknown/removed Agent detail and new Worker creation with `profileId` `designer` return 404. Historical frozen `designer` task JSONL/summaries remain readable.
+Unknown request fields are rejected (`400 invalid_request`); requests/fields use fixed internal limits. Providers are `opencode-go` (OpenCode Go) and `kimi-code` (Kimi Code), with the fixed Kimi model definition retained internally. The only built-in Agent is `task` = OpenCode Go / DeepSeek V4.1 Flash, effort `max`; `designer` is removed and has no alias. Detail returns only the fixed public built-in instruction, tool names/descriptions, and the fixed `contextThresholdPercent` (`config.ContextCompactionPercent` = 50, shared with Worker proactive compaction), never Worker prompts/messages, roots, provider keys, or runtime secrets; unknown/removed Agent detail and new Worker creation with `profileId` `designer` return 404. Historical frozen `designer` task JSONL/summaries remain readable.
 
 ## WorkerSummary and idempotency
 

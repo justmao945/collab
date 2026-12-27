@@ -107,12 +107,20 @@ class NodeConfigUiTest {
         waitForText("Origin: ${CollabTestSupport.TEST_ORIGIN}")
         waitForText("Device: ${CollabTestSupport.TEST_DEVICE_ID}")
         waitForText("Version: 0.2.0")
-        waitForText("Read-only status · 1 projects · 1 child agents")
+        waitForText("Read-only status · 1 projects")
         assertTrue(
             "Sync now must not exist in Capabilities",
             composeRule.onAllNodesWithTag("node_sync_button").fetchSemanticsNodes().isEmpty(),
         )
-        waitForTag("child_agent_row_task")
+        assertTrue(
+            "Capabilities must not display a child-agent catalog, count, or detail entry",
+            listOf("child_agent_row_task", "capabilities_agents_empty").all { tag ->
+                composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty()
+            } &&
+                composeRule.onAllNodesWithText("General Worker").fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithText("Task").fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithText("child agents", substring = true).fetchSemanticsNodes().isEmpty(),
+        )
         composeRule.onNodeWithTag("node_rescan_button").assertIsDisplayed()
         composeRule.onNodeWithTag("node_unpair_button").performScrollTo().assertIsDisplayed()
 
@@ -174,6 +182,14 @@ class NodeConfigUiTest {
                 composeRule.onAllNodesWithTag("node_sync_button").fetchSemanticsNodes().isEmpty(),
         )
         assertTrue(
+            "The Add child agent pairing action must not render a child-agent catalog or count",
+            listOf("child_agent_row_task", "capabilities_agents_empty").all { tag ->
+                composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty()
+            } &&
+                composeRule.onAllNodesWithText("General Worker").fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithText("Task").fetchSemanticsNodes().isEmpty(),
+        )
+        assertTrue(
             "No Agent Node config editors may be introduced",
             listOf(
                 "node_projects_row", "node_models_row", "node_providers_row",
@@ -196,7 +212,11 @@ class NodeConfigUiTest {
 
         runOnMain { viewModel.navigate(AppRoute.Node) }
         waitForTag("settings_node_screen")
-        waitForTag("child_agent_row_task")
+        assertTrue(
+            "Capabilities has no child-agent detail entry",
+            composeRule.onAllNodesWithTag("child_agent_row_task").fetchSemanticsNodes().isEmpty(),
+        )
+        // Generic saved-origin handling still restores an already-open detail to Node.
         runOnMain { viewModel.navigate(AppRoute.ChildAgentDetail("task")) }
         waitForTag("settings_child_agent_detail_screen")
 
@@ -330,6 +350,7 @@ class NodeConfigUiTest {
                 effort = "high",
                 revision = 2,
                 contextWindow = 1_000_000,
+                contextThresholdPercent = 50,
                 prompt = "Read-only child prompt",
                 tools = listOf(NodeAgentTool("read", "Read files")),
             ),

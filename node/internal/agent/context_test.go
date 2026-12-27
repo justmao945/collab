@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"collab/node/internal/config"
 	"collab/node/internal/provider"
 )
 
@@ -117,5 +118,40 @@ func TestCompactionSkipsUncompressibleTinyContext(t *testing.T) {
 	ctx.Messages = append(ctx.Messages, provider.Message{Role: "assistant", Content: "done"})
 	if ctx.Compact(false) {
 		t.Fatal("tiny context should not be compacted under threshold")
+	}
+}
+func TestMaybeCompactUsesFixedContextThresholdPercent(t *testing.T) {
+	if config.ContextCompactionPercent != 50 {
+		t.Fatalf("ContextCompactionPercent = %d, want 50", config.ContextCompactionPercent)
+	}
+	earlier := strings.Repeat("E", 21_000)
+	recent := strings.Repeat("R", 21_000)
+	newContext := func() *modelContext {
+		return &modelContext{Messages: []provider.Message{
+			{Role: "system", Content: "system"},
+			{Role: "user", Content: earlier},
+			{Role: "assistant", Content: "old"},
+			{Role: "user", Content: recent},
+		}}
+	}
+	estimate := newContext().EstimateTokens(nil)
+	if estimate <= 0 {
+		t.Fatalf("estimate = %d", estimate)
+	}
+	// Window 2*estimate makes the fixed 50% trigger equal the estimate:
+	// equality compacts, while trigger=estimate+1 does not.
+	atThreshold := newContext()
+	if !atThreshold.MaybeCompact(nil, provider.Spec{ContextWindow: 2 * estimate}) {
+		t.Fatal("expected compaction at the fixed 50% threshold")
+	}
+	if len(atThreshold.Messages) != 3 || !strings.HasPrefix(atThreshold.Messages[1].Content, compactionNote) {
+		t.Fatalf("compacted context = %+v", atThreshold.Messages)
+	}
+	belowThreshold := newContext()
+	if belowThreshold.MaybeCompact(nil, provider.Spec{ContextWindow: 2 * (estimate + 1)}) {
+		t.Fatal("compaction ran below the fixed 50% threshold")
+	}
+	if len(belowThreshold.Messages) != 4 {
+		t.Fatalf("context changed below threshold: %+v", belowThreshold.Messages)
 	}
 }

@@ -7,9 +7,11 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -101,6 +103,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ComposerBar(
     state: CollabUiState,
@@ -113,6 +116,7 @@ internal fun ComposerBar(
     val canSend = UiLogic.canSend(state.draft)
     val functionsDescription = stringResource(R.string.composer_functions_description)
     val sendDescription = stringResource(R.string.composer_send_description)
+    val contextDetailsDescription = stringResource(R.string.composer_context_details_description)
     val usage = ContextUsage.display(
         usedTokens = state.lastPromptTokens,
         triggerTokens = state.agentSettings.thresholdTokens,
@@ -127,13 +131,11 @@ internal fun ComposerBar(
             it.limitTokens,
         )
     }
-    val actionDescription = if (usageDescription != null) {
-        listOf(sendDescription, usageDescription).joinToString(", ")
-    } else {
-        sendDescription
-    }
+    val actionDescription = listOfNotNull(sendDescription, usageDescription, contextDetailsDescription)
+        .joinToString(", ")
     val placeholderText = stringResource(R.string.composer_placeholder)
     var focused by remember { mutableStateOf(false) }
+    var showContextDetails by rememberSaveable { mutableStateOf(false) }
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -250,10 +252,13 @@ internal fun ComposerBar(
                             role = Role.Button
                         }
                         .clip(CircleShape)
-                        .clickable(
-                            enabled = canSend,
+                        .combinedClickable(
+                            enabled = true,
+                            onClickLabel = sendDescription,
                             role = Role.Button,
-                            onClick = onSend,
+                            onLongClickLabel = contextDetailsDescription,
+                            onLongClick = { showContextDetails = true },
+                            onClick = { if (canSend) onSend() },
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -294,6 +299,16 @@ internal fun ComposerBar(
                 }
             }
         }
+    }
+    if (showContextDetails) {
+        ContextUsageDialog(
+            modelName = state.agentSettings.model.name,
+            lastPromptTokens = state.lastPromptTokens,
+            contextWindowTokens = state.agentSettings.model.contextWindowTokens,
+            thresholdPercent = state.agentSettings.contextThresholdPercent,
+            triggerTokens = state.agentSettings.thresholdTokens,
+            onDismiss = { showContextDetails = false },
+        )
     }
 }
 

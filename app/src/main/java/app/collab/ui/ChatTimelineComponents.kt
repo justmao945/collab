@@ -109,7 +109,7 @@ internal fun EmptyChatState(modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        AgentMark(size = 64.dp)
+        CollabMark(size = 64.dp)
         Spacer(Modifier.height(18.dp))
         Text(
             text = stringResource(R.string.welcome_title),
@@ -205,27 +205,18 @@ private fun AssistantRow(item: TimelineItem) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(bottom = 12.dp)
             .testTag("timeline_assistant"),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            AgentMark(size = 24.dp)
-            Spacer(Modifier.width(7.dp))
-            Text(
-                text = stringResource(R.string.agent_name),
-                style = MaterialTheme.typography.labelMedium,
-                fontSize = 13.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
+        AssistantMessageHeader()
         when {
             item.status == ChatStore.STATUS_ERROR_NO_KEY -> {
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
                 ErrorMessage(text = stringResource(R.string.error_no_api_key))
             }
 
             item.status == ChatStore.STATUS_ERROR -> {
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
                 ErrorMessage(
                     text = if (item.content.isBlank()) {
                         stringResource(R.string.message_error_generic)
@@ -237,14 +228,14 @@ private fun AssistantRow(item: TimelineItem) {
 
             item.status == ChatStore.STATUS_STOPPED -> {
                 if (item.content.isNotBlank()) {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
                     MarkdownText(
                         markdown = item.content,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
                     )
                     Spacer(Modifier.height(4.dp))
                 } else {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
                 }
                 Text(
                     text = stringResource(R.string.message_stopped),
@@ -255,7 +246,7 @@ private fun AssistantRow(item: TimelineItem) {
 
             else -> {
                 if (item.content.isNotBlank()) {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
                     if (item.streaming) {
                         SmoothStreamingText(text = item.content)
                     } else {
@@ -335,7 +326,7 @@ private fun SmoothStreamingText(
         modifier = modifier.testTag("assistant_stream_text"),
         style = MaterialTheme.typography.bodyLarge.copy(
             fontSize = 15.sp,
-            lineHeight = 24.sp,
+            lineHeight = 26.sp,
             color = MaterialTheme.colorScheme.onSurface,
         ),
     )

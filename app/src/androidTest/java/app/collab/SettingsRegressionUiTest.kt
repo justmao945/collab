@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -68,6 +69,7 @@ class SettingsRegressionUiTest {
         effort = "low",
         revision = 2,
         contextWindow = 1_000_000,
+        contextThresholdPercent = 50,
         prompt = "Read-only child prompt",
         tools = listOf(NodeAgentTool("read", "Read files")),
     )
@@ -182,15 +184,24 @@ class SettingsRegressionUiTest {
         waitForTag("settings_child_agent_detail_screen")
         waitForTag("child_agent_detail_summary")
         waitForText("Implementation")
+        waitForText("Compacts older context at 50%", substring = true)
+        waitForText("Fixed by the Node runtime for child agents at 50%", substring = true)
+        composeRule.onNodeWithTag("child_agent_status").assertIsDisplayed()
+        composeRule.onNodeWithTag("child_agent_effort_value").assertTextEquals("low")
+        composeRule.onNodeWithTag("child_agent_threshold_value").assertTextEquals("50%")
         composeRule.onNodeWithTag("child_agent_prompt_toggle").performClick()
         waitForText("Read-only child prompt")
+        composeRule.onNodeWithTag("child_agent_prompt_text").assertTextContains("Read-only child prompt")
         composeRule.onNodeWithTag("child_agent_tools_toggle").performScrollTo().performClick()
+        waitForTag("child_agent_tools_list")
         waitForText("Read files")
         assertTrue(
             "read-only agent detail never shows edit/archive/autosave/threshold controls",
             listOf(
                 "profile_save_button", "child_profile_edit_screen", "agent_autosave",
-                "agent_autosave_retry", "agent_threshold_input",
+                "agent_autosave_retry", "agent_threshold_input", "agent_threshold_field",
+                "agent_model_route", "agent_model_sign_in", "child_agent_threshold_input",
+                "child_agent_effort_input",
             ).all { tag -> composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty() } &&
                 composeRule.onAllNodesWithText("Archive").fetchSemanticsNodes().isEmpty() &&
                 composeRule.onAllNodesWithText("Edit").fetchSemanticsNodes().isEmpty(),

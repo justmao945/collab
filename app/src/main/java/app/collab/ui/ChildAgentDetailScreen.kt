@@ -1,36 +1,28 @@
 package app.collab.ui
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.collab.CollabUiState
 import app.collab.CollabViewModel
 import app.collab.R
+import app.collab.model.DEFAULT_THRESHOLD_PERCENT
 import app.collab.model.NodeAgentDetail
+import app.collab.provider.ProviderCatalog
+import java.text.NumberFormat
 
 /** Read-only detail for one built-in child agent fetched from the paired Node on entry. */
 @Composable
@@ -95,148 +87,79 @@ fun ChildAgentDetailScreen(
 
 @Composable
 private fun ChildAgentDetailContent(detail: NodeAgentDetail) {
-    val model = listOf(detail.modelName, detail.modelAlias)
-        .filter { it.isNotBlank() }
-        .distinct()
-        .joinToString(" · ")
-        .ifBlank { stringResource(R.string.worker_none) }
-    val meta = buildList {
-        detail.provider.takeIf { it.isNotBlank() }?.let(::add)
-        detail.effort.takeIf { it.isNotBlank() }?.let {
-            add("${stringResource(R.string.agent_effort_label)} ${effortLabel(it)}")
-        }
-        if (detail.revision > 0) add(stringResource(R.string.agent_revision, detail.revision))
-        if (detail.contextWindow > 0) {
-            add(
-                stringResource(
-                    R.string.agent_context_window,
-                    contextWindowText(detail.contextWindow.toLong()),
-                ),
-            )
-        }
-    }.joinToString(" · ").ifBlank { stringResource(R.string.worker_none) }
-    AgentListCard(
-        title = detail.name.ifBlank { detail.id },
-        hint = detail.description.ifBlank { stringResource(R.string.worker_none) },
-        iconRes = R.drawable.ic_children,
-        iconColor = workerStatusColor("idle"),
-        modelLine = model,
-        meta = meta,
-        ready = true,
-        statusText = detail.id,
-        neutralStatus = true,
-        onClick = null,
-        testTag = "child_agent_detail_summary",
-        hintMaxLines = 4,
-        metaMaxLines = 3,
-    )
-    CollapsibleReadOnlySection(
-        title = stringResource(R.string.child_agent_detail_prompt_title),
-        toggleTag = "child_agent_prompt_toggle",
-        expanded = false,
-        headerDetail = stringResource(R.string.agent_prompt_readonly_note),
-    ) {
-        Text(
-            text = detail.prompt.ifBlank { stringResource(R.string.worker_none) },
-            style = MaterialTheme.typography.bodySmall,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 12.sp,
-            lineHeight = 18.sp,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("child_agent_prompt_text"),
-        )
+    // Node currently reports a fixed runtime compaction threshold; the DTO default preserves the
+    // verified 50% behavior against the deployed protocol that does not send the field yet.
+    val thresholdPercent = detail.contextThresholdPercent
+        .takeIf { it in 1..100 }
+        ?: DEFAULT_THRESHOLD_PERCENT
+    val triggerTokens = detail.contextWindow.coerceAtLeast(0).toLong() *
+        thresholdPercent / 100
+    val tokenFormatter = remember { NumberFormat.getIntegerInstance() }
+    val provider = ProviderCatalog.resolve(detail.provider)
+    val providerLabel = ProviderCatalog.find(detail.provider)?.name
+        ?: detail.provider.ifBlank { stringResource(R.string.worker_none) }
+    val modelName = listOf(detail.modelName, detail.modelAlias, detail.modelId)
+        .firstOrNull { it.isNotBlank() }
+        ?: stringResource(R.string.worker_none)
+    val effortText = if (detail.effort.isBlank()) {
+        stringResource(R.string.worker_none)
+    } else {
+        effortLabel(detail.effort)
     }
-    val toolsCount = stringResource(R.string.agent_tools_count, detail.tools.size)
-    CollapsibleReadOnlySection(
-        title = stringResource(R.string.child_agent_detail_tools_title),
-        toggleTag = "child_agent_tools_toggle",
-        expanded = false,
-        headerDetail = toolsCount,
-    ) {
-        if (detail.tools.isEmpty()) {
+
+    SettingsPageHint(detail.description.ifBlank { stringResource(R.string.worker_none) })
+
+    SectionTitle(stringResource(R.string.settings_agent_route_section))
+    AgentModelSummaryCard(
+        provider = provider,
+        providerLabel = providerLabel,
+        modelName = modelName,
+        contextWindowTokens = detail.contextWindow.takeIf { it > 0 }?.toLong(),
+        statusText = stringResource(R.string.agent_read_only_status),
+        statusHighlighted = false,
+        statusTag = "child_agent_status",
+        contentTag = "child_agent_detail_summary",
+        onClick = null,
+    )
+
+    AgentPreferencesCard(
+        effortContent = {
+            AgentPreferenceHeader(
+                title = stringResource(R.string.agent_effort_label),
+                hint = stringResource(R.string.agent_effort_hint),
+            )
+            ReadOnlyPreferenceValue(
+                text = effortText,
+                valueTag = "child_agent_effort_value",
+            )
+        },
+        thresholdContent = {
+            AgentPreferenceHeader(
+                title = stringResource(R.string.agent_threshold_title),
+                hint = stringResource(
+                    R.string.agent_threshold_hint,
+                    thresholdPercent,
+                    tokenFormatter.format(triggerTokens),
+                ),
+                titleTag = "child_agent_threshold_label",
+            )
             Text(
-                text = stringResource(R.string.worker_none),
+                text = stringResource(R.string.agent_threshold_hint_child, thresholdPercent),
                 style = MaterialTheme.typography.bodySmall,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                detail.tools.forEach { tool ->
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = tool.name,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = tool.description,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontSize = 11.5.sp,
-                            lineHeight = 16.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
+            ReadOnlyPreferenceValue(
+                text = "$thresholdPercent%",
+                valueTag = "child_agent_threshold_value",
+            )
+        },
+    )
 
-@Composable
-private fun CollapsibleReadOnlySection(
-    title: String,
-    toggleTag: String,
-    expanded: Boolean,
-    headerDetail: String,
-    content: @Composable () -> Unit,
-) {
-    var open by rememberSaveable(toggleTag) { mutableStateOf(expanded) }
-    QuietCard {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag(toggleTag)
-                    .clickable(role = Role.Button) { open = !open }
-                    .padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = headerDetail,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontSize = 11.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.widthIn(max = 180.dp),
-                )
-                Text(
-                    text = if (open) "−" else "+",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (open) {
-                Column(
-                    modifier = Modifier.padding(bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    content()
-                }
-            }
-        }
-    }
+    AgentContextCard(
+        prompt = detail.prompt.ifBlank { stringResource(R.string.worker_none) },
+        tools = detail.tools.map { tool -> AgentContextTool(tool.name, tool.description) },
+        tagPrefix = "child_agent",
+    )
 }

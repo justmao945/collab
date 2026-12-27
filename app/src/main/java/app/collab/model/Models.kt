@@ -35,7 +35,11 @@ data class NodeAgentTool(
     val description: String = "",
 )
 
-/** Read-only child agent detail from GET /v1/agents/{id}; never persisted as a prompt cache. */
+/**
+ * Read-only child agent detail from GET /v1/agents/{id}; never persisted as a prompt cache.
+ * `contextThresholdPercent` defaults to 50 because the built-in Node runtime compacts at 50% and
+ * the currently deployed protocol omits the field; older/absent fields stay truthful at 50%.
+ */
 @Serializable
 data class NodeAgentDetail(
     val id: String = "",
@@ -48,6 +52,7 @@ data class NodeAgentDetail(
     val effort: String = "",
     val revision: Int = 0,
     val contextWindow: Int = 0,
+    val contextThresholdPercent: Int = DEFAULT_THRESHOLD_PERCENT,
     val prompt: String = "",
     val tools: List<NodeAgentTool> = emptyList(),
 )

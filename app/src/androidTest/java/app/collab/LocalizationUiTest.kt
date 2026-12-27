@@ -140,6 +140,14 @@ class LocalizationUiTest {
         composeRule.onAllNodesWithText("只读状态", substring = true)
             .fetchSemanticsNodes().isNotEmpty()
         assertTrue(
+            "Capabilities must not display child-agent catalog/count content",
+            listOf("child_agent_row_task", "capabilities_agents_empty").all { tag ->
+                composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty()
+            } &&
+                composeRule.onAllNodesWithText("个子智能体", substring = true).fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithText("General Worker").fetchSemanticsNodes().isEmpty(),
+        )
+        assertTrue(
             "Visible old Agent Node wording must be gone",
             composeRule.onAllNodesWithText("智能体节点", substring = true).fetchSemanticsNodes().isEmpty(),
         )

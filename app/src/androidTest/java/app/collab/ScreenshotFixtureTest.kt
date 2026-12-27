@@ -82,6 +82,7 @@ class ScreenshotFixtureTest {
             effort = "high",
             revision = 3,
             contextWindow = 1_048_576,
+            contextThresholdPercent = 50,
             prompt = "Built-in read-only child agent prompt.",
             tools = listOf(
                 NodeAgentTool("read", "Read a file"),

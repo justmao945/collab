@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"collab/node/internal/config"
 	"collab/node/internal/store"
 	"collab/node/internal/tools"
 )
@@ -94,6 +95,9 @@ func TestHealthPairCatalogsNodeAndRemovedRoutes(t *testing.T) {
 		if a["id"] != "task" || len(a) != 9 {
 			t.Fatalf("agent list fields = %v", a)
 		}
+		if _, ok := a["contextThresholdPercent"]; ok {
+			t.Fatalf("agent list exposed threshold: %v", a)
+		}
 	}
 	task := ar.Agents[0]
 	if task["description"] != "General coding, debugging, refactoring, tests, and docs" ||
@@ -111,10 +115,14 @@ func TestHealthPairCatalogsNodeAndRemovedRoutes(t *testing.T) {
 		t.Fatalf("agent detail status=%d body=%s", status, raw)
 	}
 	detail := decodeBody[map[string]any](t, raw)
+	if config.ContextCompactionPercent != 50 {
+		t.Fatalf("ContextCompactionPercent = %d, want 50", config.ContextCompactionPercent)
+	}
 	detailKeys := map[string]bool{
 		"id": true, "name": true, "description": true, "provider": true,
 		"modelAlias": true, "modelName": true, "modelId": true, "effort": true,
-		"revision": true, "contextWindow": true, "prompt": true, "tools": true,
+		"revision": true, "contextWindow": true, "contextThresholdPercent": true,
+		"prompt": true, "tools": true,
 	}
 	if len(detail) != len(detailKeys) {
 		t.Fatalf("agent detail fields = %v", detail)
@@ -130,6 +138,7 @@ func TestHealthPairCatalogsNodeAndRemovedRoutes(t *testing.T) {
 		detail["modelName"] != "DeepSeek V4.1 Flash" || detail["modelId"] != "deepseek-v4.1-flash" ||
 		detail["effort"] != "max" || detail["revision"] != float64(1) ||
 		detail["contextWindow"] != float64(1000000) ||
+		detail["contextThresholdPercent"] != float64(config.ContextCompactionPercent) ||
 		detail["prompt"] != "You are a general-purpose coding worker. Follow the user's requested scope exactly. Inspect the relevant files and current project state before editing. Implement root-cause fixes rather than symptoms. Keep changes small, coherent, and maintainable. Run focused verification for the changes and report exact changes, commands run, and results. Do not commit or push unless the user explicitly requests it. Never expose secrets, credentials, or private data." {
 		t.Fatalf("agent detail = %v", detail)
 	}

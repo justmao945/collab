@@ -67,7 +67,7 @@ fun MarkdownText(
                         builder
                             .linkColor(accent.toArgb())
                             .isLinkUnderlined(true)
-                            .blockMargin(dp(10))
+                            .blockMargin(dp(12))
                             .blockQuoteWidth(max(1, dp(3)))
                             .blockQuoteColor(accent.copy(alpha = 0.55f).toArgb())
                             .listItemColor(accent.copy(alpha = 0.7f).toArgb())
@@ -117,7 +117,7 @@ fun MarkdownText(
                 movementMethod = LinkMovementMethod.getInstance()
                 linksClickable = true
                 includeFontPadding = false
-                setLineSpacing(0f, 1.32f)
+                setLineSpacing(0f, 1.5f)
             }
         },
         update = { view ->

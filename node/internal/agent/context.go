@@ -7,11 +7,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"collab/node/internal/config"
 	"collab/node/internal/provider"
 )
 
 const (
-	compactionPercent  = 50
 	recentCharLimit    = 20_000
 	minCompactionChars = 20_000
 	maxDigestChars     = 12_000
@@ -225,7 +225,7 @@ func (c *modelContext) Compact(force bool) bool {
 }
 
 func (c *modelContext) MaybeCompact(tools []provider.Tool, spec provider.Spec) bool {
-	trigger := spec.ContextWindow * compactionPercent / 100
+	trigger := spec.ContextWindow * config.ContextCompactionPercent / 100
 	if trigger <= 0 {
 		return false
 	}

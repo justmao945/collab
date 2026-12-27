@@ -36,9 +36,8 @@ import app.collab.AppRoute
 import app.collab.CollabUiState
 import app.collab.CollabViewModel
 import app.collab.R
-import app.collab.UiLogic
 
-/** Capabilities: read-only Node status/pair help plus built-in child agents. */
+/** Capabilities: read-only Node status and pairing actions; child agents live under Settings → Agents. */
 @Composable
 fun NodeSettingsScreen(
     state: CollabUiState,
@@ -48,7 +47,6 @@ fun NodeSettingsScreen(
     val paired = state.pairedNode
     val info = state.nodeInfo
     val syncStatus = state.syncStatus
-    val agents = if (paired == null) emptyList() else UiLogic.visibleAgents(state.agents)
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -195,7 +193,6 @@ fun NodeSettingsScreen(
                                 text = stringResource(
                                     R.string.node_readonly_summary,
                                     state.projects.size,
-                                    state.agents.size,
                                 ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -214,20 +211,6 @@ fun NodeSettingsScreen(
                             .testTag("node_pair_button"),
                     )
                 } else {
-                    if (agents.isEmpty()) {
-                        SettingsNotice(
-                            title = stringResource(R.string.child_agents_empty),
-                            message = stringResource(R.string.child_agents_empty_hint),
-                            modifier = Modifier.testTag("capabilities_agents_empty"),
-                        )
-                    } else {
-                        ChildAgentList(
-                            agents = agents,
-                            onOpen = { agentId ->
-                                viewModel.navigate(AppRoute.ChildAgentDetail(agentId))
-                            },
-                        )
-                    }
                     CollabSecondaryButton(
                         text = stringResource(R.string.node_rescan_action),
                         onClick = { viewModel.navigate(AppRoute.PairScanner) },

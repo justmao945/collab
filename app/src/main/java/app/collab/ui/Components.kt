@@ -63,7 +63,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
@@ -443,39 +442,6 @@ fun <T> SegmentedChoice(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-        }
-    }
-}
-
-@Composable
-fun AgentMark(
-    size: Dp = 28.dp,
-    modifier: Modifier = Modifier,
-) {
-    val colors = LocalCollabColors.current
-    val shape = RoundedCornerShape(size * 0.31f)
-    Box(
-        modifier = modifier
-            .size(size)
-            .clip(shape)
-            .background(Brush.linearGradient(listOf(colors.brandStart, colors.brandEnd)))
-            .padding(size * 0.2f),
-        contentAlignment = Alignment.Center,
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = this.size.width
-            val h = this.size.height
-            val cx = w / 2f
-            val cy = h / 2f
-            val path = Path().apply {
-                moveTo(cx, 0f)
-                cubicTo(cx + w * 0.08f, cy * 0.8f, cx + w * 0.3f, cy - h * 0.05f, w, cy)
-                cubicTo(cx + w * 0.3f, cy + h * 0.05f, cx + w * 0.08f, cy * 0.8f, cx, h)
-                cubicTo(cx - w * 0.08f, cy * 0.8f, cx - w * 0.3f, cy + h * 0.05f, 0f, cy)
-                cubicTo(cx - w * 0.3f, cy - h * 0.05f, cx - w * 0.08f, cy * 0.8f, cx, 0f)
-                close()
-            }
-            drawPath(path, Color.White)
         }
     }
 }

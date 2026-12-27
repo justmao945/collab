@@ -212,7 +212,7 @@ class NodeContractTest {
             MockResponse().setBody(
                 """{"id":"task","name":"Task","description":"Builds", """ +
                     """"provider":"kimi","modelAlias":"k3","modelName":"Kimi","modelId":"k3.1-pro", """ +
-                    """"effort":"high","revision":3,"contextWindow":1000000, """ +
+                    """"effort":"high","revision":3,"contextWindow":1000000,"contextThresholdPercent":50, """ +
                     """"prompt":"Read-only prompt","tools":[{"name":"read","description":"Read files"}]}""",
             ),
         )
@@ -229,6 +229,7 @@ class NodeContractTest {
                 effort = "high",
                 revision = 3,
                 contextWindow = 1_000_000,
+                contextThresholdPercent = 50,
                 prompt = "Read-only prompt",
                 tools = listOf(NodeAgentTool("read", "Read files")),
             ),

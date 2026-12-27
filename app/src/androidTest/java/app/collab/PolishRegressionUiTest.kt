@@ -90,6 +90,7 @@ class PolishRegressionUiTest {
         effort = "low",
         revision = 2,
         contextWindow = 1_000_000,
+        contextThresholdPercent = 50,
         prompt = "Read-only child prompt",
         tools = listOf(NodeAgentTool("read", "Read files")),
     )
@@ -137,7 +138,7 @@ class PolishRegressionUiTest {
         assertTouchTargetAtLeast48Dp("composer_functions_button")
         assertTouchTargetAtLeast48Dp("composer_action_button")
         assertTouchTargetAtLeast48Dp("composer_input")
-        composeRule.onNodeWithTag("composer_action_button").assertIsNotEnabled()
+        composeRule.onNodeWithTag("composer_action_button").assertIsEnabled()
         composeRule.onNodeWithTag("composer_input").assertContentDescriptionEquals("Message Collab")
         composeRule.onNodeWithContentDescription("Open functions").assertIsDisplayed()
         val functionsBounds = composeRule.onNodeWithTag("composer_functions_button")

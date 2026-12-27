@@ -30,12 +30,25 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.collab.R
-import app.collab.model.DEFAULT_AGENT_PROMPT
 
+/** One read-only tool row rendered by the shared prompt/tools card. */
+internal data class AgentContextTool(
+    val name: String,
+    val description: String,
+)
+
+/**
+ * Shared prompt/tools disclosure used by Chat and child-agent detail. Callers pass their own
+ * prompt, tool metadata and tag prefix so both surfaces keep identical cards and spacing.
+ */
 @Composable
-internal fun AgentContextCard() {
-    var promptExpanded by rememberSaveable { mutableStateOf(false) }
-    var toolsExpanded by rememberSaveable { mutableStateOf(false) }
+internal fun AgentContextCard(
+    prompt: String,
+    tools: List<AgentContextTool>,
+    tagPrefix: String,
+) {
+    var promptExpanded by rememberSaveable(tagPrefix) { mutableStateOf(false) }
+    var toolsExpanded by rememberSaveable(tagPrefix) { mutableStateOf(false) }
     SectionTitle(stringResource(R.string.settings_agent_context_section))
     QuietCard {
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
@@ -43,7 +56,7 @@ internal fun AgentContextCard() {
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
-                    .testTag("agent_prompt_toggle")
+                    .testTag("${tagPrefix}_prompt_toggle")
                     .clickable(role = Role.Button) { promptExpanded = !promptExpanded }
                     .padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -78,7 +91,7 @@ internal fun AgentContextCard() {
             }
             if (promptExpanded) {
                 Text(
-                    text = DEFAULT_AGENT_PROMPT,
+                    text = prompt,
                     style = MaterialTheme.typography.bodyMedium,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.5.sp,
@@ -90,7 +103,7 @@ internal fun AgentContextCard() {
                         .clip(RoundedCornerShape(14.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
                         .padding(12.dp)
-                        .testTag("agent_prompt_text"),
+                        .testTag("${tagPrefix}_prompt_text"),
                 )
             }
             Hairline()
@@ -98,7 +111,7 @@ internal fun AgentContextCard() {
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
-                    .testTag("agent_tools_toggle")
+                    .testTag("${tagPrefix}_tools_toggle")
                     .clickable(role = Role.Button) { toolsExpanded = !toolsExpanded }
                     .padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -113,10 +126,11 @@ internal fun AgentContextCard() {
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    text = stringResource(R.string.agent_tools_count, directorToolSpecs.size),
+                    text = stringResource(R.string.agent_tools_count, tools.size),
                     style = MaterialTheme.typography.bodySmall,
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("${tagPrefix}_tools_count"),
                 )
                 Icon(
                     painter = painterResource(
@@ -132,30 +146,39 @@ internal fun AgentContextCard() {
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 12.dp)
-                        .testTag("agent_tools_list"),
+                        .testTag("${tagPrefix}_tools_list"),
                     verticalArrangement = Arrangement.spacedBy(9.dp),
                 ) {
-                    directorToolSpecs.forEach { (name, descriptionRes) ->
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(
-                                text = name,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
-                            Text(
-                                text = stringResource(descriptionRes),
-                                style = MaterialTheme.typography.bodySmall,
-                                fontSize = 11.5.sp,
-                                lineHeight = 16.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                    if (tools.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.worker_none),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        tools.forEach { tool ->
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(
+                                    text = tool.name,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                                Text(
+                                    text = tool.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 16.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }

@@ -54,18 +54,19 @@ type agentToolInfo struct {
 }
 
 type agentDetail struct {
-	ID            string          `json:"id"`
-	Name          string          `json:"name"`
-	Description   string          `json:"description"`
-	Provider      string          `json:"provider"`
-	ModelAlias    string          `json:"modelAlias"`
-	ModelName     string          `json:"modelName"`
-	ModelID       string          `json:"modelId"`
-	Effort        string          `json:"effort"`
-	Revision      int             `json:"revision"`
-	ContextWindow int             `json:"contextWindow"`
-	Prompt        string          `json:"prompt"`
-	Tools         []agentToolInfo `json:"tools"`
+	ID                      string          `json:"id"`
+	Name                    string          `json:"name"`
+	Description             string          `json:"description"`
+	Provider                string          `json:"provider"`
+	ModelAlias              string          `json:"modelAlias"`
+	ModelName               string          `json:"modelName"`
+	ModelID                 string          `json:"modelId"`
+	Effort                  string          `json:"effort"`
+	Revision                int             `json:"revision"`
+	ContextWindow           int             `json:"contextWindow"`
+	ContextThresholdPercent int             `json:"contextThresholdPercent"`
+	Prompt                  string          `json:"prompt"`
+	Tools                   []agentToolInfo `json:"tools"`
 }
 
 func (s *Node) handleGetAgent(w http.ResponseWriter, r *http.Request, id string) {
@@ -90,7 +91,8 @@ func (s *Node) handleGetAgent(w http.ResponseWriter, r *http.Request, id string)
 		ID: agent.ID, Name: agent.Name, Description: agent.IntendedUse, Provider: agent.Provider,
 		ModelAlias: agent.ModelAlias, ModelName: agent.ModelName, ModelID: agent.ModelID,
 		Effort: agent.Effort, Revision: agent.Revision, ContextWindow: spec.ContextWindow,
-		Prompt: agent.Prompt, Tools: toolInfos,
+		ContextThresholdPercent: config.ContextCompactionPercent,
+		Prompt:                  agent.Prompt, Tools: toolInfos,
 	})
 }
 

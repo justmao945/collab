@@ -2,7 +2,6 @@ package app.collab.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,14 +9,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -35,11 +32,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -111,6 +105,9 @@ fun AgentSettingsScreen(
         ?: settings.contextThresholdPercent
     val previewTokens = settings.copy(contextThresholdPercent = previewThreshold).thresholdTokens
     val tokenFormatter = remember { NumberFormat.getIntegerInstance() }
+    val chatContextTools = directorToolSpecs.map { (name, descriptionRes) ->
+        AgentContextTool(name, stringResource(descriptionRes))
+    }
 
     Column(
         modifier = Modifier
@@ -146,68 +143,24 @@ fun AgentSettingsScreen(
             )
 
             SectionTitle(stringResource(R.string.settings_agent_route_section))
-            QuietCard {
-                Column {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(role = Role.Button) { viewModel.navigate(AppRoute.AgentModel) }
-                            .testTag("agent_model_route")
-                            .padding(start = 14.dp, end = 12.dp, top = 13.dp, bottom = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(11.dp),
-                    ) {
-                        ProviderMark(provider = provider, size = 44.dp)
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            Text(
-                                text = model.name,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = provider.name + " · " + stringResource(
-                                    R.string.agent_context_window,
-                                    contextWindowText(model.contextWindowTokens),
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                fontSize = 11.5.sp,
-                                lineHeight = 16.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        CollabStatusPill(
-                            text = stringResource(
-                                if (providerReady) {
-                                    R.string.provider_api_key_saved_state
-                                } else {
-                                    R.string.provider_api_key_missing_state
-                                },
-                            ),
-                            containerColor = if (providerReady) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant
-                            },
-                            contentColor = if (providerReady) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.testTag("agent_key_status"),
-                        )
-                        Icon(
-                            painter = painterResource(R.drawable.ic_chevron_right),
-                            contentDescription = null,
-                            tint = LocalCollabColors.current.chevron,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                    if (!providerReady) {
+            AgentModelSummaryCard(
+                provider = provider,
+                providerLabel = provider.name,
+                modelName = model.name,
+                contextWindowTokens = model.contextWindowTokens,
+                statusText = stringResource(
+                    if (providerReady) {
+                        R.string.provider_api_key_saved_state
+                    } else {
+                        R.string.provider_api_key_missing_state
+                    },
+                ),
+                statusHighlighted = providerReady,
+                statusTag = "agent_key_status",
+                contentTag = "agent_model_route",
+                onClick = { viewModel.navigate(AppRoute.AgentModel) },
+                footer = if (!providerReady) {
+                    {
                         Hairline()
                         Row(
                             modifier = Modifier
@@ -239,157 +192,126 @@ fun AgentSettingsScreen(
                             }
                         }
                     }
-                }
-            }
+                } else {
+                    null
+                },
+            )
 
-            SectionTitle(stringResource(R.string.settings_agent_preferences_section))
-            QuietCard {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text(
-                                text = stringResource(R.string.agent_effort_label),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
+            AgentPreferencesCard(
+                effortContent = {
+                    AgentPreferenceHeader(
+                        title = stringResource(R.string.agent_effort_label),
+                        hint = stringResource(R.string.agent_effort_hint),
+                    )
+                    SegmentedChoice(
+                        options = model.efforts.map { option -> option to effortLabel(option) },
+                        selected = effort,
+                        onSelect = { selected ->
+                            if (selected != effort) {
+                                effort = selected
+                                persist(nextEffort = selected)
+                            }
+                        },
+                        tagPrefix = "agent_effort",
+                    )
+                },
+                thresholdContent = {
+                    AgentPreferenceHeader(
+                        title = stringResource(R.string.agent_threshold_title),
+                        hint = if (thresholdValid) {
+                            stringResource(
+                                R.string.agent_threshold_hint,
+                                previewThreshold,
+                                tokenFormatter.format(previewTokens),
                             )
-                            Text(
-                                text = stringResource(R.string.agent_effort_hint),
-                                style = MaterialTheme.typography.bodySmall,
-                                fontSize = 11.5.sp,
-                                lineHeight = 16.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        } else {
+                            stringResource(
+                                R.string.agent_threshold_invalid,
+                                MIN_THRESHOLD_PERCENT,
+                                MAX_THRESHOLD_PERCENT,
                             )
-                        }
-                        SegmentedChoice(
-                            options = model.efforts.map { option -> option to effortLabel(option) },
-                            selected = effort,
-                            onSelect = { selected ->
-                                if (selected != effort) {
-                                    effort = selected
-                                    persist(nextEffort = selected)
-                                }
+                        },
+                        titleTag = "agent_threshold_label",
+                        isError = !thresholdValid,
+                    )
+                    Text(
+                        text = stringResource(R.string.agent_threshold_hint_extra),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .testTag("agent_threshold_field"),
+                        shape = CollabFieldShape,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (thresholdValid) {
+                                MaterialTheme.colorScheme.outlineVariant
+                            } else {
+                                MaterialTheme.colorScheme.error
                             },
-                            tagPrefix = "agent_effort",
-                        )
-                    }
-                    Hairline()
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ),
+                        tonalElevation = 0.dp,
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text(
-                                text = stringResource(R.string.agent_threshold_title),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.testTag("agent_threshold_label"),
-                            )
-                            Text(
-                                text = if (thresholdValid) {
-                                    stringResource(
-                                        R.string.agent_threshold_hint,
-                                        previewThreshold,
-                                        tokenFormatter.format(previewTokens),
-                                    )
-                                } else {
-                                    stringResource(
-                                        R.string.agent_threshold_invalid,
-                                        MIN_THRESHOLD_PERCENT,
-                                        MAX_THRESHOLD_PERCENT,
-                                    )
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                fontSize = 11.5.sp,
-                                lineHeight = 16.sp,
-                                color = if (thresholdValid) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                } else {
-                                    MaterialTheme.colorScheme.error
-                                },
-                            )
-                            Text(
-                                text = stringResource(R.string.agent_threshold_hint_extra),
-                                style = MaterialTheme.typography.bodySmall,
-                                fontSize = 11.5.sp,
-                                lineHeight = 16.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Surface(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 52.dp)
-                                .testTag("agent_threshold_field"),
-                            shape = CollabFieldShape,
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(
-                                1.dp,
-                                if (thresholdValid) {
-                                    MaterialTheme.colorScheme.outlineVariant
-                                } else {
-                                    MaterialTheme.colorScheme.error
-                                },
-                            ),
-                            tonalElevation = 0.dp,
+                                .padding(horizontal = 14.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(
+                            BasicTextField(
+                                value = thresholdText,
+                                onValueChange = { raw ->
+                                    val filtered = raw.filter { it.isDigit() }.take(3)
+                                    thresholdText = filtered
+                                    val parsed = filtered.toIntOrNull()
+                                    if (parsed != null &&
+                                        parsed in MIN_THRESHOLD_PERCENT..MAX_THRESHOLD_PERCENT &&
+                                        parsed != settings.contextThresholdPercent
+                                    ) {
+                                        persist(nextThreshold = parsed)
+                                    }
+                                },
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                BasicTextField(
-                                    value = thresholdText,
-                                    onValueChange = { raw ->
-                                        val filtered = raw.filter { it.isDigit() }.take(3)
-                                        thresholdText = filtered
-                                        val parsed = filtered.toIntOrNull()
-                                        if (parsed != null &&
-                                            parsed in MIN_THRESHOLD_PERCENT..MAX_THRESHOLD_PERCENT &&
-                                            parsed != settings.contextThresholdPercent
-                                        ) {
-                                            persist(nextThreshold = parsed)
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("agent_threshold_input"),
-                                    singleLine = true,
-                                    textStyle = TextStyle(
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        textAlign = TextAlign.End,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    ),
-                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                    keyboardOptions = KeyboardOptions(
-                                        keyboardType = KeyboardType.Number,
-                                        imeAction = ImeAction.Done,
-                                    ),
-                                    keyboardActions = KeyboardActions(
-                                        onDone = { focusManager.clearFocus() },
-                                    ),
-                                )
-                                Text(
-                                    text = "%",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontSize = 13.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                                    .weight(1f)
+                                    .testTag("agent_threshold_input"),
+                                singleLine = true,
+                                textStyle = TextStyle(
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.End,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Number,
+                                    imeAction = ImeAction.Done,
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onDone = { focusManager.clearFocus() },
+                                ),
+                            )
+                            Text(
+                                text = "%",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
-                }
-            }
+                },
+            )
 
-            AgentContextCard()
+            AgentContextCard(
+                prompt = DEFAULT_AGENT_PROMPT,
+                tools = chatContextTools,
+                tagPrefix = "agent",
+            )
         }
     }
 }

@@ -25,9 +25,13 @@ const (
 	NodeConfigVersion   = 1
 	DefaultDeviceListen = "0.0.0.0:7443"
 	DefaultMaxDevices   = 200
-	PairingTTL          = 5 * time.Minute
-	LogRetentionDays    = 7
-	MaxConfigBytes      = 1 << 20
+	// ContextCompactionPercent is the fixed proactive compaction threshold as a
+	// percentage of the allowlisted model's context window. It is advertised
+	// on GET /v1/agents/{id} and is not user-configurable.
+	ContextCompactionPercent = 50
+	PairingTTL               = 5 * time.Minute
+	LogRetentionDays         = 7
+	MaxConfigBytes           = 1 << 20
 )
 
 var (
