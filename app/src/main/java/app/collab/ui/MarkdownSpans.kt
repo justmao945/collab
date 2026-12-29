@@ -2,20 +2,21 @@ package app.collab.ui
 
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.text.Layout
 import android.text.Spanned
 import android.text.TextPaint
+import android.text.style.CharacterStyle
 import android.text.style.LeadingMarginSpan
 import android.text.style.LineBackgroundSpan
 import android.text.style.LineHeightSpan
 import android.text.style.MetricAffectingSpan
+import android.text.style.ReplacementSpan
 import android.widget.TextView
 import java.lang.ref.WeakReference
+import kotlin.math.ceil
 import kotlin.math.max
-import kotlin.math.min
 
 internal data class MarkdownSpanRange<T>(
     val span: T,
@@ -24,51 +25,76 @@ internal data class MarkdownSpanRange<T>(
 )
 
 /**
- * Vertical bounds for an inline-code background box. The box is anchored to the shared text
- * baseline and uses the code font's own ascent/descent plus equal padding, so it stays centered
- * at every text size instead of relying on a fixed offset.
+ * Inline code keeps its real text for selection/copy and its monospace accent styling, but has
+ * no painted background; [MarkdownInlineCodePaddingSpan] reserves the transparent whitespace.
  */
-internal fun inlineCodeVerticalBounds(
-    baseline: Float,
-    ascent: Float,
-    descent: Float,
-    verticalPadding: Float,
-): ClosedFloatingPointRange<Float> {
-    val top = baseline + ascent - verticalPadding
-    val bottom = baseline + descent + verticalPadding
-    return top..bottom
-}
-
-/** Inline code keeps its real text for selection/copy; the rounded box is painted separately. */
 internal class MarkdownInlineCodeSpan(
     private val textColor: Int,
-    val backgroundColor: Int,
-    val horizontalPadding: Float,
-    val verticalPadding: Float,
     private val textSizeRatio: Float,
 ) : MetricAffectingSpan() {
-    var ascent: Float = 0f
-        private set
-    var descent: Float = 0f
-        private set
+    override fun updateMeasureState(paint: TextPaint) = apply(paint)
 
-    override fun updateMeasureState(paint: TextPaint) {
-        apply(paint)
-        ascent = paint.ascent()
-        descent = paint.descent()
-    }
-
-    override fun updateDrawState(paint: TextPaint) {
-        apply(paint)
-        ascent = paint.ascent()
-        descent = paint.descent()
-    }
+    override fun updateDrawState(paint: TextPaint) = apply(paint)
 
     private fun apply(paint: TextPaint) {
         paint.typeface = Typeface.MONOSPACE
         paint.textSize = paint.textSize * textSizeRatio
         paint.color = textColor
         paint.bgColor = 0
+    }
+}
+
+/**
+ * Reserves inner padding plus the unpainted outer gap inside the layout for the first and last
+ * grapheme cluster of an inline code span while drawing the real character with the already-styled
+ * code paint. Because only edge clusters use a [ReplacementSpan], long inline code still wraps
+ * between characters and copy/selection continues to see the original text.
+ */
+internal class MarkdownInlineCodePaddingSpan(
+    private val leftPadding: Float,
+    private val rightPadding: Float,
+) : ReplacementSpan() {
+    private val drawPaint = TextPaint()
+
+    override fun getSize(
+        paint: Paint,
+        text: CharSequence,
+        start: Int,
+        end: Int,
+        fm: Paint.FontMetricsInt?,
+    ): Int {
+        if (fm != null) paint.getFontMetricsInt(fm)
+        val width = paint.measureText(text, start, end) + leftPadding + rightPadding
+        return ceil(width).toInt()
+    }
+
+    override fun draw(
+        canvas: Canvas,
+        text: CharSequence,
+        start: Int,
+        end: Int,
+        x: Float,
+        top: Int,
+        y: Int,
+        bottom: Int,
+        paint: Paint,
+    ) {
+        drawPaint.set(paint)
+        if (text is Spanned) {
+            val styles = text.getSpans(start, end, CharacterStyle::class.java)
+            for (style in styles) {
+                if (style !is MetricAffectingSpan) style.updateDrawState(drawPaint)
+            }
+        }
+        val baselineShift = (paint as? TextPaint)?.baselineShift ?: 0
+        canvas.drawText(
+            text,
+            start,
+            end,
+            x + leftPadding,
+            (y + baselineShift).toFloat(),
+            drawPaint,
+        )
     }
 }
 
@@ -148,8 +174,8 @@ internal class MarkdownCodeBlockSpan(
 
 /** Adds breathing room after a block without inserting empty lines into the rendered text. */
 internal class MarkdownSpacingSpan(
-    private val topSpacing: Int = 0,
-    private val bottomSpacing: Int = 0,
+    val topSpacing: Int = 0,
+    val bottomSpacing: Int = 0,
 ) : LineHeightSpan {
     override fun chooseHeight(
         text: CharSequence,
@@ -175,23 +201,18 @@ internal class MarkdownSpacingSpan(
 }
 
 /**
- * One [LineBackgroundSpan] over the whole TextView paints code surfaces in layout coordinates.
- * Keeping the drawing here means inline code and code blocks keep real selectable text and can
- * wrap normally instead of using atomic replacement spans.
+ * One [LineBackgroundSpan] over the whole TextView paints the 1dp rounded border of
+ * fenced/indented code blocks in layout coordinates. The code surface itself is transparent.
  */
 internal class MarkdownBackgroundSpan(
     private val viewRef: WeakReference<TextView>,
-    private val inlineRuns: List<MarkdownSpanRange<MarkdownInlineCodeSpan>>,
     private val blockRuns: List<MarkdownSpanRange<MarkdownCodeBlockSpan>>,
-    private val inlineRadius: Float,
     private val blockRadius: Float,
-    private val blockBackgroundColor: Int,
     private val blockBorderColor: Int,
     private val blockBorderWidth: Float,
 ) : LineBackgroundSpan {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rect = RectF()
-    private val path = Path()
 
     override fun drawBackground(
         canvas: Canvas,
@@ -206,10 +227,9 @@ internal class MarkdownBackgroundSpan(
         end: Int,
         lnum: Int,
     ) {
-        if (inlineRuns.isEmpty() && blockRuns.isEmpty()) return
+        if (blockRuns.isEmpty()) return
         val layout = viewRef.get()?.layout ?: return
         drawCodeBlocks(canvas, layout, start, end)
-        drawInlineCode(canvas, layout, text, start, end, baseline)
     }
 
     private fun drawCodeBlocks(canvas: Canvas, layout: Layout, lineStart: Int, lineEnd: Int) {
@@ -227,64 +247,14 @@ internal class MarkdownBackgroundSpan(
             val textLeft = layout.getPrimaryHorizontal(layout.getLineStart(firstLine))
             val boxLeft = (textLeft - span.horizontalPadding).coerceAtLeast(0f)
             val boxRight = layout.width.toFloat()
-            if (boxRight <= boxLeft) continue
-            paint.style = Paint.Style.FILL
-            paint.color = blockBackgroundColor
-            canvas.drawRoundRect(boxLeft, boxTop, boxRight, boxBottom, blockRadius, blockRadius, paint)
-            if (blockBorderWidth > 0f) {
-                paint.style = Paint.Style.STROKE
-                paint.strokeWidth = blockBorderWidth
-                paint.color = blockBorderColor
-                val inset = blockBorderWidth / 2f
-                rect.set(boxLeft + inset, boxTop + inset, boxRight - inset, boxBottom - inset)
-                val strokeRadius = (blockRadius - inset).coerceAtLeast(0f)
-                canvas.drawRoundRect(rect, strokeRadius, strokeRadius, paint)
-            }
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun drawInlineCode(
-        canvas: Canvas,
-        layout: Layout,
-        text: CharSequence,
-        lineStart: Int,
-        lineEnd: Int,
-        baseline: Int,
-    ) {
-        for (run in inlineRuns) {
-            if (run.start >= lineEnd || run.end <= lineStart) continue
-            val segmentStart = max(run.start, lineStart)
-            val rawEnd = min(run.end, lineEnd)
-            val segmentEnd = if (rawEnd > segmentStart && text[rawEnd - 1] == '\n') rawEnd - 1 else rawEnd
-            if (segmentEnd <= segmentStart) continue
-            val span = run.span
-            if (span.ascent == 0f && span.descent == 0f) continue
-            path.reset()
-            layout.getSelectionPath(segmentStart, segmentEnd, path)
-            path.computeBounds(rect, true)
-            if (rect.right <= rect.left) continue
-            val bounds = inlineCodeVerticalBounds(
-                baseline = baseline.toFloat(),
-                ascent = span.ascent,
-                descent = span.descent,
-                verticalPadding = span.verticalPadding,
-            )
-            val boxLeft = (rect.left - span.horizontalPadding).coerceAtLeast(0f)
-            val boxRight = (rect.right + span.horizontalPadding)
-                .coerceAtMost(layout.width.toFloat())
-            if (boxRight <= boxLeft) continue
-            paint.style = Paint.Style.FILL
-            paint.color = span.backgroundColor
-            canvas.drawRoundRect(
-                boxLeft,
-                bounds.start,
-                boxRight,
-                bounds.endInclusive,
-                inlineRadius,
-                inlineRadius,
-                paint,
-            )
+            if (boxRight <= boxLeft || blockBorderWidth <= 0f) continue
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = blockBorderWidth
+            paint.color = blockBorderColor
+            val inset = blockBorderWidth / 2f
+            rect.set(boxLeft + inset, boxTop + inset, boxRight - inset, boxBottom - inset)
+            val strokeRadius = (blockRadius - inset).coerceAtLeast(0f)
+            canvas.drawRoundRect(rect, strokeRadius, strokeRadius, paint)
         }
     }
 }

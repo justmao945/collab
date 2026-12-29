@@ -2,7 +2,9 @@ package app.collab.ui
 
 import android.content.Context
 import android.graphics.Typeface
+import android.text.Layout
 import android.text.Spannable
+import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.widget.TextView
 import androidx.compose.ui.graphics.Color
@@ -15,9 +17,16 @@ import io.noties.markwon.core.CoreProps
 import io.noties.markwon.core.CorePlugin
 import io.noties.markwon.core.MarkwonTheme
 import io.noties.markwon.ext.strikethrough.StrikethroughPlugin
-import io.noties.markwon.ext.tables.TablePlugin
 import java.lang.ref.WeakReference
+import java.text.BreakIterator
 import kotlin.math.max
+import org.commonmark.ext.gfm.tables.TableBlock
+import org.commonmark.ext.gfm.tables.TableBody
+import org.commonmark.ext.gfm.tables.TableCell
+import org.commonmark.ext.gfm.tables.TableHead
+import org.commonmark.ext.gfm.tables.TableRow
+import org.commonmark.ext.gfm.tables.TablesExtension
+import org.commonmark.parser.Parser
 import org.commonmark.node.BulletList
 import org.commonmark.node.Code
 import org.commonmark.node.FencedCodeBlock
@@ -33,9 +42,7 @@ import org.commonmark.node.ThematicBreak
 /** Theme-derived Markdown colors; one source for both light and dark palettes. */
 internal data class MarkdownPalette(
     val accent: Color,
-    val codeBackground: Color,
     val codeInk: Color,
-    val preBackground: Color,
     val preInk: Color,
     val border: Color,
 )
@@ -43,9 +50,7 @@ internal data class MarkdownPalette(
 /** Pixel dimensions and colors used by the native Markwon renderer and its spans. */
 internal data class MarkdownStyle(
     val accent: Int,
-    val codeBackground: Int,
     val codeInk: Int,
-    val preBackground: Int,
     val preInk: Int,
     val border: Int,
     val divider: Int,
@@ -60,8 +65,7 @@ internal data class MarkdownStyle(
     val codeVerticalPadding: Int,
     val codeRadius: Int,
     val inlineHorizontalPadding: Int,
-    val inlineVerticalPadding: Int,
-    val inlineRadius: Int,
+    val inlineOuterGap: Int,
     val paragraphSpacing: Int,
     val listItemSpacing: Int,
     val listSpacing: Int,
@@ -69,22 +73,24 @@ internal data class MarkdownStyle(
     val headingBottomSpacing: Int,
     val codeBottomSpacing: Int,
     val thematicBreakSpacing: Int,
+    val tableCellPadding: Int,
+    val tableCellVerticalPadding: Int,
+    val tableRadius: Int,
 ) {
     companion object {
         fun create(context: Context, palette: MarkdownPalette): MarkdownStyle {
             val density = context.resources.displayMetrics.density
+            val accent = palette.accent.toArgb()
             fun dp(value: Int): Int = (value * density).toInt()
             fun stroke(value: Int): Int = max(1, dp(value))
             return MarkdownStyle(
-                accent = palette.accent.toArgb(),
-                codeBackground = palette.codeBackground.toArgb(),
+                accent = accent,
                 codeInk = palette.codeInk.toArgb(),
-                preBackground = palette.preBackground.toArgb(),
                 preInk = palette.preInk.toArgb(),
                 border = palette.border.toArgb(),
                 divider = palette.border.toArgb(),
-                blockQuoteColor = palette.accent.copy(alpha = 0.55f).toArgb(),
-                listItemColor = palette.accent.copy(alpha = 0.7f).toArgb(),
+                blockQuoteColor = accent,
+                listItemColor = accent,
                 blockMargin = dp(12),
                 blockQuoteWidth = stroke(3),
                 bulletStrokeWidth = stroke(2),
@@ -94,8 +100,7 @@ internal data class MarkdownStyle(
                 codeVerticalPadding = dp(10),
                 codeRadius = dp(12),
                 inlineHorizontalPadding = dp(5),
-                inlineVerticalPadding = dp(2),
-                inlineRadius = dp(6),
+                inlineOuterGap = dp(3),
                 paragraphSpacing = dp(8),
                 listItemSpacing = dp(2),
                 listSpacing = dp(6),
@@ -103,6 +108,9 @@ internal data class MarkdownStyle(
                 headingBottomSpacing = dp(5),
                 codeBottomSpacing = dp(8),
                 thematicBreakSpacing = dp(8),
+                tableCellPadding = dp(10),
+                tableCellVerticalPadding = dp(8),
+                tableRadius = dp(12),
             )
         }
     }
@@ -115,10 +123,11 @@ internal fun normalizeMarkdownCodeBlock(literal: String): String {
     return normalized.trimEnd('\n')
 }
 
+internal const val MARKDOWN_LINE_SPACING_MULTIPLIER = 1.5f
+
 internal fun buildMarkdown(context: Context, style: MarkdownStyle): Markwon =
     Markwon.builderNoCore(context)
         .usePlugin(StrikethroughPlugin.create())
-        .usePlugin(TablePlugin.create(context))
         .usePlugin(MarkdownCorePlugin(style))
         .build()
 
@@ -139,6 +148,13 @@ internal fun hasFollowingContent(node: Node): Boolean {
  * stock CorePlugin after our overrides and restore NBSP code padding/native code backgrounds.
  */
 private class MarkdownCorePlugin(private val style: MarkdownStyle) : CorePlugin() {
+    private val clusterIterator = BreakIterator.getCharacterInstance()
+
+    override fun configureParser(builder: Parser.Builder) {
+        super.configureParser(builder)
+        builder.extensions(listOf(TablesExtension.create()))
+    }
+
     override fun configureTheme(builder: MarkwonTheme.Builder) {
         builder
             .linkColor(style.accent)
@@ -197,9 +213,16 @@ private class MarkdownCorePlugin(private val style: MarkdownStyle) : CorePlugin(
         builder.on(Code::class.java, object : MarkwonVisitor.NodeVisitor<Code> {
             override fun visit(visitor: MarkwonVisitor, node: Code) {
                 val start = visitor.length()
-                visitor.builder().append(node.literal)
+                val literal = node.literal
+                visitor.builder().append(literal)
+                val end = visitor.length()
+                if (end <= start) return
                 visitor.setSpansForNodeOptional(node, start)
+                addInlineCodePadding(visitor, literal, start)
             }
+        })
+        builder.on(TableBlock::class.java, object : MarkwonVisitor.NodeVisitor<TableBlock> {
+            override fun visit(visitor: MarkwonVisitor, node: TableBlock) = visitTable(visitor, node)
         })
     }
 
@@ -208,9 +231,6 @@ private class MarkdownCorePlugin(private val style: MarkdownStyle) : CorePlugin(
         builder.setFactory(Code::class.java, SpanFactory { _, _ ->
             MarkdownInlineCodeSpan(
                 textColor = style.codeInk,
-                backgroundColor = style.codeBackground,
-                horizontalPadding = style.inlineHorizontalPadding.toFloat(),
-                verticalPadding = style.inlineVerticalPadding.toFloat(),
                 textSizeRatio = INLINE_CODE_SIZE_RATIO,
             )
         })
@@ -230,28 +250,101 @@ private class MarkdownCorePlugin(private val style: MarkdownStyle) : CorePlugin(
         super.beforeSetText(view, text)
         val spannable = text as? Spannable ?: return
         if (text.isEmpty()) return
-        val inlineRuns = spannable.getSpans(0, text.length, MarkdownInlineCodeSpan::class.java)
-            .map { span ->
-                MarkdownSpanRange(span, spannable.getSpanStart(span), spannable.getSpanEnd(span))
-            }
-            .filter { it.start >= 0 && it.end > it.start }
         val blockRuns = spannable.getSpans(0, text.length, MarkdownCodeBlockSpan::class.java)
             .map { span ->
                 MarkdownSpanRange(span, spannable.getSpanStart(span), spannable.getSpanEnd(span))
             }
             .filter { it.start >= 0 && it.end > it.start }
-        if (inlineRuns.isEmpty() && blockRuns.isEmpty()) return
-        val background = MarkdownBackgroundSpan(
-            viewRef = WeakReference(view),
-            inlineRuns = inlineRuns,
-            blockRuns = blockRuns,
-            inlineRadius = style.inlineRadius.toFloat(),
-            blockRadius = style.codeRadius.toFloat(),
-            blockBackgroundColor = style.preBackground,
-            blockBorderColor = style.border,
-            blockBorderWidth = style.borderWidth.toFloat(),
-        )
-        spannable.setSpan(background, 0, text.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+        if (blockRuns.isNotEmpty()) {
+            val background = MarkdownBackgroundSpan(
+                viewRef = WeakReference(view),
+                blockRuns = blockRuns,
+                blockRadius = style.codeRadius.toFloat(),
+                blockBorderColor = style.border,
+                blockBorderWidth = style.borderWidth.toFloat(),
+            )
+            spannable.setSpan(background, 0, text.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+        }
+    }
+
+    private fun visitTable(visitor: MarkwonVisitor, table: TableBlock) {
+        visitor.blockStart(table)
+        val rows = ArrayList<List<MarkdownTableCell>>()
+        var headerRows = 0
+        var section = table.firstChild
+        while (section != null) {
+            when (section) {
+                is TableHead -> {
+                    var row = section.firstChild
+                    while (row != null) {
+                        if (row is TableRow) {
+                            rows.add(extractTableRow(visitor, row))
+                            headerRows++
+                        }
+                        row = row.next
+                    }
+                }
+                is TableBody -> {
+                    var row = section.firstChild
+                    while (row != null) {
+                        if (row is TableRow) rows.add(extractTableRow(visitor, row))
+                        row = row.next
+                    }
+                }
+                is TableRow -> rows.add(extractTableRow(visitor, section))
+            }
+            section = section.next
+        }
+        val plain = rows.joinToString("\n") { row ->
+            row.joinToString(" ") { cell -> cell.text.toString() }
+        }
+        val start = visitor.length()
+        if (plain.isNotEmpty()) visitor.builder().append(plain)
+        visitor.blockEnd(table)
+        if (plain.isNotEmpty()) {
+            // Setting the span after blockEnd includes the table's trailing newline, so the
+            // paragraph line starts immediately after the card's real layout gap.
+            visitor.setSpans(
+                start,
+                MarkdownTableSpan(
+                    spanStart = start,
+                    rows = rows,
+                    headerRows = headerRows,
+                    gapAfter = if (hasFollowingContent(table)) style.paragraphSpacing else 0,
+                    borderColor = style.border,
+                    borderWidth = style.borderWidth.toFloat(),
+                    radius = style.tableRadius.toFloat(),
+                    cellHorizontalPadding = style.tableCellPadding,
+                    cellVerticalPadding = style.tableCellVerticalPadding,
+                ),
+            )
+        }
+    }
+
+    private fun extractTableRow(visitor: MarkwonVisitor, row: TableRow): List<MarkdownTableCell> {
+        val cells = ArrayList<MarkdownTableCell>()
+        var node = row.firstChild
+        while (node != null) {
+            if (node is TableCell) {
+                val start = visitor.length()
+                visitor.visitChildren(node)
+                val end = visitor.length()
+                val cellText = SpannableStringBuilder(visitor.builder().subSequence(start, end))
+                visitor.builder().removeFromEnd(start)
+                for (i in cellText.length - 1 downTo 0) {
+                    if (cellText[i] == '\n' || cellText[i] == '\r') cellText.replace(i, i + 1, " ")
+                }
+                cells.add(MarkdownTableCell(cellText, tableAlignment(node.alignment)))
+            }
+            node = node.next
+        }
+        return cells
+    }
+
+    private fun tableAlignment(alignment: TableCell.Alignment?): Layout.Alignment = when (alignment) {
+        TableCell.Alignment.CENTER -> Layout.Alignment.ALIGN_CENTER
+        TableCell.Alignment.RIGHT -> Layout.Alignment.ALIGN_OPPOSITE
+        else -> Layout.Alignment.ALIGN_NORMAL
     }
 
     private fun visitParagraph(visitor: MarkwonVisitor, node: Paragraph) {
@@ -322,6 +415,49 @@ private class MarkdownCorePlugin(private val style: MarkdownStyle) : CorePlugin(
             visitor.setSpans(start, MarkdownSpacingSpan(bottomSpacing = style.thematicBreakSpacing))
         }
         visitor.blockEnd(node)
+    }
+
+    private fun addInlineCodePadding(visitor: MarkwonVisitor, literal: String, start: Int) {
+        val padding = (style.inlineHorizontalPadding + style.inlineOuterGap).toFloat()
+        if (padding <= 0f || literal.isEmpty()) return
+        val firstEnd = firstClusterEnd(literal)
+        val lastStart = lastClusterStart(literal)
+        val builder = visitor.builder()
+        val length = literal.length
+        if (firstEnd == length && lastStart == 0) {
+            builder.setSpan(
+                MarkdownInlineCodePaddingSpan(padding, padding),
+                start,
+                start + length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+        } else {
+            builder.setSpan(
+                MarkdownInlineCodePaddingSpan(padding, 0f),
+                start,
+                start + firstEnd,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+            builder.setSpan(
+                MarkdownInlineCodePaddingSpan(0f, padding),
+                start + lastStart,
+                start + length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+        }
+    }
+
+    private fun firstClusterEnd(text: String): Int {
+        clusterIterator.setText(text)
+        val end = clusterIterator.next()
+        return if (end == BreakIterator.DONE) text.length else end
+    }
+
+    private fun lastClusterStart(text: String): Int {
+        clusterIterator.setText(text)
+        clusterIterator.last()
+        val start = clusterIterator.previous()
+        return if (start == BreakIterator.DONE) 0 else start
     }
 
     private fun isInTightList(node: Paragraph): Boolean {

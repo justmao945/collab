@@ -28,37 +28,6 @@ class MarkdownRenderingTest {
     }
 
     @Test
-    fun inlineCodeBackgroundIsCenteredOnFontMetricsAtMultipleSizes() {
-        val base = inlineCodeVerticalBounds(
-            baseline = 100f,
-            ascent = -18f,
-            descent = 5f,
-            verticalPadding = 3f,
-        )
-        assertEquals(79f, base.start, 0.001f)
-        assertEquals(108f, base.endInclusive, 0.001f)
-
-        val large = inlineCodeVerticalBounds(
-            baseline = 100f,
-            ascent = -27f,
-            descent = 7.5f,
-            verticalPadding = 3f,
-        )
-        assertEquals(70f, large.start, 0.001f)
-        assertEquals(110.5f, large.endInclusive, 0.001f)
-
-        val shifted = inlineCodeVerticalBounds(
-            baseline = 140f,
-            ascent = -18f,
-            descent = 5f,
-            verticalPadding = 3f,
-        )
-        assertEquals(40f, shifted.start - base.start, 0.001f)
-        assertEquals(40f, shifted.endInclusive - base.endInclusive, 0.001f)
-        assertTrue(large.endInclusive - large.start > base.endInclusive - base.start)
-    }
-
-    @Test
     fun trailingSpacingIsSkippedOnlyForTheFinalDocumentContent() {
         val document = Parser.builder().build().parse("before\n\n- one\n- two\n\nafter")
         val before = document.firstChild

@@ -1,6 +1,8 @@
 package app.collab.ui
 
+import android.content.Context
 import android.graphics.Color as AndroidColor
+import android.text.Spanned
 import android.text.method.LinkMovementMethod
 import android.util.TypedValue
 import android.view.ViewGroup
@@ -16,6 +18,23 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+
+/**
+ * TextView that resolves every table's cell layouts against the real measured content width
+ * before StaticLayout builds the paragraph, so the table height reserved in [getSize] is exact.
+ */
+internal class MarkdownTextView(context: Context) : TextView(context) {
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val width = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
+        val spanned = text as? Spanned
+        if (width > 0 && spanned != null) {
+            for (table in spanned.getSpans(0, spanned.length, MarkdownTableSpan::class.java)) {
+                table.prepare(width, paint, currentTextColor)
+            }
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+}
 
 private data class MarkdownRenderKey(
     val markdown: String,
@@ -44,11 +63,9 @@ fun MarkdownText(
     val resolvedColor = if (color == Color.Unspecified) scheme.onSurface else color
     val palette = MarkdownPalette(
         accent = scheme.primary,
-        codeBackground = scheme.surfaceVariant,
         codeInk = scheme.onPrimaryContainer,
-        preBackground = scheme.surfaceContainerLow,
         preInk = scheme.onSurface,
-        border = scheme.outlineVariant,
+        border = scheme.outline,
     )
     val style = remember(context, palette) {
         MarkdownStyle.create(context, palette)
@@ -62,9 +79,7 @@ fun MarkdownText(
         fontSize = fontSize.value,
         themeKey = listOf(
             palette.accent.toArgb(),
-            palette.codeBackground.toArgb(),
             palette.codeInk.toArgb(),
-            palette.preBackground.toArgb(),
             palette.preInk.toArgb(),
             palette.border.toArgb(),
         ),
@@ -72,7 +87,7 @@ fun MarkdownText(
     AndroidView(
         modifier = modifier.testTag("markdown_text"),
         factory = { ctx ->
-            TextView(ctx).apply {
+            MarkdownTextView(ctx).apply {
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -83,7 +98,7 @@ fun MarkdownText(
                 movementMethod = LinkMovementMethod.getInstance()
                 linksClickable = true
                 includeFontPadding = false
-                setLineSpacing(0f, 1.5f)
+                setLineSpacing(0f, MARKDOWN_LINE_SPACING_MULTIPLIER)
             }
         },
         update = { view ->

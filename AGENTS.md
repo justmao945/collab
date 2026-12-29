@@ -37,3 +37,4 @@ cd node && go test ./... && go vet ./...
 
 - Node: `make test` and `make smoke` (or the `node/` Go commands above).
 - Android uses the existing Gradle project under `app/`; keep deterministic/fake provider tests only.
+- Android UI changes: verify on the emulator first (`emulator-5554`) whenever the change can be observed there — render the real Compose screen/path (Compose UI test or the installed debug build), read the screenshot, and check layout numbers — before installing on or reporting to the phone; only device-only behaviour (camera/QR scanning, OEM fonts, real pairing) goes to the phone unverified.
