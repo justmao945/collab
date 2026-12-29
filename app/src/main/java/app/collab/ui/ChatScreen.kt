@@ -14,19 +14,22 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -114,8 +117,14 @@ fun ChatScreen(
     val openWorker: (String) -> Unit = remember(viewModel) {
         { workerId -> viewModel.navigate(AppRoute.WorkerDetail(workerId)) }
     }
+    var composerHeightPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val followThresholdPx = with(density) { TimelineFollow.BOTTOM_THRESHOLD_DP.dp.roundToPx() }
+    val systemBottomInsetPx = WindowInsets.navigationBars.union(WindowInsets.ime).getBottom(density)
+    val composerHeightDp = with(density) { composerHeightPx.toDp() }
+    val bottomContentPadding = with(density) {
+        (composerHeightPx + systemBottomInsetPx).toDp()
+    } + 12.dp
 
     BackHandler(enabled = showFunctions || showContextDetails) {
         if (showContextDetails) {
@@ -182,119 +191,129 @@ fun ChatScreen(
             customAvailable = state.customWallpaperAvailable,
             modifier = Modifier.fillMaxSize(),
         )
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .bottomBarAndImePadding(),
+                .statusBarsPadding(),
         ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-            ) {
-                if (timeline.isEmpty() && !state.directorActive && state.streamingText.isEmpty()) {
-                    SelectionContainer(modifier = Modifier.fillMaxSize()) {
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            EmptyChatState(
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .widthIn(max = 360.dp)
-                                    .fillMaxWidth(),
-                            )
-                        }
+            if (timeline.isEmpty() && !state.directorActive && state.streamingText.isEmpty()) {
+                SelectionContainer(modifier = Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(bottom = bottomContentPadding),
+                    ) {
+                        EmptyChatState(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .widthIn(max = 360.dp)
+                                .fillMaxWidth(),
+                        )
                     }
-                } else {
-                    SelectionContainer(modifier = Modifier.fillMaxSize()) {
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            LazyColumn(
-                                state = listState,
-                                modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .widthIn(max = 720.dp)
-                                    .fillMaxSize()
-                                    .testTag("timeline_list"),
-                                contentPadding = PaddingValues(
-                                    start = 16.dp,
-                                    end = 16.dp,
-                                    top = 16.dp,
-                                    bottom = 12.dp,
-                                ),
-                                verticalArrangement = Arrangement.spacedBy(20.dp),
-                            ) {
-                                items(items = timeline, key = { it.id }) { item ->
-                                    TimelineRow(
-                                        item = item,
-                                        worker = item.refId?.let { state.worker(it) },
-                                        onOpenWorker = openWorker,
-                                    )
-                                }
+                }
+            } else {
+                SelectionContainer(modifier = Modifier.fillMaxSize()) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .widthIn(max = 720.dp)
+                                .fillMaxSize()
+                                .testTag("timeline_list"),
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = 16.dp,
+                                bottom = bottomContentPadding,
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(20.dp),
+                        ) {
+                            items(items = timeline, key = { it.id }) { item ->
+                                TimelineRow(
+                                    item = item,
+                                    worker = item.refId?.let { state.worker(it) },
+                                    onOpenWorker = openWorker,
+                                )
                             }
                         }
                     }
                 }
-                if (showFunctions || showContextDetails) {
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.22f))
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = {
-                                    showFunctions = false
-                                    showContextDetails = false
-                                },
-                            )
-                            .then(
-                                if (showContextDetails) {
-                                    Modifier.semantics {
-                                        contentDescription = contextDismissDescription
-                                    }
-                                } else {
-                                    Modifier
-                                },
-                            )
-                            .testTag(
-                                if (showContextDetails) "context_detail_scrim" else "function_sheet_scrim",
-                            ),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (showContextDetails) {
-                            ContextUsagePanel(
-                                lastPromptTokens = state.lastPromptTokens,
-                                contextWindowTokens = state.agentSettings.model.contextWindowTokens,
-                                triggerTokens = state.agentSettings.thresholdTokens,
-                                modifier = Modifier
-                                    .widthIn(max = 720.dp)
-                                    .fillMaxWidth(),
-                            )
-                        } else {
-                            FunctionPanel(
-                                runningTasks = UiLogic.runningBadgeCount(state.workers),
-                                onSelect = { item ->
-                                    showFunctions = false
-                                    viewModel.navigate(
-                                        when (item) {
-                                            FunctionItem.TASKS -> AppRoute.Tasks
-                                            FunctionItem.SETTINGS -> AppRoute.Settings
-                                        },
-                                    )
-                                },
-                                modifier = Modifier
-                                    .widthIn(max = 720.dp)
-                                    .fillMaxWidth(),
-                            )
-                        }
+            }
+            if (showFunctions || showContextDetails) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.22f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {
+                                showFunctions = false
+                                showContextDetails = false
+                            },
+                        )
+                        .then(
+                            if (showContextDetails) {
+                                Modifier.semantics {
+                                    contentDescription = contextDismissDescription
+                                }
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .testTag(
+                            if (showContextDetails) "context_detail_scrim" else "function_sheet_scrim",
+                        ),
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .bottomBarAndImePadding()
+                        .padding(
+                            start = 12.dp,
+                            end = 12.dp,
+                            top = 8.dp,
+                            bottom = composerHeightDp + 8.dp,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (showContextDetails) {
+                        ContextUsagePanel(
+                            lastPromptTokens = state.lastPromptTokens,
+                            contextWindowTokens = state.agentSettings.model.contextWindowTokens,
+                            triggerTokens = state.agentSettings.thresholdTokens,
+                            modifier = Modifier
+                                .widthIn(max = 720.dp)
+                                .fillMaxWidth(),
+                        )
+                    } else {
+                        FunctionPanel(
+                            runningTasks = UiLogic.runningBadgeCount(state.workers),
+                            onSelect = { item ->
+                                showFunctions = false
+                                viewModel.navigate(
+                                    when (item) {
+                                        FunctionItem.TASKS -> AppRoute.Tasks
+                                        FunctionItem.SETTINGS -> AppRoute.Settings
+                                    },
+                                )
+                            },
+                            modifier = Modifier
+                                .widthIn(max = 720.dp)
+                                .fillMaxWidth(),
+                        )
                     }
                 }
             }
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .bottomBarAndImePadding(),
+        ) {
             ComposerBar(
                 state = state,
                 functionsOpen = showFunctions,
@@ -317,7 +336,10 @@ fun ChatScreen(
                     showContextDetails = false
                     viewModel.sendDraft()
                 },
-                onHeightChanged = onComposerHeightChanged,
+                onHeightChanged = { height ->
+                    composerHeightPx = height
+                    onComposerHeightChanged(height)
+                },
             )
         }
     }

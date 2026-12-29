@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -138,12 +139,16 @@ internal fun ComposerBar(
     val actionDescription = listOfNotNull(sendDescription, usageDescription, contextDetailsDescription)
         .joinToString(", ")
     val placeholderText = stringResource(R.string.composer_placeholder)
+    // Craft's composer pill sits over the timeline; a translucent surface keeps text scrolling
+    // underneath readable while the input and controls stay legible in both themes.
+    val surfaceAlpha = if (isSystemInDarkTheme()) 0.80f else 0.78f
     var focused by remember { mutableStateOf(false) }
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .testTag("composer_bar")
             .onSizeChanged { onHeightChanged(it.height) }
-            .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 10.dp),
+            .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
@@ -152,12 +157,12 @@ internal fun ComposerBar(
                 .fillMaxWidth()
                 .heightIn(min = 52.dp),
             shape = RoundedCornerShape(26.dp),
-            color = MaterialTheme.colorScheme.surface,
+            color = MaterialTheme.colorScheme.surface.copy(alpha = surfaceAlpha),
             contentColor = MaterialTheme.colorScheme.onSurface,
             tonalElevation = 0.dp,
             shadowElevation = 8.dp,
             border = BorderStroke(
-                width = 1.dp,
+                width = 1.5.dp,
                 color = if (focused) {
                     MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
                 } else {
