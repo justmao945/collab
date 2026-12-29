@@ -211,12 +211,12 @@ private fun AssistantRow(item: TimelineItem) {
         AssistantMessageHeader()
         when {
             item.status == ChatStore.STATUS_ERROR_NO_KEY -> {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(9.dp))
                 ErrorMessage(text = stringResource(R.string.error_no_api_key))
             }
 
             item.status == ChatStore.STATUS_ERROR -> {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(9.dp))
                 ErrorMessage(
                     text = if (item.content.isBlank()) {
                         stringResource(R.string.message_error_generic)
@@ -228,14 +228,14 @@ private fun AssistantRow(item: TimelineItem) {
 
             item.status == ChatStore.STATUS_STOPPED -> {
                 if (item.content.isNotBlank()) {
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(9.dp))
                     MarkdownText(
                         markdown = item.content,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
                     )
                     Spacer(Modifier.height(4.dp))
                 } else {
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(9.dp))
                 }
                 Text(
                     text = stringResource(R.string.message_stopped),
@@ -246,7 +246,7 @@ private fun AssistantRow(item: TimelineItem) {
 
             else -> {
                 if (item.content.isNotBlank()) {
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(9.dp))
                     if (item.streaming) {
                         SmoothStreamingText(text = item.content)
                     } else {
