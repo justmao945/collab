@@ -24,18 +24,23 @@ import app.collab.db.TodoDao
 import app.collab.db.TodoEntity
 import app.collab.db.TransactionRunner
 import app.collab.model.NodeAgent
+import app.collab.model.NodeConnection
+import app.collab.model.NodeEndpoint
 import app.collab.model.NodeIdentity
 import app.collab.model.NodeInfo
 import app.collab.model.NodeProvider
+import app.collab.data.NodeCatalogStore
+import app.collab.data.trackedActiveKey
 import app.collab.model.PairedNode
+import app.collab.model.toConnection
 import app.collab.model.ProjectInfo
 import app.collab.model.RemoteNodeCachePolicy
 import app.collab.model.WorkerCreateRequest
 import app.collab.model.WorkerSummary
-import app.collab.net.NodeConnection
 import app.collab.net.NodeException
 import app.collab.model.NodeAgentDetail
 import app.collab.net.NodeGateway
+import app.collab.net.QrPayload
 import app.collab.net.WorkerPage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -214,42 +219,131 @@ class FakeTriggerDao : DirectorTriggerDao {
     override fun observeUnconsumedCount(): Flow<Int> = MutableStateFlow(0)
 }
 
+const val TEST_CHANNEL_KEY = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+
+fun testLanEndpoint(host: String = "192.168.1.20", port: Int = 7443) =
+    NodeEndpoint(NodeEndpoint.TYPE_LAN, "ws://$host:$port")
+
+fun testRelayEndpoint(host: String = "relay.example.com", port: Int = 7443) =
+    NodeEndpoint(NodeEndpoint.TYPE_RELAY, "ws://$host:$port")
+
+fun testPairedNode(
+    nodeId: String = "node-1",
+    nodeName: String = "Test Node",
+    deviceId: String = "device-1",
+    token: String = "token-1",
+    pairedAt: Long = 1L,
+    key: String = TEST_CHANNEL_KEY,
+    endpoints: List<NodeEndpoint> = listOf(testLanEndpoint()),
+) = PairedNode(
+    nodeId = nodeId,
+    nodeName = nodeName,
+    key = key,
+    endpoints = endpoints,
+    deviceId = deviceId,
+    token = token,
+    pairedAt = pairedAt,
+)
+
 class FakeNodeDataStore(
     paired: PairedNode? = null,
     private val idempotency: IdempotencyStore = IdempotencyStore(FakeIdempotencyDao()),
 ) : NodeDataStore {
-    var paired: PairedNode? = paired
-    val projects = mutableListOf<ProjectInfo>()
-    val agents = mutableListOf<NodeAgent>()
+    private val nodes = mutableListOf<PairedNode>().apply { if (paired != null) add(paired) }
+    private val tracked = LinkedHashMap<String, TrackedActiveWorkers>()
     val requestKeys = mutableListOf<Pair<String, String>>()
-    var trackedActiveWorkers: TrackedActiveWorkers? = null
+    override val catalog = NodeCatalogStore()
 
-    override suspend fun getTrackedActiveWorkers(): TrackedActiveWorkers? = trackedActiveWorkers
-    override suspend fun setTrackedActiveWorkers(value: TrackedActiveWorkers?) {
-        trackedActiveWorkers = value
+    var paired: PairedNode?
+        get() = nodes.firstOrNull()
+        set(value) {
+            nodes.clear()
+            if (value != null) nodes.add(value)
+            if (value == null) {
+                catalog.clearAll()
+                tracked.clear()
+            }
+        }
+
+    val projects: List<ProjectInfo> get() = catalog.projectsByNode.value.values.flatten()
+    val agents: List<NodeAgent> get() = catalog.agentsByNode.value.values.flatten()
+    val trackedActiveWorkers: TrackedActiveWorkers? get() = tracked.values.firstOrNull()
+
+    fun addPaired(node: PairedNode) {
+        nodes.removeAll { it.nodeId == node.nodeId }
+        nodes += node
     }
 
-    override suspend fun getPaired(): PairedNode? = paired
+    fun pairedNodesSnapshot(): List<PairedNode> = nodes.toList()
+
+    override suspend fun listPaired(): List<PairedNode> = nodes.toList()
+
+    override suspend fun getPaired(nodeId: String): PairedNode? =
+        nodes.firstOrNull { it.nodeId == nodeId.trim() }
+
+    override suspend fun getTrackedActiveWorkers(nodeId: String, deviceId: String): TrackedActiveWorkers? =
+        tracked[trackedActiveKey(nodeId, deviceId)]
+
+    override suspend fun listTrackedActiveWorkers(): List<TrackedActiveWorkers> = tracked.values.toList()
+
+    override suspend fun setTrackedActiveWorkers(value: TrackedActiveWorkers?) {
+        if (value == null) {
+            tracked.clear()
+        } else {
+            tracked[trackedActiveKey(value.nodeId, value.deviceId)] = value
+        }
+    }
+
+    override suspend fun clearAllTrackedActiveWorkers() {
+        tracked.clear()
+    }
+
+    override suspend fun clearTrackedActiveWorkers(nodeId: String, deviceId: String) {
+        tracked.remove(trackedActiveKey(nodeId, deviceId))
+    }
+
+    override suspend fun updateTrackedActiveWorkers(
+        paired: PairedNode,
+        transform: (Set<String>) -> Set<String>,
+    ): TrackedActiveWorkers? {
+        if (!RemoteNodeCachePolicy.ownsCache(getPaired(paired.nodeId), paired.nodeId, paired.deviceId)) {
+            return null
+        }
+        val key = trackedActiveKey(paired.nodeId, paired.deviceId)
+        val existing = tracked[key]?.workerIds.orEmpty()
+        val next = TrackedActiveWorkers(
+            nodeId = paired.nodeId.trim(),
+            deviceId = paired.deviceId,
+            workerIds = transform(existing),
+        )
+        tracked[key] = next
+        return next
+    }
+
     override suspend fun requestIdForKey(key: String, kind: String): String {
         requestKeys += key to kind
         return idempotency.requestIdForKey(key, kind)
     }
+
     override suspend fun replaceProjectsOwnedBy(
         identity: NodeIdentity,
         projects: List<ProjectInfo>,
     ): Boolean {
-        if (!RemoteNodeCachePolicy.ownsCache(paired, identity.nodeId, identity.deviceId)) return false
-        this.projects.clear()
-        this.projects += projects
+        if (!RemoteNodeCachePolicy.ownsCache(getPaired(identity.nodeId), identity.nodeId, identity.deviceId)) {
+            return false
+        }
+        catalog.replaceProjects(identity.nodeId, projects)
         return true
     }
+
     override suspend fun replaceAgentsOwnedBy(
         identity: NodeIdentity,
         agents: List<NodeAgent>,
     ): Boolean {
-        if (!RemoteNodeCachePolicy.ownsCache(paired, identity.nodeId, identity.deviceId)) return false
-        this.agents.clear()
-        this.agents += agents
+        if (!RemoteNodeCachePolicy.ownsCache(getPaired(identity.nodeId), identity.nodeId, identity.deviceId)) {
+            return false
+        }
+        catalog.replaceAgents(identity.nodeId, agents)
         return true
     }
 }
@@ -263,6 +357,10 @@ class FakeNodeGateway : NodeGateway {
         startedAt = "2026-01-01T00:00:00Z",
     )
     var getNodeHandler: (NodeConnection) -> NodeInfo = { nodeInfo }
+    var nodeInfos: MutableMap<String, NodeInfo> = mutableMapOf()
+    var nodeProjects: MutableMap<String, List<ProjectInfo>> = mutableMapOf()
+    var nodeAgents: MutableMap<String, List<NodeAgent>> = mutableMapOf()
+    var nodeWorkers: MutableMap<String, List<WorkerSummary>> = mutableMapOf()
     var projects: List<ProjectInfo> = emptyList()
     var agents: List<NodeAgent> = emptyList()
     var getProjectsHandler: (suspend () -> List<ProjectInfo>)? = null
@@ -274,16 +372,23 @@ class FakeNodeGateway : NodeGateway {
     var workerPages: List<WorkerPage>? = null
     var getWorkersHandler: (suspend (Boolean, String?, Int) -> WorkerPage)? = null
     var readProjectResult: JsonObject = JsonObject(emptyMap())
-    var pairHandler: (app.collab.net.QrPayload, String) -> NodeConnection = { qr, deviceName ->
+    var pairHandler: (QrPayload, NodeEndpoint, String) -> NodeConnection = { qr, endpoint, _ ->
         NodeConnection(
             nodeId = qr.nodeId,
-            origin = qr.origin,
             nodeName = qr.name,
             deviceId = "device-1",
             token = "token-1",
+            key = qr.key,
+            endpoint = endpoint,
         )
     }
     val workerCreateRequests = mutableListOf<WorkerCreateRequest>()
+    val workerCreateNodes = mutableListOf<String>()
+    val workerLookups = mutableListOf<Pair<String, String>>()
+    val workerSteerNodes = mutableListOf<String>()
+    val workerAbortNodes = mutableListOf<String>()
+    val readProjectNodes = mutableListOf<String>()
+    var getWorkerConnectionHandler: (suspend (NodeConnection, String) -> WorkerSummary?)? = null
     var createWorkerHandler: (WorkerCreateRequest) -> WorkerSummary = { request ->
         WorkerSummary(
             id = "worker-${request.requestId.take(8)}",
@@ -307,24 +412,24 @@ class FakeNodeGateway : NodeGateway {
         WorkerSummary(id = workerId, status = "cancelled", updatedAt = 3000)
     }
 
-    override suspend fun pair(qr: app.collab.net.QrPayload, deviceName: String): NodeConnection {
-        calls += "pair:${qr.nodeId}:${qr.origin}:$deviceName"
-        return pairHandler(qr, deviceName)
+    override suspend fun pair(qr: QrPayload, endpoint: NodeEndpoint, deviceName: String): NodeConnection {
+        calls += "pair:${qr.nodeId}:${endpoint.url}:$deviceName"
+        return pairHandler(qr, endpoint, deviceName)
     }
 
     override suspend fun getNode(connection: NodeConnection): NodeInfo {
-        calls += "getNode:${connection.nodeId}:${connection.origin}"
-        return getNodeHandler(connection)
+        calls += "getNode:${connection.nodeId}:${connection.endpoint.url}"
+        return nodeInfos[connection.nodeId] ?: getNodeHandler(connection)
     }
 
     override suspend fun getProjects(connection: NodeConnection): List<ProjectInfo> {
-        calls += "getProjects"
-        return getProjectsHandler?.invoke() ?: projects
+        calls += "getProjects:${connection.nodeId}"
+        return nodeProjects[connection.nodeId] ?: getProjectsHandler?.invoke() ?: projects
     }
 
     override suspend fun getAgents(connection: NodeConnection): List<NodeAgent> {
-        calls += "getAgents"
-        return getAgentsHandler?.invoke() ?: agents
+        calls += "getAgents:${connection.nodeId}"
+        return nodeAgents[connection.nodeId] ?: getAgentsHandler?.invoke() ?: agents
     }
 
     override suspend fun getAgent(connection: NodeConnection, id: String): NodeAgentDetail {
@@ -346,6 +451,7 @@ class FakeNodeGateway : NodeGateway {
         limit: Int,
     ): JsonObject {
         calls += "readProject:$projectId:$path:$offset:$limit"
+        readProjectNodes += connection.nodeId
         return readProjectResult
     }
 
@@ -356,6 +462,7 @@ class FakeNodeGateway : NodeGateway {
         limit: Int,
     ): WorkerPage {
         calls += "getWorkers:$activeOnly:$after:$limit"
+        nodeWorkers[connection.nodeId]?.let { list -> return WorkerPage(list, "") }
         getWorkersHandler?.let { handler -> return handler(activeOnly, after, limit) }
         val pages = workerPages
         if (pages != null) {
@@ -369,8 +476,12 @@ class FakeNodeGateway : NodeGateway {
 
     override suspend fun getWorker(connection: NodeConnection, id: String): WorkerSummary {
         calls += "getWorker:$id"
+        workerLookups += connection.nodeId to id
+        getWorkerConnectionHandler?.let { handler -> handler(connection, id)?.let { return it } }
         getWorkerHandler?.let { handler -> handler(id)?.let { return it } }
-        return workers.firstOrNull { it.id == id }
+        val nodeList = nodeWorkers[connection.nodeId]
+        return nodeList?.firstOrNull { it.id == id }
+            ?: workers.firstOrNull { it.id == id }
             ?: throw NodeException(404, "not_found", "Unknown worker: $id")
     }
 
@@ -380,6 +491,7 @@ class FakeNodeGateway : NodeGateway {
     ): WorkerSummary {
         calls += "createWorker:${request.requestId}:${request.projectId}:${request.profileId}"
         workerCreateRequests += request
+        workerCreateNodes += connection.nodeId
         return createWorkerHandler(request)
     }
 
@@ -390,6 +502,7 @@ class FakeNodeGateway : NodeGateway {
         message: String,
     ): WorkerSummary {
         calls += "steerWorker:$workerId:$requestId:$message"
+        workerSteerNodes += connection.nodeId
         return steerHandler(workerId, requestId, message)
     }
 
@@ -399,6 +512,7 @@ class FakeNodeGateway : NodeGateway {
         requestId: String,
     ): WorkerSummary {
         calls += "abortWorker:$workerId:$requestId"
+        workerAbortNodes += connection.nodeId
         return abortHandler(workerId, requestId)
     }
 }

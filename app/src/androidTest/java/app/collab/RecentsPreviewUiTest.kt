@@ -82,8 +82,10 @@ class RecentsPreviewUiTest {
         assertEquals("masked key keeps normal previews", false, secureFlag(launched))
 
         composeRule.onNodeWithTag("kimi_toggle_reveal").performClick()
+        composeRule.waitForIdle()
         CollabTestSupport.waitFor("revealed key secures window") { secureFlag(launched) }
         composeRule.onNodeWithTag("kimi_toggle_reveal").performClick()
+        composeRule.waitForIdle()
         CollabTestSupport.waitFor("hidden key restores previews") { !secureFlag(launched) }
     }
 

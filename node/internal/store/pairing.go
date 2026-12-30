@@ -3,6 +3,7 @@ package store
 import (
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -28,12 +29,19 @@ type pairingState struct {
 	Used      bool   `json:"used"`
 }
 
+// PairingEndpoint is one reachability hint carried in the v2 pairing payload.
+type PairingEndpoint struct {
+	Type string `json:"type"`
+	URL  string `json:"url"`
+}
+
 type qrPayload struct {
-	V      int    `json:"v"`
-	NodeID string `json:"nodeId"`
-	Origin string `json:"origin"`
-	Code   string `json:"code"`
-	Name   string `json:"name"`
+	V         int               `json:"v"`
+	NodeID    string            `json:"nodeId"`
+	Name      string            `json:"name"`
+	Key       string            `json:"key"`
+	Endpoints []PairingEndpoint `json:"endpoints"`
+	Code      string            `json:"code"`
 }
 
 // PairingOutput is the fresh terminal QR data printed by `collab-node qr`.
@@ -42,6 +50,7 @@ type PairingOutput struct {
 	ExpiresAt time.Time
 	Payload   string
 	QR        string
+	Endpoints []PairingEndpoint
 }
 
 const pairingLockTimeout = 3 * time.Second
@@ -155,9 +164,22 @@ func GeneratePairing(dataDir string) (PairingOutput, error) {
 	if err != nil {
 		return PairingOutput{}, err
 	}
-	origin, err := config.DerivePairingOrigin(cfg.Listen, nil)
+	channelKey, err := LoadOrCreateChannelKey(dataDir)
 	if err != nil {
 		return PairingOutput{}, err
+	}
+	endpoints := make([]PairingEndpoint, 0, 2)
+	lanEndpoint, lanErr := config.DeriveLANEndpoint(cfg.Listen, nil)
+	if lanErr == nil {
+		endpoints = append(endpoints, PairingEndpoint{Type: "lan", URL: lanEndpoint})
+	} else if cfg.Relay == nil {
+		return PairingOutput{}, lanErr
+	}
+	if cfg.Relay != nil {
+		endpoints = append(endpoints, PairingEndpoint{Type: "relay", URL: cfg.Relay.URL})
+	}
+	if len(endpoints) == 0 {
+		return PairingOutput{}, errors.New("no pairing endpoint could be derived from config.json")
 	}
 	path := pairingPath(dataDir)
 	f, err := openPairingFile(path, true)
@@ -183,7 +205,10 @@ func GeneratePairing(dataDir string) (PairingOutput, error) {
 	if err := writePairingStateLocked(f, st); err != nil {
 		return PairingOutput{}, fmt.Errorf("write pairing.json: %w", err)
 	}
-	payload, err := json.Marshal(qrPayload{V: 1, NodeID: cfg.NodeID, Origin: origin, Code: code, Name: cfg.NodeName})
+	payload, err := json.Marshal(qrPayload{
+		V: 2, NodeID: cfg.NodeID, Name: cfg.NodeName,
+		Key: base64.StdEncoding.EncodeToString(channelKey), Endpoints: endpoints, Code: code,
+	})
 	if err != nil {
 		return PairingOutput{}, err
 	}
@@ -191,7 +216,7 @@ func GeneratePairing(dataDir string) (PairingOutput, error) {
 	if err != nil {
 		return PairingOutput{}, fmt.Errorf("encode pairing QR: %w", err)
 	}
-	return PairingOutput{Code: code, ExpiresAt: expires, Payload: string(payload), QR: q.ToSmallString(false)}, nil
+	return PairingOutput{Code: code, ExpiresAt: expires, Payload: string(payload), QR: q.ToSmallString(false), Endpoints: endpoints}, nil
 }
 
 // ConsumePairing validates and burns the current pairing code, then commits a

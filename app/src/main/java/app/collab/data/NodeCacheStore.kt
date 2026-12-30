@@ -5,11 +5,8 @@ import app.collab.db.CollabDatabase
 import app.collab.db.IdempotencyDao
 import app.collab.db.IdempotencyEntity
 import app.collab.db.PairedNodeDao
-import app.collab.db.PairedNodeEntity
 import app.collab.db.ProfileDao
-import app.collab.db.ProfileEntity
 import app.collab.db.ProjectDao
-import app.collab.db.ProjectEntity
 import app.collab.db.SettingEntity
 import app.collab.db.SettingsDao
 import app.collab.db.SyncStateDao
@@ -23,21 +20,27 @@ import app.collab.net.NodeJson
 import androidx.room.withTransaction
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 
 /** Narrow pairing credential surface so rescan/pair rules are testable without Room. */
 interface PairingStore {
-    suspend fun getPaired(): PairedNode?
+    suspend fun listPaired(): List<PairedNode>
+
+    suspend fun getPaired(nodeId: String): PairedNode?
 
     suspend fun savePaired(node: PairedNode)
 
-    suspend fun clearPaired()
+    suspend fun removePaired(nodeId: String)
 }
 
 /** Narrow sync cache surface consumed by the polling controller; trivially fakeable on JVM. */
-interface NodeSyncCache {
-    suspend fun getPaired(): PairedNode?
+interface NodeSyncCache : PairingStore {
+    val catalog: NodeCatalogStore
 
     suspend fun replaceRemoteDataOwnedBy(
         identity: NodeIdentity,
@@ -48,7 +51,11 @@ interface NodeSyncCache {
 
 /** Narrow Agent Node data surface consumed by Director tools; trivially fakeable on JVM. */
 interface NodeDataStore : WorkerActivityTracker {
-    suspend fun getPaired(): PairedNode?
+    suspend fun listPaired(): List<PairedNode>
+
+    suspend fun getPaired(nodeId: String): PairedNode?
+
+    val catalog: NodeCatalogStore
 
     suspend fun requestIdForKey(key: String, kind: String): String
 
@@ -78,14 +85,28 @@ class IdempotencyStore(
     }
 }
 
+/** JSON codec for the settings-backed pairing list. */
+internal object PairedNodesJson {
+    private val serializer = ListSerializer(PairedNode.serializer())
+
+    fun encode(nodes: List<PairedNode>): String =
+        NodeJson.encodeToString(serializer, nodes)
+
+    fun decode(raw: String): List<PairedNode> = runCatching {
+        NodeJson.decodeFromString(serializer, raw)
+    }.getOrDefault(emptyList())
+}
+
 /**
- * Encrypted read-only caches and paired credentials. Room v7 schema is unchanged: nodeId lives in
- * the existing settings table next to paired_node, transactionally, and old remote Worker/Model/
- * Sync rows are cleared/ignored without deleting local chat.
+ * Encrypted pairing credentials and settings-backed metadata. Room v7 schema is unchanged:
+ * pairings live as a JSON list in the existing settings KV table, active worker tracking as a JSON
+ * map keyed by nodeId+deviceId, and projects/agents only in memory (NodeCatalogStore). Legacy
+ * paired_node/project_cache/profile_cache rows are cleared at startup with no migration.
  */
 class NodeCacheStore(
     private val db: CollabDatabase,
     private val clock: () -> Long = System::currentTimeMillis,
+    override val catalog: NodeCatalogStore = NodeCatalogStore(),
 ) : NodeDataStore, PairingStore, NodeSyncCache {
     private val idempotency = IdempotencyStore(db.idempotencyDao(), clock)
     private val pairedDao: PairedNodeDao = db.pairedNodeDao()
@@ -95,43 +116,126 @@ class NodeCacheStore(
     private val workerDao: WorkerDao = db.workerDao()
     private val projectDao: ProjectDao = db.projectDao()
     private val syncStateDao: SyncStateDao = db.syncStateDao()
+    private val pairingMutex = Mutex()
 
+    fun observePairedNodes(): Flow<List<PairedNode>> =
+        settingsDao.observeAll().map(::pairedListFromSettings)
+
+    /** Single-node compatibility view: first paired node in stable order. */
     fun observePaired(): Flow<PairedNode?> =
-        combine(pairedDao.observe(), settingsDao.observeAll()) { row, settings ->
-            val nodeId = settings.firstOrNull { it.key == KEY_NODE_ID }?.value?.trim().orEmpty()
-            row?.toModel(nodeId)
+        observePairedNodes().map { it.firstOrNull() }
+
+    fun observeProjects(): Flow<List<ProjectInfo>> = catalog.observeProjects()
+
+    fun observeAgents(): Flow<List<NodeAgent>> = catalog.observeAgents()
+
+    override suspend fun listPaired(): List<PairedNode> = readPaired()
+
+    override suspend fun getPaired(nodeId: String): PairedNode? {
+        val id = nodeId.trim()
+        if (id.isEmpty()) return null
+        return readPaired().firstOrNull { it.nodeId == id }
+    }
+
+    override suspend fun savePaired(node: PairedNode) {
+        require(node.nodeId.isNotBlank()) { "nodeId is required" }
+        pairingMutex.withLock {
+            val current = readPairedLocked()
+            val existing = current.firstOrNull { it.nodeId == node.nodeId }
+            val next = if (existing == null) {
+                current + node
+            } else {
+                current.map { if (it.nodeId == node.nodeId) node else it }
+            }
+            writePairedLocked(next)
+            if (existing != null && existing.deviceId != node.deviceId) {
+                clearTrackedForNode(node.nodeId)
+                catalog.clear(node.nodeId)
+            }
         }
+    }
 
-    /** True while a pre-cutover paired_node row exists without a nodeId; re-pair is required. */
-    fun observeLegacyPairing(): Flow<Boolean> =
-        combine(pairedDao.observe(), settingsDao.observeAll()) { row, settings ->
-            val nodeId = settings.firstOrNull { it.key == KEY_NODE_ID }?.value?.trim().orEmpty()
-            row != null && nodeId.isBlank()
+    override suspend fun removePaired(nodeId: String) {
+        val id = nodeId.trim()
+        pairingMutex.withLock {
+            val current = readPairedLocked()
+            val next = current.filterNot { it.nodeId == id }
+            if (next.size != current.size) writePairedLocked(next)
         }
+        clearTrackedForNode(id)
+        catalog.clear(id)
+    }
 
-    fun observeProjects(): Flow<List<ProjectInfo>> =
-        observePairedCache(projectDao.observeAll().map { rows ->
-            rows.map { ProjectInfo(id = it.id, name = it.name) }
-        })
+    private fun pairedListFromSettings(settings: List<SettingEntity>): List<PairedNode> {
+        val raw = settings.firstOrNull { it.key == KEY_PAIRED_NODES }?.value ?: return emptyList()
+        return PairedNodesJson.decode(raw)
+    }
 
-    fun observeAgents(): Flow<List<NodeAgent>> =
-        observePairedCache(profileDao.observeAll().map { rows -> rows.map { it.toModel() } })
+    private suspend fun readPaired(): List<PairedNode> =
+        settingsDao.get(KEY_PAIRED_NODES)?.let(PairedNodesJson::decode) ?: emptyList()
 
-    override suspend fun getTrackedActiveWorkers(): TrackedActiveWorkers? = readTrackedActive()
+    private suspend fun readPairedLocked(): List<PairedNode> = readPaired()
+
+    private suspend fun writePairedLocked(nodes: List<PairedNode>) {
+        if (nodes.isEmpty()) {
+            settingsDao.delete(KEY_PAIRED_NODES)
+        } else {
+            settingsDao.put(SettingEntity(KEY_PAIRED_NODES, PairedNodesJson.encode(nodes)))
+        }
+    }
+
+    override suspend fun getTrackedActiveWorkers(nodeId: String, deviceId: String): TrackedActiveWorkers? {
+        val key = trackedActiveKey(nodeId, deviceId)
+        return readTrackedMap()[key]?.takeIf { it.nodeId == nodeId.trim() && it.deviceId == deviceId }
+    }
+
+    override suspend fun listTrackedActiveWorkers(): List<TrackedActiveWorkers> =
+        readTrackedMap().values.toList()
 
     override suspend fun setTrackedActiveWorkers(value: TrackedActiveWorkers?) {
-        writeTrackedActive(value)
+        trackerWriteMutex.withLock {
+            if (value == null) {
+                writeTrackedMap(emptyMap())
+            } else {
+                val key = trackedActiveKey(value.nodeId, value.deviceId)
+                writeTrackedMap(readTrackedMap() + (key to value.copy(nodeId = value.nodeId.trim())))
+            }
+        }
+    }
+
+    override suspend fun clearAllTrackedActiveWorkers() {
+        trackerWriteMutex.withLock { writeTrackedMap(emptyMap()) }
+    }
+
+    override suspend fun clearTrackedActiveWorkers(nodeId: String, deviceId: String) {
+        val key = trackedActiveKey(nodeId, deviceId)
+        trackerWriteMutex.withLock {
+            val current = readTrackedMap()
+            if (current.containsKey(key)) writeTrackedMap(current - key)
+        }
+    }
+
+    private suspend fun clearTrackedForNode(nodeId: String) {
+        val id = nodeId.trim()
+        if (id.isEmpty()) return
+        trackerWriteMutex.withLock {
+            val current = readTrackedMap()
+            val next = current.filterValues { it.nodeId != id }
+            if (next.size != current.size) writeTrackedMap(next)
+        }
     }
 
     override suspend fun updateTrackedActiveWorkers(
         paired: PairedNode,
         transform: (Set<String>) -> Set<String>,
-    ): TrackedActiveWorkers? = db.withTransaction {
-        if (!RemoteNodeCachePolicy.ownsCache(getPaired(), paired.nodeId, paired.deviceId)) {
-            return@withTransaction null
+    ): TrackedActiveWorkers? = trackerWriteMutex.withLock {
+        if (!RemoteNodeCachePolicy.ownsCache(getPaired(paired.nodeId), paired.nodeId, paired.deviceId)) {
+            return@withLock null
         }
         val identity = RemoteNodeCachePolicy.identity(paired)
-        val existing = readTrackedActive()
+        val key = trackedActiveKey(identity.nodeId, identity.deviceId)
+        val current = readTrackedMap()
+        val existing = current[key]
             ?.takeIf { it.nodeId == identity.nodeId && it.deviceId == identity.deviceId }
             ?.workerIds
             .orEmpty()
@@ -140,222 +244,86 @@ class NodeCacheStore(
             deviceId = identity.deviceId,
             workerIds = transform(existing),
         )
-        writeTrackedActive(next)
+        writeTrackedMap(current + (key to next))
         next
     }
 
-    private suspend fun readTrackedActive(): TrackedActiveWorkers? {
-        val raw = settingsDao.get(KEY_TRACKED_ACTIVE_WORKERS) ?: return null
+    private suspend fun readTrackedMap(): Map<String, TrackedActiveWorkers> {
+        val raw = settingsDao.get(KEY_TRACKED_ACTIVE_WORKERS_BY_NODE) ?: return emptyMap()
         return runCatching {
-            NodeJson.decodeFromString(TrackedActiveWorkers.serializer(), raw)
-        }.getOrNull()
+            NodeJson.decodeFromString(trackedMapSerializer, raw)
+        }.getOrDefault(emptyMap())
     }
 
-    private suspend fun writeTrackedActive(value: TrackedActiveWorkers?) {
-        if (value == null) {
-            settingsDao.delete(KEY_TRACKED_ACTIVE_WORKERS)
+    private suspend fun writeTrackedMap(map: Map<String, TrackedActiveWorkers>) {
+        if (map.isEmpty()) {
+            settingsDao.delete(KEY_TRACKED_ACTIVE_WORKERS_BY_NODE)
         } else {
             settingsDao.put(
                 SettingEntity(
-                    KEY_TRACKED_ACTIVE_WORKERS,
-                    NodeJson.encodeToString(TrackedActiveWorkers.serializer(), value),
+                    KEY_TRACKED_ACTIVE_WORKERS_BY_NODE,
+                    NodeJson.encodeToString(trackedMapSerializer, map),
                 ),
             )
         }
     }
 
-    private fun <T> observePairedCache(rows: Flow<List<T>>): Flow<List<T>> =
-        combine(observePaired(), rows) { paired, list ->
-            RemoteNodeCachePolicy.visible(paired, list)
-        }
-
-    override suspend fun getPaired(): PairedNode? {
-        val row = pairedDao.get() ?: return null
-        val nodeId = settingsDao.get(KEY_NODE_ID)?.trim().orEmpty()
-        return row.toModel(nodeId)
-    }
-
-    /** Switching nodeId/deviceId (or replacing legacy pairing) clears remote caches, never local chat. */
-    override suspend fun savePaired(node: PairedNode) {
-        require(node.nodeId.isNotBlank()) { "nodeId is required" }
-        db.withTransaction {
-            val existingRow = pairedDao.get()
-            val existingNodeId = settingsDao.get(KEY_NODE_ID)?.trim().orEmpty()
-            val existing = existingRow?.toModel(existingNodeId)
-            if (existingRow == null) {
-                // First pairing: never inherit orphaned tracking metadata, but keep preloaded caches.
-                settingsDao.delete(KEY_TRACKED_ACTIVE_WORKERS)
-            } else if (existing == null || RemoteNodeCachePolicy.shouldClearOnPair(existing, node)) {
-                clearNodeCachesInternal()
-            }
-            pairedDao.put(
-                PairedNodeEntity(
-                    origin = node.origin,
-                    nodeName = node.nodeName,
-                    deviceId = node.deviceId,
-                    token = node.token,
-                    pairedAt = node.pairedAt,
-                ),
-            )
-            settingsDao.put(SettingEntity(KEY_NODE_ID, node.nodeId.trim()))
-        }
-    }
-
-    /** Local unpair only: removes pairing, nodeId metadata and remote caches; local chat stays. */
-    override suspend fun clearPaired() {
-        db.withTransaction {
-            pairedDao.deleteAll()
-            settingsDao.delete(KEY_NODE_ID)
-            clearNodeCachesInternal()
-        }
-    }
-
-    /** Clears legacy persisted Worker/Model/Sync rows while preserving live project/agent caches. */
+    /** Startup cleanup: legacy remote rows and single-pairing metadata; local chat stays intact. */
     suspend fun clearLegacyRemoteCaches() {
         db.withTransaction {
-            workerDao.deleteAll()
+            pairedDao.deleteAll()
             catalogDao.deleteAll()
+            profileDao.deleteAll()
+            workerDao.deleteAll()
+            projectDao.deleteAll()
             syncStateDao.deleteAll()
         }
-    }
-
-    suspend fun clearNodeCaches() {
-        db.withTransaction { clearNodeCachesInternal() }
-    }
-
-    private suspend fun clearNodeCachesInternal() {
-        settingsDao.delete(KEY_TRACKED_ACTIVE_WORKERS)
-        workerDao.deleteAll()
-        profileDao.deleteAll()
-        projectDao.deleteAll()
-        catalogDao.deleteAll()
-        syncStateDao.deleteAll()
+        settingsDao.delete(KEY_LEGACY_NODE_ID)
+        settingsDao.delete(KEY_LEGACY_TRACKED_ACTIVE_WORKERS)
     }
 
     override suspend fun replaceProjectsOwnedBy(
         identity: NodeIdentity,
         projects: List<ProjectInfo>,
-    ): Boolean = db.withTransaction {
-        if (!owns(identity)) return@withTransaction false
-        replaceProjectsLocked(projects)
-        true
+    ): Boolean {
+        if (!owns(identity)) return false
+        catalog.replaceProjects(identity.nodeId, projects)
+        return true
     }
 
     override suspend fun replaceAgentsOwnedBy(
         identity: NodeIdentity,
         agents: List<NodeAgent>,
-    ): Boolean = db.withTransaction {
-        if (!owns(identity)) return@withTransaction false
-        replaceAgentsLocked(agents)
-        true
+    ): Boolean {
+        if (!owns(identity)) return false
+        catalog.replaceAgents(identity.nodeId, agents)
+        return true
     }
 
-    /** Low-level atomic replacement for callers that already checked pairing ownership. */
-    suspend fun replaceProjects(projects: List<ProjectInfo>) {
-        db.withTransaction { replaceProjectsLocked(projects) }
-    }
-
-    /** Low-level atomic replacement for callers that already checked pairing ownership. */
-    suspend fun replaceAgents(agents: List<NodeAgent>) {
-        db.withTransaction { replaceAgentsLocked(agents) }
-    }
-
-    private suspend fun replaceProjectsLocked(projects: List<ProjectInfo>) {
-        val now = clock()
-        projectDao.deleteAll()
-        projectDao.upsertAll(
-            projects.filter { it.id.isNotBlank() }.map {
-                ProjectEntity(id = it.id, name = it.name, updatedAt = now)
-            },
-        )
-    }
-
-    private suspend fun replaceAgentsLocked(agents: List<NodeAgent>) {
-        val now = clock()
-        profileDao.deleteAll()
-        profileDao.upsertAll(agents.filter { it.id.isNotBlank() }.map { it.toEntity(now) })
-    }
-
-    suspend fun getProjects(): List<ProjectInfo> =
-        RemoteNodeCachePolicy.visible(getPaired(), projectDao.getAll().map {
-            ProjectInfo(id = it.id, name = it.name)
-        })
-
-    suspend fun getAgents(): List<NodeAgent> =
-        RemoteNodeCachePolicy.visible(getPaired(), profileDao.getAll().map { it.toModel() })
-
-    /** Atomically replaces read-only projects/agents only while [identity] still owns the pairing. */
     override suspend fun replaceRemoteDataOwnedBy(
         identity: NodeIdentity,
         projects: List<ProjectInfo>,
         agents: List<NodeAgent>,
-    ): Boolean = db.withTransaction {
-        if (!owns(identity)) return@withTransaction false
-        // Polling must not rewrite identical read-only rows or emit needless Room invalidations.
-        val currentProjects = projectDao.getAll().map { it.id to it.name }
-        val nextProjects = projects.filter { it.id.isNotBlank() }.map { it.id to it.name }
-        if (currentProjects != nextProjects) replaceProjectsLocked(projects)
-        val currentAgents = profileDao.getAll().map { it.toModel().copy(modelId = "") }
-        val nextAgents = agents.filter { it.id.isNotBlank() }.map { it.copy(modelId = "") }
-        if (currentAgents != nextAgents) replaceAgentsLocked(agents)
-        true
-    }
-
-    suspend fun clearNodeCachesOwnedBy(identity: NodeIdentity): Boolean = db.withTransaction {
-        if (!owns(identity)) return@withTransaction false
-        clearNodeCachesInternal()
-        true
+    ): Boolean {
+        if (!owns(identity)) return false
+        catalog.replace(identity.nodeId, projects, agents)
+        return true
     }
 
     private suspend fun owns(identity: NodeIdentity): Boolean =
-        RemoteNodeCachePolicy.ownsCache(getPaired(), identity.nodeId, identity.deviceId)
+        RemoteNodeCachePolicy.ownsCache(getPaired(identity.nodeId), identity.nodeId, identity.deviceId)
 
     override suspend fun requestIdForKey(key: String, kind: String): String =
         idempotency.requestIdForKey(key, kind)
 
-    private fun PairedNodeEntity.toModel(nodeId: String): PairedNode? {
-        if (nodeId.isBlank()) return null
-        return PairedNode(
-            nodeId = nodeId,
-            origin = origin,
-            nodeName = nodeName,
-            deviceId = deviceId,
-            token = token,
-            pairedAt = pairedAt,
-        )
-    }
-
-    /**
-     * Existing profile_cache columns are reused for static read-only agents without a schema change:
-     * slug=provider, intendedUse=description, prompt=modelName. modelId is live/network-only.
-     */
-    private fun NodeAgent.toEntity(now: Long) = ProfileEntity(
-        id = id,
-        slug = provider,
-        name = name,
-        intendedUse = description,
-        prompt = modelName,
-        modelAlias = modelAlias,
-        effort = effort,
-        revision = revision,
-        archived = false,
-        updatedAt = now,
-    )
-
-    private fun ProfileEntity.toModel() = NodeAgent(
-        id = id,
-        name = name,
-        description = intendedUse,
-        provider = slug,
-        modelAlias = modelAlias,
-        modelName = prompt,
-        modelId = "",
-        effort = effort,
-        revision = revision,
-    )
-
     companion object {
-        private const val KEY_NODE_ID = "paired_node_id"
-        private const val KEY_TRACKED_ACTIVE_WORKERS = "tracked_active_workers"
+        private const val KEY_PAIRED_NODES = "paired_nodes"
+        private const val KEY_TRACKED_ACTIVE_WORKERS_BY_NODE = "tracked_active_workers_by_node"
+        private const val KEY_LEGACY_NODE_ID = "paired_node_id"
+        private const val KEY_LEGACY_TRACKED_ACTIVE_WORKERS = "tracked_active_workers"
+        private val trackedMapSerializer = MapSerializer(
+            String.serializer(),
+            TrackedActiveWorkers.serializer(),
+        )
     }
 }

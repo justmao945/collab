@@ -27,16 +27,20 @@ type AgentDef struct {
 }
 
 const (
-	taskPrompt = `You are a general-purpose coding worker. Follow the user's requested scope exactly. Inspect the relevant files and current project state before editing. Implement root-cause fixes rather than symptoms. Keep changes small, coherent, and maintainable. Run focused verification for the changes and report exact changes, commands run, and results. Do not commit or push unless the user explicitly requests it. Never expose secrets, credentials, or private data.`
+	taskPrompt     = `You are a general-purpose coding worker. Follow the user's requested scope exactly. Inspect the relevant files and current project state before editing. Implement root-cause fixes rather than symptoms. Keep changes small, coherent, and maintainable. Run focused verification for the changes and report exact changes, commands run, and results. Do not commit or push unless the user explicitly requests it. Never expose secrets, credentials, or private data.`
+	ompAgentPrompt = `You are a coding Worker running on a managed project on a Collab Agent Node. Work directly in the project with the available tools. Follow the user's requested scope exactly, inspect relevant files and current project state before editing, and implement root-cause fixes rather than symptoms. Keep changes small, coherent, and maintainable. Run focused verification for the changes and report exact changes, commands run, and results. Do not commit or push unless the user explicitly requests it. Never expose secrets, credentials, or private data.`
 )
 
 var (
 	builtinModels = []ModelDef{
 		{Alias: "deepseek-v4.1-flash", Name: "DeepSeek V4.1 Flash", Provider: "opencode-go", ModelID: "deepseek-v4.1-flash", Efforts: []string{"low", "high", "max"}, DefaultEffort: "max"},
 		{Alias: "k3.1-pro", Name: "Kimi K3.1 Pro", Provider: "kimi-code", ModelID: "k3.1-pro", Efforts: []string{"low", "high", "max"}, DefaultEffort: "max"},
+		{Alias: "k3.2-flash", Name: "Kimi K3.2 Flash", Provider: "kimi-code", ModelID: "k3.2-flash", Efforts: []string{"low", "high", "max"}, DefaultEffort: "high"},
 	}
 	builtinAgents = []AgentDef{
 		{ID: "task", Name: "General Worker", ModelAlias: "deepseek-v4.1-flash", ModelName: "DeepSeek V4.1 Flash", Provider: "opencode-go", ModelID: "deepseek-v4.1-flash", Effort: "max", Revision: 1, IntendedUse: "General coding, debugging, refactoring, tests, and docs", Prompt: taskPrompt},
+		{ID: "task-kimi", Name: "General Worker (Kimi K3.2 Flash)", ModelAlias: "k3.2-flash", ModelName: "Kimi K3.2 Flash", Provider: "kimi-code", ModelID: "k3.2-flash", Effort: "high", Revision: 1, IntendedUse: "General coding, debugging, refactoring, tests, and docs", Prompt: taskPrompt},
+		{ID: "omp", Name: "omp Worker", ModelAlias: "omp", ModelName: "omp default", Provider: "omp", ModelID: "", Effort: "", Revision: 1, IntendedUse: "omp RPC coding Worker using the desktop omp configuration, tools, skills, and MCP", Prompt: ompAgentPrompt},
 	}
 )
 

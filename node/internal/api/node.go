@@ -55,6 +55,10 @@ func New(runtime Runtime, st *store.Store, settings config.Settings) *Node {
 	if settings.Limits.MaxRequestBytes == 0 {
 		settings.Limits = config.DefaultLimits()
 	}
+	if settings.Omp == nil && cfg.Omp != nil {
+		omp := *cfg.Omp
+		settings.Omp = &omp
+	}
 	streamer := runtime.Streamer
 	if streamer == nil {
 		streamer = provider.NewWithKeyLookup(func(providerID string) (string, error) {

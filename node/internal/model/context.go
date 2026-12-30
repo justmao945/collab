@@ -74,6 +74,12 @@ func IsReadOnlyTool(name string) bool {
 
 const WorkerContextInconsistentError = "worker recovery state is inconsistent; start a new worker"
 
+// Omp interruption reasons are persisted as public bounded Worker errors.
+const (
+	OmpRestartInterruptedReason  = "omp session interrupted by node restart; not resumed"
+	OmpShutdownInterruptedReason = "node shutdown"
+)
+
 // UnknownToolError names the tool whose side effects are uncertain. Mutating
 // tools with an uncommitted running state are never replayed.
 func UnknownToolError(toolName string) string {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -22,14 +23,14 @@ func TestSingleBinaryRestartResumesActiveWorkerWithoutToolReplay(t *testing.T) {
 	dataDir := filepath.Join(base, "data")
 	port := freeTCPPort(t, "127.0.0.1")
 	listen := fmt.Sprintf("127.0.0.1:%d", port)
-	baseURL := "http://" + listen
+	healthBase := "http://" + listen
 	cfg := writeTestConfigFile(t, dataDir, project, listen, nil)
 	configPath := filepath.Join(dataDir, "config.json")
 	configBefore, _ := os.ReadFile(configPath)
 
 	start := func() (*os.Process, chan error, *lockedBuffer) {
 		cmd, logs, waitCh := startNodeProcess(t, nodeBin, "serve", "-dataDir", dataDir)
-		waitHTTPReady(t, baseURL+"/healthz", 15*time.Second)
+		waitHTTPReady(t, healthBase+"/healthz", 15*time.Second)
 		return cmd.Process, waitCh, logs
 	}
 	proc1, wait1, logs1 := start()
@@ -44,21 +45,32 @@ func TestSingleBinaryRestartResumesActiveWorkerWithoutToolReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res := httpRequest(t, "POST", baseURL+"/v1/pair", map[string]any{
+	payload, key := decodePairingPayload(t, pairing)
+	if len(payload.Endpoints) != 1 || payload.Endpoints[0].Type != "lan" || payload.Endpoints[0].URL != "ws://"+listen {
+		t.Fatalf("endpoints = %+v", payload.Endpoints)
+	}
+	channelPath := filepath.Join(dataDir, "channel.json")
+	channelBefore, err := os.ReadFile(channelPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	client1 := dialNode(t, ctx, payload.Endpoints[0].URL, cfg.NodeID, key)
+	res := channelRequest(t, ctx, client1, "POST", "/v1/pair", map[string]any{
 		"nodeId": cfg.NodeID, "code": pairing.Code, "deviceName": "restart phone",
 	}, "")
 	if res.status != 200 {
 		t.Fatalf("pair = %d %s\nlogs:\n%s", res.status, res.body, logs1.String())
 	}
-	paired := decodeJSON[struct {
+	token := decodeJSON[struct {
 		DeviceToken string `json:"deviceToken"`
-	}](t, res.body)
-	token := paired.DeviceToken
+	}](t, res.body).DeviceToken
 
 	createBody := map[string]any{
 		"requestId": "idle-create", "projectId": "demo", "profileId": "task", "brief": "normal idle task",
 	}
-	res = httpRequest(t, "POST", baseURL+"/v1/workers", createBody, token)
+	res = channelRequest(t, ctx, client1, "POST", "/v1/workers", createBody, token)
 	if res.status != 201 {
 		t.Fatalf("create idle = %d %s", res.status, res.body)
 	}
@@ -66,7 +78,7 @@ func TestSingleBinaryRestartResumesActiveWorkerWithoutToolReplay(t *testing.T) {
 	idleID := decodeJSON[map[string]any](t, res.body)["id"].(string)
 	deadline := time.Now().Add(8 * time.Second)
 	for {
-		res = httpRequest(t, "GET", baseURL+"/v1/workers/"+idleID, nil, token)
+		res = channelRequest(t, ctx, client1, "GET", "/v1/workers/"+idleID, nil, token)
 		if res.status == 200 && decodeJSON[map[string]any](t, res.body)["status"] == "idle" {
 			break
 		}
@@ -75,7 +87,7 @@ func TestSingleBinaryRestartResumesActiveWorkerWithoutToolReplay(t *testing.T) {
 		}
 		time.Sleep(30 * time.Millisecond)
 	}
-	res = httpRequest(t, "POST", baseURL+"/v1/workers", map[string]any{
+	res = channelRequest(t, ctx, client1, "POST", "/v1/workers", map[string]any{
 		"requestId": "active-create", "projectId": "demo", "profileId": "task", "brief": "WAIT_ABORT active",
 	}, token)
 	if res.status != 201 {
@@ -83,7 +95,7 @@ func TestSingleBinaryRestartResumesActiveWorkerWithoutToolReplay(t *testing.T) {
 	}
 	activeID := decodeJSON[map[string]any](t, res.body)["id"].(string)
 	for {
-		res = httpRequest(t, "GET", baseURL+"/v1/workers/"+activeID, nil, token)
+		res = channelRequest(t, ctx, client1, "GET", "/v1/workers/"+activeID, nil, token)
 		if res.status == 200 && decodeJSON[map[string]any](t, res.body)["status"] == "running" {
 			break
 		}
@@ -109,15 +121,20 @@ func TestSingleBinaryRestartResumesActiveWorkerWithoutToolReplay(t *testing.T) {
 			<-wait2
 		}
 	})
-	// Committed creation response replays byte-for-byte after restart.
-	res = httpRequest(t, "POST", baseURL+"/v1/workers", createBody, token)
+	channelAfter, _ := os.ReadFile(channelPath)
+	if string(channelBefore) != string(channelAfter) {
+		t.Fatal("channel.json changed across restart")
+	}
+	// Same persistent channel key reconnects; committed creation response
+	// replays byte-for-byte after restart.
+	client2 := dialNode(t, ctx, payload.Endpoints[0].URL, cfg.NodeID, key)
+	res = channelRequest(t, ctx, client2, "POST", "/v1/workers", createBody, token)
 	if res.status != 201 || string(res.body) != string(createResponse) {
 		t.Fatalf("creation replay after restart = %d %s\nwant %s", res.status, res.body, createResponse)
 	}
-	// Active worker resumed (WAIT_ABORT blocks again in provider) and can be aborted.
 	deadline = time.Now().Add(8 * time.Second)
 	for {
-		res = httpRequest(t, "GET", baseURL+"/v1/workers/"+activeID, nil, token)
+		res = channelRequest(t, ctx, client2, "GET", "/v1/workers/"+activeID, nil, token)
 		if res.status == 200 && decodeJSON[map[string]any](t, res.body)["status"] == "running" {
 			break
 		}
@@ -126,11 +143,11 @@ func TestSingleBinaryRestartResumesActiveWorkerWithoutToolReplay(t *testing.T) {
 		}
 		time.Sleep(30 * time.Millisecond)
 	}
-	res = httpRequest(t, "POST", baseURL+"/v1/workers/"+activeID+"/abort", map[string]any{"requestId": "abort-after-restart"}, token)
+	res = channelRequest(t, ctx, client2, "POST", "/v1/workers/"+activeID+"/abort", map[string]any{"requestId": "abort-after-restart"}, token)
 	if res.status != 200 || decodeJSON[map[string]any](t, res.body)["status"] != "cancelled" {
 		t.Fatalf("abort after restart = %d %s", res.status, res.body)
 	}
-	res = httpRequest(t, "GET", baseURL+"/v1/workers", nil, token)
+	res = channelRequest(t, ctx, client2, "GET", "/v1/workers", nil, token)
 	if res.status != 200 || strings.Count(string(res.body), `"id":"`) != 2 {
 		t.Fatalf("worker count after restart = %d %s", res.status, res.body)
 	}
@@ -150,9 +167,10 @@ func TestSingleBinaryRestartResumesActiveWorkerWithoutToolReplay(t *testing.T) {
 	if string(configBefore) != string(configAfter) {
 		t.Fatal("Node rewrote config.json")
 	}
+	if raw, _ := os.ReadFile(channelPath); string(raw) != string(channelBefore) {
+		t.Fatal("Node rewrote channel.json")
+	}
 	entries, _ := os.ReadDir(filepath.Join(dataDir, "tasks"))
-	_ = entries
-	// No stale temp files remain in tasks.
 	for _, e := range entries {
 		if strings.HasPrefix(e.Name(), ".tmp-") {
 			t.Fatalf("stale task temp file remains: %s", e.Name())

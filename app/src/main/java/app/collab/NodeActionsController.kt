@@ -5,7 +5,6 @@ import app.collab.net.NodeException
 import app.collab.net.NodeTransportException
 import app.collab.net.QrFormatException
 import app.collab.net.QrPayloadParser
-import app.collab.net.SyncStatus
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -25,17 +24,25 @@ class NodeActionsController(
 
     fun pairWithQr(raw: String) {
         if (state().pairing) return
-        val scannedOrigin = runCatching { QrPayloadParser.parse(raw).origin }.getOrNull()
+        val scannedOrigin = runCatching {
+            QrPayloadParser.parse(raw).endpoints.joinToString(" · ") { "${it.type}: ${it.url}" }
+        }.getOrNull()
         update { it.copy(pairing = true, pairingOrigin = scannedOrigin, pairingError = null) }
         scope.launch {
             val result = container.pair(raw)
             if (result.isSuccess) {
                 val paired = result.getOrThrow()
-                update {
-                    it.copy(
+                update { current ->
+                    val index = current.pairedNodes.indexOfFirst { it.nodeId == paired.nodeId }
+                    val nodes = if (index >= 0) {
+                        current.pairedNodes.toMutableList().also { it[index] = paired }
+                    } else {
+                        current.pairedNodes + paired
+                    }
+                    current.copy(
                         pairing = false,
                         pairingError = null,
-                        pairedNode = paired,
+                        pairedNodes = nodes,
                         message = UiText(R.string.node_pair_success, listOf(paired.nodeName)),
                     )
                 }
@@ -69,11 +76,40 @@ class NodeActionsController(
                 update {
                     it.copy(
                         workers = emptyList(),
+                        workerNodeIds = emptyMap(),
                         agents = emptyList(),
                         projects = emptyList(),
-                        pairedNode = null,
-                        nodeInfo = null,
-                        syncStatus = SyncStatus(),
+                        pairedNodes = emptyList(),
+                        syncStatusByNode = emptyMap(),
+                        nodeInfoByNode = emptyMap(),
+                        nodeRoutes = emptyMap(),
+                    )
+                }
+                setMessage(UiText(R.string.node_unpair_done))
+            } else {
+                setMessage(errorText(result.exceptionOrNull()))
+            }
+        }
+    }
+
+    fun unpair(nodeId: String) {
+        scope.launch {
+            val result = container.unpair(nodeId)
+            if (result.isSuccess) {
+                update { current ->
+                    val removedWorkers = current.workers
+                        .filter { current.workerNodeIds[it.id] == nodeId }
+                        .map { it.id }
+                        .toSet()
+                    current.copy(
+                        pairedNodes = current.pairedNodes.filterNot { it.nodeId == nodeId },
+                        syncStatusByNode = current.syncStatusByNode - nodeId,
+                        nodeInfoByNode = current.nodeInfoByNode - nodeId,
+                        nodeRoutes = current.nodeRoutes - nodeId,
+                        workers = current.workers.filterNot { it.id in removedWorkers },
+                        workerNodeIds = current.workerNodeIds.filterValues { it != nodeId },
+                        agents = current.agents.filterNot { it.nodeId == nodeId },
+                        projects = current.projects.filterNot { it.nodeId == nodeId },
                     )
                 }
                 setMessage(UiText(R.string.node_unpair_done))
@@ -108,7 +144,12 @@ class NodeActionsController(
         }
     }
 
-    fun steerWorker(workerId: String, message: String, onResult: (Boolean) -> Unit = {}) {
+    fun steerWorker(
+        workerId: String,
+        message: String,
+        nodeId: String? = null,
+        onResult: (Boolean) -> Unit = {},
+    ) {
         val clean = message.trim()
         if (clean.isEmpty()) {
             onResult(false)
@@ -126,7 +167,7 @@ class NodeActionsController(
             }
         }
         scope.launch {
-            val result = container.steerWorker(workerId, clean, intentKey)
+            val result = container.steerWorker(workerId, clean, intentKey, nodeId)
             val error = result.exceptionOrNull()
             if (result.isSuccess || error !is NodeTransportException) clearPendingSteer(workerId, intentKey)
             if (result.isSuccess) {
@@ -138,7 +179,11 @@ class NodeActionsController(
         }
     }
 
-    fun abortWorker(workerId: String, onResult: (Boolean) -> Unit = {}) {
+    fun abortWorker(
+        workerId: String,
+        nodeId: String? = null,
+        onResult: (Boolean) -> Unit = {},
+    ) {
         val intentKey = synchronized(intentLock) {
             savedStateHandle.get<String>(pendingAbortKey(workerId))
                 ?: UUID.randomUUID().toString().also {
@@ -146,7 +191,7 @@ class NodeActionsController(
                 }
         }
         scope.launch {
-            val result = container.abortWorker(workerId, intentKey)
+            val result = container.abortWorker(workerId, intentKey, nodeId)
             val error = result.exceptionOrNull()
             if (result.isSuccess || error !is NodeTransportException) {
                 synchronized(intentLock) {

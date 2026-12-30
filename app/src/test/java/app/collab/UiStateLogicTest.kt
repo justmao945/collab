@@ -5,7 +5,12 @@ import app.collab.db.TimelineMessageEntity
 import app.collab.director.DirectorPhase
 import app.collab.director.DirectorState
 import app.collab.model.NodeAgent
+import app.collab.model.NodeAgentItem
+import app.collab.model.NodeEndpoint
+import app.collab.model.NodeInfo
+import app.collab.model.NodeProjectItem
 import app.collab.model.PairedNode
+import app.collab.model.ProjectInfo
 import app.collab.model.WorkerSummary
 import app.collab.net.SyncStatus
 import org.junit.Assert.assertEquals
@@ -164,7 +169,9 @@ class UiStateLogicTest {
     fun uiSyncStatusIgnoresClockOnlyTicksUntilVisibleStateOrIdentityChanges() {
         val paired = PairedNode(
             nodeId = "node-1",
-            origin = "http://192.168.1.20:7443",
+            key = TEST_CHANNEL_KEY,
+            endpoints = listOf(testLanEndpoint("192.168.1.20", 7443)),
+
             nodeName = "Node One",
             deviceId = "device-1",
             token = "token-1",
@@ -276,4 +283,109 @@ class UiStateLogicTest {
         assertEquals("w1", item.refId)
         assertTrue(merged.last().streaming)
     }
+
+    @Test
+    fun nodeAwareRoutesRoundTripAndKeepLegacyDecode() {
+        val workerRoute = AppRoute.WorkerDetail("w1", "node-2")
+        val detailRoute = AppRoute.ChildAgentDetail("task", "node-2")
+        assertEquals("worker:node-2:w1", RouteCodec.encode(workerRoute))
+        assertEquals("settings:agents:children:node-2:task", RouteCodec.encode(detailRoute))
+        assertEquals(workerRoute, RouteCodec.decode(RouteCodec.encode(workerRoute)))
+        assertEquals(detailRoute, RouteCodec.decode(RouteCodec.encode(detailRoute)))
+        assertEquals(AppRoute.WorkerDetail("w1"), RouteCodec.decode("worker:w1"))
+        assertEquals(AppRoute.ChildAgentDetail("task"), RouteCodec.decode("settings:agents:children:task"))
+        assertEquals(AppRoute.Tasks, RouteCodec.parent(workerRoute))
+        assertEquals(AppRoute.ChildAgents, RouteCodec.parent(detailRoute))
+        assertEquals("settings:agents:children", RouteCodec.childAgentOriginFor(detailRoute, null))
+        assertEquals("settings:node", RouteCodec.childAgentOriginFor(detailRoute, "settings:node"))
+    }
+
+    @Test
+    fun uiStateCarriesNodeLabelsWorkersAndMultiNodeMaps() {
+        val first = PairedNode(
+            nodeId = "node-1",
+            nodeName = "Studio",
+            key = TEST_CHANNEL_KEY,
+            endpoints = listOf(testLanEndpoint()),
+            deviceId = "device-1",
+            token = "token-1",
+            pairedAt = 1,
+        )
+        val second = first.copy(nodeId = "node-2", nodeName = "Laptop", deviceId = "device-2", token = "token-2")
+        val (agents, projects) = buildNodeItems(
+            pairedNodes = listOf(first, second),
+            agentsByNode = mapOf(
+                "node-2" to listOf(NodeAgent(id = "omp", name = "omp Worker")),
+                "node-1" to listOf(NodeAgent(id = "task", name = "Task")),
+                "ghost" to listOf(NodeAgent(id = "ghost", name = "Ghost")),
+            ),
+            projectsByNode = mapOf(
+                "node-1" to listOf(ProjectInfo("p1", "App")),
+                "node-2" to listOf(ProjectInfo("p2", "Other")),
+            ),
+        )
+        assertEquals(listOf("node-1:task", "node-2:omp"), agents.map { "${it.nodeId}:${it.agent.id}" })
+        assertEquals(listOf("Studio", "Laptop"), agents.map { it.nodeName })
+        assertEquals("task", agents[0].id)
+        assertEquals(listOf("Studio", "Laptop"), projects.map { it.nodeName })
+        assertEquals("p1", projects[0].id)
+
+        val worker = WorkerSummary(id = "w1", name = "Worker", status = "running")
+        val state = CollabUiState(
+            pairedNodes = listOf(first, second),
+            workerNodeIds = mapOf("w1" to "node-2"),
+            workers = listOf(worker),
+            nodeInfoByNode = mapOf("node-2" to NodeInfo(nodeId = "node-2", nodeName = "Laptop")),
+            agents = agents,
+            projects = projects,
+        )
+        assertEquals("node-2", state.workerNodeId("w1"))
+        assertEquals(worker, state.worker("w1", "node-2"))
+        assertNull(state.worker("w1", "node-1"))
+        assertEquals("Laptop", state.nodeName("node-2"))
+        assertEquals("Laptop", state.nodeLabel("node-2"))
+        assertEquals("node-9", state.nodeLabel("node-9")?.takeIf { it.length <= 8 })
+        assertEquals(listOf("task", "omp"), UiLogic.visibleNodeAgents(state.agents).map { it.id })
+    }
+
+    @Test
+    fun nodeStatusMergeKeepsPreviousOnClockTicksAndDropsUnpairedNodes() {
+        val first = PairedNode(
+            nodeId = "node-1",
+            nodeName = "Studio",
+            key = TEST_CHANNEL_KEY,
+            endpoints = listOf(testLanEndpoint()),
+            deviceId = "device-1",
+            token = "token-1",
+            pairedAt = 1,
+        )
+        val second = first.copy(nodeId = "node-2", nodeName = "Laptop", deviceId = "device-2")
+        val base = SyncStatus(connected = true, lastSyncedAt = 100)
+        val previous = CollabUiState(
+            pairedNodes = listOf(first, second),
+            syncStatusByNode = mapOf("node-1" to base, "node-2" to base),
+        )
+        val tick = base.copy(lastSyncedAt = 200)
+        val merged = mergeNodeStatuses(previous, listOf(first, second), mapOf("node-1" to tick, "node-2" to tick))
+        assertEquals(base, merged["node-1"])
+        assertEquals(base, merged["node-2"])
+
+        val changed = mergeNodeStatuses(
+            previous.copy(pairedNodes = listOf(first)),
+            listOf(first),
+            mapOf("node-1" to tick.copy(connected = false), "node-2" to tick),
+        )
+        assertEquals(setOf("node-1"), changed.keys)
+        assertEquals(tick.copy(connected = false), changed["node-1"])
+
+        val cleared = previous.copy(workerNodeIds = mapOf("w1" to "node-1")).clearedAfterReset(false)
+        assertTrue(cleared.pairedNodes.isEmpty())
+        assertTrue(cleared.syncStatusByNode.isEmpty())
+        assertTrue(cleared.nodeInfoByNode.isEmpty())
+        assertTrue(cleared.nodeRoutes.isEmpty())
+        assertTrue(cleared.workerNodeIds.isEmpty())
+        assertTrue(cleared.agents.isEmpty())
+        assertTrue(cleared.projects.isEmpty())
+    }
+
 }

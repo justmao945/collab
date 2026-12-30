@@ -66,8 +66,9 @@ func TestWorkerCreateValidationPrecheckSummaryAndPolling(t *testing.T) {
 		Providers []map[string]any `json:"providers"`
 	}](t, raw)
 	for _, p := range emptyProviders.Providers {
-		if p["configured"] != false {
-			t.Fatalf("empty provider key reported configured: %v", p)
+		want := p["id"] == "omp"
+		if p["configured"] != want {
+			t.Fatalf("provider %v configured=%v want %v", p["id"], p["configured"], want)
 		}
 	}
 	status, raw = noKeys.do(http.MethodGet, "/v1/workers", nil, noKeys.token)

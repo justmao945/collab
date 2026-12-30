@@ -1,5 +1,7 @@
 package app.collab.director
 
+import app.collab.TEST_CHANNEL_KEY
+import app.collab.testLanEndpoint
 import app.collab.FakeNodeDataStore
 import app.collab.FakeNodeGateway
 import app.collab.FakePendingPromptDao
@@ -43,7 +45,9 @@ class DirectorStalePairingTest {
         nodeData = FakeNodeDataStore(
             paired = PairedNode(
                 nodeId = "node-1",
-                origin = "http://collab.example:7443",
+                key = TEST_CHANNEL_KEY,
+                endpoints = listOf(testLanEndpoint("collab.example", 7443)),
+
                 nodeName = "Test",
                 deviceId = "device-1",
                 token = "token-1",
@@ -76,6 +80,11 @@ class DirectorStalePairingTest {
 
     @Test
     fun taskResponseAfterUnpairDoesNotPublishWorkerCardOrTracking() = runTest {
+        nodeData.catalog.replace(
+            "node-1",
+            listOf(ProjectInfo("p1", "Project", "/work", 0)),
+            listOf(NodeAgent(id = "agent-1", name = "Agent")),
+        )
         nodeGateway.createWorkerHandler = {
             nodeData.paired = null
             worker("w-created")
@@ -160,7 +169,9 @@ class DirectorStalePairingTest {
 
     private fun pairedNode(deviceId: String) = PairedNode(
         nodeId = "node-1",
-        origin = "http://collab.example:7443",
+        key = TEST_CHANNEL_KEY,
+        endpoints = listOf(testLanEndpoint("collab.example", 7443)),
+
         nodeName = "Test",
         deviceId = deviceId,
         token = "token-1",

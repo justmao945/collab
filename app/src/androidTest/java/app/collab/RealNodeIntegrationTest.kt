@@ -7,15 +7,17 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.collab.db.TimelineMessageEntity
 import app.collab.model.ModelToolCall
+import app.collab.model.NodeConnection
 import app.collab.model.NodeAgent
 import app.collab.model.NodeInfo
 import app.collab.model.NodeProvider
 import app.collab.model.WorkerSummary
+import app.collab.model.toConnection
 import app.collab.net.HttpDirectorGateway
-import app.collab.net.HttpNodeClient
-import app.collab.net.NodeConnection
+import app.collab.net.ChannelNodeClient
 import app.collab.net.NodeJson
 import app.collab.net.NodeGateway
+import app.collab.net.QrPayloadParser
 import app.collab.net.WorkerPage
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.delay
@@ -40,8 +42,8 @@ import org.junit.runner.RunWith
 
 /**
  * Cross-integration against the real file-only Go Agent Node and deterministic fake provider via
- * `node/cmd/collab-node-fixture`. Runs only when the host passes `-e fixtureReadyBase64 <json>`.
- * No live provider credentials are used.
+ * `node/cmd/collab-node-fixture` over the sealed WebSocket channel. Runs only when the host passes
+ * `-e fixtureReadyBase64 <json>`. No live provider credentials are used.
  */
 @RunWith(AndroidJUnit4::class)
 class RealNodeIntegrationTest {
@@ -64,7 +66,6 @@ class RealNodeIntegrationTest {
     @Test
     fun pairingPollingSummariesCreateSteerAndRescanAgainstRealNode() {
         val descriptor = fixtureDescriptor()
-        val origin = descriptor.string("origin")
         val qrPayload = descriptor.string("qrPayload")
         val nodeId = descriptor.string("nodeId")
         val nodeName = descriptor.string("nodeName")
@@ -76,7 +77,7 @@ class RealNodeIntegrationTest {
 
         assertTrue(
             runBlocking {
-                app.container.resetForTests(HttpNodeClient.create(), HttpDirectorGateway.create())
+                app.container.resetForTests(ChannelNodeClient.create(), HttpDirectorGateway.create())
             },
         )
         val viewModel = launch()
@@ -84,13 +85,15 @@ class RealNodeIntegrationTest {
         CollabTestSupport.waitFor("real QR pairing succeeded") {
             val state = viewModel.uiState.value
             if (state.pairingError != null) throw AssertionError("pairing failed: ${state.pairingError}")
-            state.pairedNode != null && !state.pairing
+            state.pairedNodes.isNotEmpty() && !state.pairing
         }
-        val paired = requireNotNull(viewModel.uiState.value.pairedNode)
+        val paired = viewModel.uiState.value.pairedNodes.first()
+        assertEquals(1, viewModel.uiState.value.pairedNodes.size)
         assertEquals(nodeId, paired.nodeId)
-        assertEquals(origin, paired.origin)
         assertEquals(nodeName, paired.nodeName)
-        assertTrue(paired.origin.startsWith("http://"))
+        assertEquals(QrPayloadParser.parse(qrPayload).endpoints, paired.endpoints)
+        assertTrue(paired.endpoints.isNotEmpty())
+        assertTrue(paired.endpoints.all { it.url.startsWith("ws://") })
         assertTrue(paired.deviceId.isNotBlank())
         assertTrue(paired.token.isNotBlank())
         assertNull("Node pairing must not become a local Director key", runBlocking { app.container.readApiKey() })
@@ -98,12 +101,12 @@ class RealNodeIntegrationTest {
         // Projects, static built-in agents and node info arrive through the foreground poller.
         CollabTestSupport.waitFor("node info/projects/agents synced") {
             val state = viewModel.uiState.value
-            state.nodeInfo?.nodeId == nodeId &&
+            state.nodeInfoByNode[nodeId]?.nodeId == nodeId &&
                 state.projects.any { it.id == projectId } &&
                 state.agents.any { it.id == profileId }
         }
         val stateAfterPair = viewModel.uiState.value
-        val info: NodeInfo = requireNotNull(stateAfterPair.nodeInfo)
+        val info: NodeInfo = requireNotNull(stateAfterPair.nodeInfoByNode[nodeId])
         assertEquals(nodeName, info.nodeName)
         assertTrue(info.version.isNotBlank())
         assertTrue(info.startedAt.isNotBlank())
@@ -114,18 +117,16 @@ class RealNodeIntegrationTest {
         assertTrue(agent.modelName.isNotBlank())
         assertTrue(agent.modelId.isNotBlank())
         assertTrue(agent.effort.isNotBlank())
-        assertTrue(stateAfterPair.agents.any { it.id == "task" })
+        assertEquals(
+            "Node exposes the built-in dynamic child agents",
+            setOf("task", "task-kimi", "omp"),
+            stateAfterPair.agents.map { it.id }.toSet(),
+        )
         assertFalse("designer must not be exposed as a built-in child agent", stateAfterPair.agents.any { it.id == "designer" })
 
         val stores = app.container.stores!!
         val gateway = app.container.nodeGateway
-        val connection = NodeConnection(
-            nodeId = paired.nodeId,
-            origin = paired.origin,
-            nodeName = paired.nodeName,
-            deviceId = paired.deviceId,
-            token = paired.token,
-        )
+        val connection: NodeConnection = paired.toConnection(paired.endpoints.first())
         val taskDetail = runBlocking { gateway.getAgent(connection, "task") }
         assertEquals("task", taskDetail.id)
         assertTrue(taskDetail.prompt.isNotBlank())
@@ -135,11 +136,14 @@ class RealNodeIntegrationTest {
         val read = runBlocking { gateway.readProject(connection, projectId, "README.md", 0, 200) }
         assertTrue(read.toString().contains("Fixture Project"))
         val providers: List<NodeProvider> = runBlocking { gateway.getProviders(connection) }
-        assertEquals(setOf("kimi-code", "opencode-go"), providers.map { it.id }.toSet())
-        assertTrue("fixture configures both providers", providers.all { it.configured })
+        assertEquals(setOf("kimi-code", "opencode-go", "omp"), providers.map { it.id }.toSet())
+        assertTrue(
+            "fixture configures both key-based providers",
+            providers.filter { it.id != "omp" }.all { it.configured },
+        )
         assertFalse(providers.toString().contains("fake-fixture-key"))
 
-        // Create a WAIT_STEER worker through the real Director tool + HTTP client (no overrides).
+        // Create a WAIT_STEER worker through the real Director tool + sealed channel client.
         val first = createWorkerViaTool(
             stores = stores,
             callId = "real_create_1",
@@ -162,15 +166,18 @@ class RealNodeIntegrationTest {
         }
         val steeredSummary = decodeSummary(steered)
         assertEquals(first.id, steeredSummary.id)
+        assertEquals("created worker must be owned by the paired node", nodeId, stores.workers.nodeIdFor(first.id))
         waitForWorker(first.id) { it.status == "idle" }
         val completedFirst = requireNotNull(stores.workers.get(first.id))
         assertEquals("idle", completedFirst.status)
         assertTrue("elapsedMs populated by Node", completedFirst.elapsedMs >= 0)
         assertEquals("turn should advance after steer", 2, completedFirst.turn)
-        assertFalse("summary JSON never has a result field", steered.contains("\"result\""))
-        assertFalse("summary JSON never has a brief field", steered.contains("\"brief\""))
-        assertFalse("summary JSON never has changedPaths", steered.contains("\"changedPaths\""))
-        assertFalse("summary JSON never has testEvidence", steered.contains("\"testEvidence\""))
+        val steeredObj = NodeJson.parseToJsonElement(steered).jsonObject
+        assertFalse("summary JSON never has a result field", steeredObj.containsKey("result"))
+        assertFalse("summary JSON never has a brief field", steeredObj.containsKey("brief"))
+        assertFalse("summary JSON never has changedPaths", steeredObj.containsKey("changedPaths"))
+        assertFalse("summary JSON never has top-level testEvidence", steeredObj.containsKey("testEvidence"))
+        assertTrue("counts remain count-only", steeredObj["counts"]!!.jsonObject.keys.all { it in setOf("changedFiles", "testEvidence") })
 
         // A normal worker also terminates and exposes only summary statistics (no output content).
         val second = createWorkerViaTool(
@@ -204,9 +211,10 @@ class RealNodeIntegrationTest {
         runOnMain { viewModel.pairWithQr(qrPayload) }
         CollabTestSupport.waitFor("same-node rescan completed") {
             val state = viewModel.uiState.value
-            !state.pairing && state.pairingError == null && state.syncStatus.connected
+            !state.pairing && state.pairingError == null &&
+                state.syncStatusByNode[nodeId]?.connected == true
         }
-        val rescanned = requireNotNull(viewModel.uiState.value.pairedNode)
+        val rescanned = viewModel.uiState.value.pairedNodes.first { it.nodeId == nodeId }
         assertEquals(paired.nodeId, rescanned.nodeId)
         assertEquals(paired.deviceId, rescanned.deviceId)
         assertEquals(paired.token, rescanned.token)
@@ -218,14 +226,14 @@ class RealNodeIntegrationTest {
         val qrPayload = descriptor.string("qrPayload")
         assertTrue(
             runBlocking {
-                app.container.resetForTests(HttpNodeClient.create(), HttpDirectorGateway.create())
+                app.container.resetForTests(ChannelNodeClient.create(), HttpDirectorGateway.create())
             },
         )
         val viewModel = launch()
         runOnMain { viewModel.pairWithQr(qrPayload) }
         CollabTestSupport.waitFor("paired") {
             val state = viewModel.uiState.value
-            state.pairedNode != null && state.projects.isNotEmpty() && state.agents.isNotEmpty()
+            state.pairedNodes.isNotEmpty() && state.projects.isNotEmpty() && state.agents.isNotEmpty()
         }
         val stores = app.container.stores!!
         runBlocking {
@@ -244,11 +252,15 @@ class RealNodeIntegrationTest {
         }
         runOnMain { viewModel.unpair() }
         CollabTestSupport.waitFor("local unpair completed") {
-            viewModel.uiState.value.pairedNode == null && viewModel.uiState.value.agents.isEmpty()
+            viewModel.uiState.value.pairedNodes.isEmpty() && viewModel.uiState.value.agents.isEmpty()
         }
-        assertNull(runBlocking { stores.cache.getPaired() })
-        assertTrue(runBlocking { stores.cache.getProjects().isEmpty() })
-        assertTrue(runBlocking { stores.cache.getAgents().isEmpty() })
+        assertTrue(runBlocking { stores.cache.listPaired().isEmpty() })
+        assertTrue(
+            runBlocking {
+                stores.cache.catalog.projectsByNode.value.isEmpty() &&
+                    stores.cache.catalog.agentsByNode.value.isEmpty()
+            },
+        )
         assertTrue(runBlocking { stores.workers.snapshot().isEmpty() })
         assertEquals(
             "Keep this local chat",

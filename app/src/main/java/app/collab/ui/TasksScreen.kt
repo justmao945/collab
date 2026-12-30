@@ -106,7 +106,7 @@ fun TasksScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (state.pairedNode == null) {
+                if (state.pairedNodes.isEmpty()) {
                     item(key = "workers_unpaired") {
                         BannerMessage(
                             text = stringResource(R.string.worker_unpaired_hint),
@@ -135,9 +135,11 @@ fun TasksScreen(
                             )
                         }
                         items(items = currentWorkers, key = { "worker:${it.id}" }) { worker ->
+                            val nodeId = state.workerNodeId(worker.id)
                             WorkerCard(
                                 worker = worker,
-                                onOpen = { viewModel.navigate(AppRoute.WorkerDetail(worker.id)) },
+                                nodeLabel = state.nodeLabel(nodeId),
+                                onOpen = { viewModel.navigate(AppRoute.WorkerDetail(worker.id, nodeId)) },
                             )
                         }
                     }
@@ -149,9 +151,11 @@ fun TasksScreen(
                             )
                         }
                         items(items = pageHistory, key = { "worker:${it.id}" }) { worker ->
+                            val nodeId = state.workerNodeId(worker.id)
                             WorkerCard(
                                 worker = worker,
-                                onOpen = { viewModel.navigate(AppRoute.WorkerDetail(worker.id)) },
+                                nodeLabel = state.nodeLabel(nodeId),
+                                onOpen = { viewModel.navigate(AppRoute.WorkerDetail(worker.id, nodeId)) },
                             )
                         }
                         if (pageCount > 1) {

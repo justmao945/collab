@@ -25,18 +25,20 @@ type workerRuntime struct {
 	aborting     bool
 	shuttingDown bool
 	finalized    bool
+	steerNotify  chan struct{}
 }
 
 func newWorkerRuntime(sup *Supervisor, rec model.WorkerRecord) *workerRuntime {
 	model.NormalizeWorker(&rec.Worker)
 	ctx, cancel := context.WithCancel(context.Background())
 	return &workerRuntime{
-		sup:    sup,
-		id:     rec.ID,
-		ctx:    ctx,
-		cancel: cancel,
-		done:   make(chan struct{}),
-		rec:    rec,
+		sup:         sup,
+		id:          rec.ID,
+		ctx:         ctx,
+		cancel:      cancel,
+		done:        make(chan struct{}),
+		rec:         rec,
+		steerNotify: make(chan struct{}, 1),
 	}
 }
 
@@ -101,6 +103,9 @@ func (a *workerRuntime) steer(ctx context.Context, requestID, message string) (m
 		}
 		return model.Worker{}, err
 	}
+	if a.rec.Executor == "omp" {
+		a.notifySteer()
+	}
 	return a.snapshotLocked(), nil
 }
 
@@ -119,6 +124,9 @@ func (a *workerRuntime) steerIdempotent(ctx context.Context, requestID, message 
 			return model.Worker{}, nil, ErrNotRunning
 		}
 		return model.Worker{}, nil, err
+	}
+	if a.rec.Executor == "omp" {
+		a.notifySteer()
 	}
 	return worker, response, nil
 }

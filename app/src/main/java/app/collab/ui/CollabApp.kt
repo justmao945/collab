@@ -71,6 +71,10 @@ fun CollabApp(viewModel: CollabViewModel) {
         bottomBarHeightPx = heightPx
     }
 
+    LaunchedEffect(state.route) {
+        snackbarHostState.currentSnackbarData?.dismiss()
+    }
+
     LaunchedEffect(messageText) {
         if (messageText != null) {
             if (messageText.isNotBlank()) {
@@ -112,6 +116,7 @@ fun CollabApp(viewModel: CollabViewModel) {
                         AppRoute.Tasks -> TasksScreen(state = state, viewModel = viewModel)
                         is AppRoute.WorkerDetail -> WorkerDetailScreen(
                             workerId = route.workerId,
+                            nodeId = route.nodeId,
                             state = state,
                             viewModel = viewModel,
                             onBottomBarHeightChanged = { reportBottomBar(route, it) },
@@ -121,6 +126,7 @@ fun CollabApp(viewModel: CollabViewModel) {
                         AppRoute.ChildAgents -> ChildAgentsScreen(state = state, viewModel = viewModel)
                         is AppRoute.ChildAgentDetail -> ChildAgentDetailScreen(
                             agentId = route.agentId,
+                            nodeId = route.nodeId,
                             state = state,
                             viewModel = viewModel,
                         )
@@ -160,6 +166,13 @@ fun CollabApp(viewModel: CollabViewModel) {
                 request = request,
                 onConfirm = { viewModel.confirmTaskCancel(request.id) },
                 onDecline = { viewModel.declineTaskCancel(request.id) },
+            )
+        }
+        state.pendingNodeSelection?.let { request ->
+            NodePickerDialog(
+                request = request,
+                onSelect = { nodeId -> viewModel.selectNodeForTask(request.id, nodeId) },
+                onDismiss = { viewModel.dismissNodeSelection(request.id) },
             )
         }
     }

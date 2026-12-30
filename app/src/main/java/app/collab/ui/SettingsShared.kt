@@ -52,10 +52,12 @@ internal fun providerPrefix(providerId: String): String = when (providerId) {
 }
 
 internal fun childAgentsSyncUnavailable(state: CollabUiState): Boolean {
-    if (state.pairedNode == null) return false
-    val sync = state.syncStatus
-    return sync.lastError != null ||
-        (sync.lastSyncedAt == 0L && !sync.syncing && !sync.connected)
+    if (state.pairedNodes.isEmpty()) return false
+    return state.pairedNodes.any { node ->
+        val sync = state.syncStatusByNode[node.nodeId]
+        sync == null || sync.lastError != null ||
+            (sync.lastSyncedAt == 0L && !sync.syncing && !sync.connected)
+    }
 }
 
 @Composable
@@ -157,6 +159,7 @@ internal fun AgentListCard(
     neutralStatus: Boolean = false,
     hintMaxLines: Int = 1,
     metaMaxLines: Int = 2,
+    badge: String? = null,
 ) {
     QuietCard(modifier = modifier) {
         Row(
@@ -216,15 +219,24 @@ internal fun AgentListCard(
                         )
                     }
                 }
-                Text(
-                    text = modelLine,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = modelLine,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (!badge.isNullOrBlank()) {
+                        NodeBadge(label = badge)
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,

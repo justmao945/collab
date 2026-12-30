@@ -106,7 +106,7 @@ class SettingsRegressionUiTest {
     @Test
     fun largeModelsBlankSaveIsDisabledAndMissingKeyTestIsLocalized() {
         assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), FakeUiKimiGateway()) })
-        launchAndWait { it.pairedNode == null }
+        launchAndWait { it.pairedNodes.isEmpty() }
 
         openFunctions()
         composeRule.onNodeWithTag("function_item_settings").performClick()
@@ -158,7 +158,7 @@ class SettingsRegressionUiTest {
         }
         assertTrue(runBlocking { app.container.resetForTests(gateway, FakeUiKimiGateway()) })
         runBlocking { app.container.stores!!.cache.savePaired(CollabTestSupport.pairedNode()) }
-        launchAndWait { it.agents.any { agent -> agent.id == "p1" } && it.pairedNode != null }
+        launchAndWait { it.agents.any { agent -> agent.id == "p1" } && it.pairedNodes.isNotEmpty() }
 
         openFunctions()
         composeRule.onNodeWithTag("function_item_settings").performClick()
@@ -222,7 +222,7 @@ class SettingsRegressionUiTest {
         runBlocking { app.container.stores!!.cache.savePaired(CollabTestSupport.pairedNode()) }
         launchAndWait { it.workers.isNotEmpty() }
 
-        runOnMain { viewModel.navigate(AppRoute.WorkerDetail("w1")) }
+        runOnMain { viewModel.navigate(AppRoute.WorkerDetail("w1", CollabTestSupport.TEST_NODE_ID)) }
         waitForTag("worker_detail_screen")
         composeRule.onNodeWithTag("worker_detail_steer_input").performTextInput("Keep steering draft")
         composeRule.waitForIdle()
@@ -260,7 +260,7 @@ class SettingsRegressionUiTest {
     @Test
     fun unpairedChildAgentsStateClarifiesRemoteNodeSource() {
         assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), FakeUiKimiGateway()) })
-        launchAndWait { it.pairedNode == null }
+        launchAndWait { it.pairedNodes.isEmpty() }
 
         openFunctions()
         composeRule.onNodeWithTag("function_item_settings").performClick()
@@ -271,7 +271,7 @@ class SettingsRegressionUiTest {
         composeRule.onNodeWithTag("agent_row_children").performClick()
         waitForTag("settings_child_agents_screen")
         waitForText("Pair a node in Capabilities to load its built-in child agents.")
-        waitForText("Add a built-in child agent by pairing with the QR code shown by collab-node on your computer.", substring = true)
+        waitForText("Add an Agent Node by pairing with the QR code shown by collab-node on your computer.", substring = true)
         waitForText("Not paired")
         assertTrue(
             "read-only unpaired child list has no create control",
@@ -343,7 +343,7 @@ class SettingsRegressionUiTest {
             viewModel.uiState.value.agentSettings.contextThresholdPercent == 62
         }
         composeRule.waitForIdle()
-        waitForText("Compacts older context at 62%")
+        waitForText("Compacts older context at 62%", substring = true)
         assertTrue(
             "Threshold hint must show the trigger token estimate",
             composeRule.onAllNodesWithText("tokens)", substring = true)

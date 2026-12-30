@@ -63,8 +63,8 @@ type agentDetail struct {
 	ModelID                 string          `json:"modelId"`
 	Effort                  string          `json:"effort"`
 	Revision                int             `json:"revision"`
-	ContextWindow           int             `json:"contextWindow"`
-	ContextThresholdPercent int             `json:"contextThresholdPercent"`
+	ContextWindow           int             `json:"contextWindow,omitempty"`
+	ContextThresholdPercent int             `json:"contextThresholdPercent,omitempty"`
 	Prompt                  string          `json:"prompt"`
 	Tools                   []agentToolInfo `json:"tools"`
 }
@@ -75,23 +75,29 @@ func (s *Node) handleGetAgent(w http.ResponseWriter, r *http.Request, id string)
 		writeError(w, 404, "agent_not_found", "agent not found")
 		return
 	}
-	spec, ok := provider.Lookup(agent.Provider, agent.ModelID)
-	if !ok {
-		writeError(w, 500, "internal_error", "built-in agent model is not supported")
-		return
-	}
-	defs := tools.Definitions()
-	toolInfos := make([]agentToolInfo, 0, len(defs))
-	for _, def := range defs {
-		toolInfos = append(toolInfos, agentToolInfo{
-			Name: def.Function.Name, Description: def.Function.Description,
-		})
+	var contextWindow, threshold int
+	toolInfos := []agentToolInfo{}
+	if agent.Provider != "omp" {
+		spec, ok := provider.Lookup(agent.Provider, agent.ModelID)
+		if !ok {
+			writeError(w, 500, "internal_error", "built-in agent model is not supported")
+			return
+		}
+		defs := tools.Definitions()
+		toolInfos = make([]agentToolInfo, 0, len(defs))
+		for _, def := range defs {
+			toolInfos = append(toolInfos, agentToolInfo{
+				Name: def.Function.Name, Description: def.Function.Description,
+			})
+		}
+		contextWindow = spec.ContextWindow
+		threshold = config.ContextCompactionPercent
 	}
 	writeJSON(w, 200, agentDetail{
 		ID: agent.ID, Name: agent.Name, Description: agent.IntendedUse, Provider: agent.Provider,
 		ModelAlias: agent.ModelAlias, ModelName: agent.ModelName, ModelID: agent.ModelID,
-		Effort: agent.Effort, Revision: agent.Revision, ContextWindow: spec.ContextWindow,
-		ContextThresholdPercent: config.ContextCompactionPercent,
+		Effort: agent.Effort, Revision: agent.Revision, ContextWindow: contextWindow,
+		ContextThresholdPercent: threshold,
 		Prompt:                  agent.Prompt, Tools: toolInfos,
 	})
 }
@@ -108,6 +114,8 @@ func (s *Node) handleListProviders(w http.ResponseWriter, r *http.Request) {
 	for _, p := range provider.Providers() {
 		out = append(out, providerStatus{ID: p.ID, Name: p.Name, Configured: configured[p.ID]})
 	}
+	_, ompErr := config.ResolveOmpBinary(s.settings.Omp)
+	out = append(out, providerStatus{ID: "omp", Name: "omp", Configured: ompErr == nil})
 	writeJSON(w, 200, map[string]any{"providers": out})
 }
 

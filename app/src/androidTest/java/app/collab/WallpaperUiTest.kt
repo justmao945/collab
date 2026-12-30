@@ -75,13 +75,13 @@ class WallpaperUiTest {
             composeRule.onNodeWithText(label).assertExists()
         }
         composeRule.onNodeWithTag("wallpaper_tile_default").assertIsSelected()
-        assertTrue(composeRule.onAllNodesWithTag("wallpaper_selected_default").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(composeRule.onAllNodesWithTag("wallpaper_selected_default", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
 
         composeRule.onNodeWithTag("wallpaper_tile_sunset").performScrollTo().performClick()
         CollabTestSupport.waitFor("sunset selected") { viewModel.uiState.value.wallpaper == WallpaperIds.SUNSET }
         composeRule.onNodeWithTag("wallpaper_tile_sunset").assertIsSelected()
-        assertTrue(composeRule.onAllNodesWithTag("wallpaper_selected_sunset").fetchSemanticsNodes().isNotEmpty())
-        assertTrue(composeRule.onAllNodesWithTag("wallpaper_selected_default").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithTag("wallpaper_selected_sunset", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(composeRule.onAllNodesWithTag("wallpaper_selected_default", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
 
         composeRule.onNodeWithTag("wallpaper_tile_mist").performScrollTo().performClick()
         CollabTestSupport.waitFor("mist selected") { viewModel.uiState.value.wallpaper == WallpaperIds.MIST }

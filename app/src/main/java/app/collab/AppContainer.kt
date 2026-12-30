@@ -15,17 +15,19 @@ import app.collab.db.CollabDatabaseFactory
 import app.collab.db.RoomTransactionRunner
 import app.collab.director.DirectorEngine
 import app.collab.director.DirectorTools
+import app.collab.director.NodeSelectionConfirmationCoordinator
 import app.collab.director.TaskCancelConfirmationCoordinator
 import app.collab.model.AgentSettings
-import app.collab.model.NodeAgentDetail
+import app.collab.model.NodeEndpoint
 import app.collab.model.PairedNode
 import app.collab.model.WallpaperIds
 import app.collab.model.WorkerSummary
 import app.collab.net.DirectorGateway
 import app.collab.net.HttpDirectorGateway
-import app.collab.net.HttpNodeClient
+import app.collab.net.ChannelNodeClient
 import app.collab.net.NodeGateway
-import app.collab.net.NodeSyncController
+import app.collab.net.MultiNodeSyncController
+import app.collab.net.NodeRouter
 import app.collab.provider.ModelCatalog
 import app.collab.provider.ProviderCatalog
 import app.collab.provider.ProviderUsage
@@ -87,11 +89,11 @@ class AppContainer(private val app: Application) {
         private set
 
     @Volatile
-    var sync: NodeSyncController? = null
+    var sync: MultiNodeSyncController? = null
         private set
 
     @Volatile
-    private var nodeSession: AppNodeSession? = null
+    internal var nodeSession: AppNodeSession? = null
 
     @Volatile
     var database: CollabDatabase? = null
@@ -116,14 +118,17 @@ class AppContainer(private val app: Application) {
 
     private val wallpaperImageStore = WallpaperImageStore(app)
 
+    private val nodeRouter = NodeRouter()
+    val nodeRoutes: StateFlow<Map<String, NodeEndpoint>> get() = nodeRouter.lastGoodEndpoints
     @VisibleForTesting
-    var nodeGateway: NodeGateway = HttpNodeClient.create()
+    var nodeGateway: NodeGateway = ChannelNodeClient.create()
 
     @VisibleForTesting
     var directorGateway: DirectorGateway = HttpDirectorGateway.create()
 
-    /** Native app-level confirmation bridge for model-initiated task cancellation. */
+    /** Native app-level confirmation bridges for model-initiated cancel/node selection. */
     val taskCancelConfirmation = TaskCancelConfirmationCoordinator()
+    val nodeSelectionConfirmation = NodeSelectionConfirmationCoordinator()
 
     private val clock: () -> Long = System::currentTimeMillis
 
@@ -175,10 +180,11 @@ class AppContainer(private val app: Application) {
                 chat = chatStore,
                 clock = clock,
                 cancelConfirmation = taskCancelConfirmation,
+                router = nodeRouter,
+                nodeSelectionConfirmation = nodeSelectionConfirmation,
             )
-            val job = SupervisorJob(appJob)
-            val scope = CoroutineScope(job + Dispatchers.Default)
-            sessionJob = job
+            val scope = CoroutineScope(SupervisorJob(appJob) + Dispatchers.Default)
+            sessionJob = scope.coroutineContext[Job]
             sessionScope = scope
             val directorEngine = DirectorEngine(
                 scope = scope,
@@ -189,15 +195,16 @@ class AppContainer(private val app: Application) {
                 gateway = directorGateway,
                 clock = clock,
             )
-            val syncController = NodeSyncController(
+            val syncController = MultiNodeSyncController(
                 scope = scope,
                 cache = cacheStore,
                 activityTracker = cacheStore,
                 workers = workerStore,
                 gateway = nodeGateway,
                 foreground = appForeground,
-                onWorkerTerminal = { worker -> directorEngine.onWorkerCompletion(worker) },
+                onWorkerTerminal = { _, worker -> directorEngine.onWorkerCompletion(worker) },
                 clock = clock,
+                router = nodeRouter,
             )
             val appNodeSession = AppNodeSession(
                 gateway = nodeGateway,
@@ -207,6 +214,7 @@ class AppContainer(private val app: Application) {
                 settings = settingsStore,
                 sync = syncController,
                 clock = clock,
+                router = nodeRouter,
             )
             workerStore.requestCatchUpCallback = {
                 scope.launch { syncController.refreshNow() }
@@ -248,7 +256,7 @@ class AppContainer(private val app: Application) {
                         }
                     }
             }
-            syncController.start(cacheStore.observePaired())
+            syncController.start(cacheStore.observePairedNodes())
             directorEngine.startRecovery()
             return true
         } catch (e: Exception) {
@@ -264,6 +272,7 @@ class AppContainer(private val app: Application) {
         runCatching { director?.stopConsumer() }
         runCatching { sync?.stop() }
         runCatching { taskCancelConfirmation.clear() }
+        runCatching { nodeSelectionConfirmation.clear() }
         runCatching { sessionJob?.cancelAndJoin() }
         runCatching { stores?.workers?.clear() }
         sessionJob = null
@@ -307,11 +316,12 @@ class AppContainer(private val app: Application) {
 
     @VisibleForTesting
     suspend fun resetForTests(
-        node: NodeGateway = HttpNodeClient.create(),
+        node: NodeGateway = ChannelNodeClient.create(),
         gateway: DirectorGateway = HttpDirectorGateway.create(),
     ): Boolean = openMutex.withLock {
         closeLocked()
         deleteLocalFilesAndKeys()
+        nodeRouter.resetAll()
         nodeGateway = node
         directorGateway = gateway
         lastOpenError = null
@@ -423,24 +433,6 @@ class AppContainer(private val app: Application) {
         }
     }
 
-    suspend fun pair(rawQr: String): Result<PairedNode> = runSuspending {
-        requireNodeSession().pair(rawQr)
-    }
-
-    /** Local-only unpair: clears credentials and remote caches; local chat is preserved. */
-    suspend fun unpair(): Result<Unit> = runSuspending {
-        requireNodeSession().unpair()
-    }
-
-    suspend fun syncNow(): Result<Unit> {
-        val session = nodeSession ?: return Result.failure(ClientError("not_ready", "Sync is not ready."))
-        return session.syncNow()
-    }
-
-    suspend fun fetchAgentDetail(agentId: String): Result<NodeAgentDetail> = runSuspending {
-        requireNodeSession().getAgent(agentId)
-    }
-
     fun hasCustomWallpaper(): Boolean = wallpaperImageStore.hasImage()
 
     suspend fun selectWallpaper(id: String): Result<String> = runSuspending {
@@ -458,28 +450,13 @@ class AppContainer(private val app: Application) {
         stores.settings.setWallpaper(WallpaperIds.CUSTOM)
     }
 
-    suspend fun steerWorker(
-        workerId: String,
-        message: String,
-        intentKey: String? = null,
-    ): Result<WorkerSummary> = runSuspending {
-        requireNodeSession().steerWorker(workerId, message, intentKey)
-    }
-
-    suspend fun abortWorker(
-        workerId: String,
-        intentKey: String? = null,
-    ): Result<WorkerSummary> = runSuspending {
-        requireNodeSession().abortWorker(workerId, intentKey)
-    }
-
-    private fun requireNodeSession(): AppNodeSession =
+    internal fun requireNodeSession(): AppNodeSession =
         nodeSession ?: throw ClientError("not_ready", "Local collab data is not ready.")
 
     private fun requireStores(): AppStores =
         stores ?: throw ClientError("not_ready", "Local collab data is not ready.")
 
-    private suspend fun <T> runSuspending(block: suspend () -> T): Result<T> {
+    internal suspend fun <T> runSuspending(block: suspend () -> T): Result<T> {
         return try {
             Result.success(block())
         } catch (e: CancellationException) {

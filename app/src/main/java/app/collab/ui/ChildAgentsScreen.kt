@@ -1,6 +1,7 @@
 package app.collab.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,16 +22,16 @@ import app.collab.CollabUiState
 import app.collab.CollabViewModel
 import app.collab.R
 import app.collab.UiLogic
-import app.collab.model.NodeAgent
+import app.collab.model.NodeAgentItem
 
-/** Read-only list of built-in static child agents returned by the paired Node. */
+/** Read-only flat list of built-in child agents aggregated across all paired Nodes. */
 @Composable
 fun ChildAgentsScreen(
     state: CollabUiState,
     viewModel: CollabViewModel,
 ) {
-    val paired = state.pairedNode
-    val agents = if (paired == null) emptyList() else UiLogic.visibleAgents(state.agents)
+    val pairedNodes = state.pairedNodes
+    val agents = if (pairedNodes.isEmpty()) emptyList() else UiLogic.visibleNodeAgents(state.agents)
     val syncUnavailable = childAgentsSyncUnavailable(state)
     Column(
         modifier = Modifier
@@ -61,7 +62,7 @@ fun ChildAgentsScreen(
                 .align(Alignment.CenterHorizontally)
                 .fillMaxWidth(),
         ) {
-            if (paired == null) {
+            if (pairedNodes.isEmpty()) {
                 SettingsPageHint(stringResource(R.string.child_agents_unpaired))
                 SettingsNotice(
                     title = stringResource(R.string.node_not_paired),
@@ -85,7 +86,9 @@ fun ChildAgentsScreen(
                 } else {
                     ChildAgentList(
                         agents = agents,
-                        onOpen = { agentId -> viewModel.navigate(AppRoute.ChildAgentDetail(agentId)) },
+                        onOpen = { item ->
+                            viewModel.navigate(AppRoute.ChildAgentDetail(item.agent.id, item.nodeId))
+                        },
                     )
                 }
             }
@@ -96,26 +99,29 @@ fun ChildAgentsScreen(
 /** Shared frame-less read-only child agent cards with even spacing between rows. */
 @Composable
 internal fun ChildAgentList(
-    agents: List<NodeAgent>,
-    onOpen: (String) -> Unit,
+    agents: List<NodeAgentItem>,
+    onOpen: (NodeAgentItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        agents.forEach { agent ->
-            ChildAgentCard(agent = agent, onClick = { onOpen(agent.id) })
+        agents.forEach { item ->
+            Box(modifier = Modifier.testTag("child_agent_row_${item.nodeId}_${item.agent.id}")) {
+                ChildAgentCard(item = item, onClick = { onOpen(item) })
+            }
         }
     }
 }
 
 @Composable
 internal fun ChildAgentCard(
-    agent: NodeAgent,
+    item: NodeAgentItem,
     onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
+    val agent = item.agent
     val model = listOf(agent.modelName, agent.modelAlias)
         .firstOrNull { it.isNotBlank() }
         .orEmpty()
@@ -139,6 +145,7 @@ internal fun ChildAgentCard(
         neutralStatus = true,
         onClick = onClick,
         testTag = "child_agent_row_${agent.id}",
+        badge = item.nodeName.ifBlank { item.nodeId },
         modifier = modifier,
     )
 }

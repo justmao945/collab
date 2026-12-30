@@ -40,7 +40,26 @@ func (a *workerRuntime) run() {
 	}
 	a.mu.Lock()
 	status := a.rec.Status
+	executor := a.rec.Executor
 	a.mu.Unlock()
+	if executor == "omp" {
+		if status != "queued" {
+			a.mu.Lock()
+			a.finalized = true
+			a.cancel()
+			a.mu.Unlock()
+			a.log("warning", "omp worker is not queued; not resuming")
+			return
+		}
+		if err := a.runOmp(); err != nil {
+			if a.isStopping() || a.ctx.Err() != nil {
+				a.handleOmpStopped()
+			} else {
+				a.finishFailed(err)
+			}
+		}
+		return
+	}
 	var err error
 	switch status {
 	case "queued":

@@ -97,6 +97,7 @@ import app.collab.director.DirectorPhase
 import app.collab.model.WorkerDisplay
 import app.collab.model.WorkerSummary
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 
 
@@ -136,11 +137,13 @@ internal fun EmptyChatState(modifier: Modifier = Modifier) {
 internal fun TimelineRow(
     item: TimelineItem,
     worker: WorkerSummary?,
-    onOpenWorker: (String) -> Unit,
+    workerNodeId: String? = null,
+    workerNodeLabel: String? = null,
+    onOpenWorker: (String, String?) -> Unit,
 ) {
     when (item.role) {
         ChatStore.ROLE_USER -> UserBubble(item)
-        ChatStore.ROLE_TASK -> TaskCard(item, worker, onOpenWorker)
+        ChatStore.ROLE_TASK -> TaskCard(item, worker, workerNodeId, workerNodeLabel, onOpenWorker)
         ChatStore.ROLE_EVENT -> WorkerEventRow(item)
         else -> AssistantRow(item)
     }
@@ -286,15 +289,23 @@ private fun SmoothStreamingText(
         var position = revealed.toFloat()
         var lastFrame = withFrameNanos { it }
         while (isActive) {
+            val targetLength = latestText.value.length
+            if (targetLength < position) position = targetLength.toFloat()
+            if (position >= targetLength) {
+                // Caught up: sleep until more text arrives instead of burning a frame every vsync.
+                snapshotFlow { latestText.value.length }.first { it > position.toInt() }
+                lastFrame = withFrameNanos { it }
+                continue
+            }
             val frame = withFrameNanos { it }
             val elapsedMs = ((frame - lastFrame) / 1_000_000L).coerceAtLeast(0L)
             lastFrame = frame
-            val targetLength = latestText.value.length
-            if (targetLength < position) position = targetLength.toFloat()
-            val next = StreamPacing.advance(position, targetLength, elapsedMs)
+            val currentTarget = latestText.value.length
+            if (currentTarget < position) position = currentTarget.toFloat()
+            val next = StreamPacing.advance(position, currentTarget, elapsedMs)
             if (next != position) {
                 position = next
-                val shown = position.toInt().coerceIn(0, targetLength)
+                val shown = position.toInt().coerceIn(0, currentTarget)
                 if (shown != revealed) revealed = shown
             }
         }
@@ -390,7 +401,9 @@ private fun ErrorMessage(text: String) {
 private fun TaskCard(
     item: TimelineItem,
     worker: WorkerSummary?,
-    onOpenWorker: (String) -> Unit,
+    workerNodeId: String?,
+    workerNodeLabel: String?,
+    onOpenWorker: (String, String?) -> Unit,
 ) {
     val workerId = item.refId
     val title = worker?.name?.takeIf { it.isNotBlank() }
@@ -409,7 +422,7 @@ private fun TaskCard(
     }
     val shape = RoundedCornerShape(18.dp)
     val clickableModifier = if (workerId != null) {
-        Modifier.clickable(role = Role.Button) { onOpenWorker(workerId) }
+        Modifier.clickable(role = Role.Button) { onOpenWorker(workerId, workerNodeId) }
     } else {
         Modifier
     }
@@ -449,6 +462,12 @@ private fun TaskCard(
                         modifier = Modifier.weight(1f),
                     )
                     WorkerStatusPill(status = status)
+                }
+                if (!workerNodeLabel.isNullOrBlank()) {
+                    NodeBadge(
+                        label = workerNodeLabel,
+                        modifier = Modifier.testTag("timeline_task_node_${workerId.orEmpty()}"),
+                    )
                 }
                 if (summary.isNotBlank()) {
                     Text(

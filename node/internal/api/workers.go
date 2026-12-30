@@ -220,14 +220,24 @@ func (s *Node) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "profile_not_found", "profile not found")
 		return
 	}
-	spec, ok := provider.Lookup(profileDef.Provider, profileDef.ModelID)
-	if !ok {
-		writeError(w, 500, "internal_error", "built-in agent model is not supported")
-		return
-	}
-	if _, ok := s.st.ProviderKey(profileDef.Provider); !ok {
-		writeError(w, 409, "provider_not_configured", "selected provider key is not configured")
-		return
+	isOmp := profileDef.Provider == "omp"
+	var spec provider.Spec
+	if isOmp {
+		if _, err := config.ResolveOmpBinary(s.settings.Omp); err != nil {
+			writeError(w, 409, "provider_not_configured", "omp binary is not configured or not resolvable")
+			return
+		}
+	} else {
+		var ok bool
+		spec, ok = provider.Lookup(profileDef.Provider, profileDef.ModelID)
+		if !ok {
+			writeError(w, 500, "internal_error", "built-in agent model is not supported")
+			return
+		}
+		if _, ok := s.st.ProviderKey(profileDef.Provider); !ok {
+			writeError(w, 409, "provider_not_configured", "selected provider key is not configured")
+			return
+		}
 	}
 	active, err := s.st.CountActiveWorkers("")
 	if err != nil {
@@ -238,10 +248,36 @@ func (s *Node) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 409, "worker_limit_reached", "global active worker limit reached")
 		return
 	}
+	if isOmp {
+		ompActive, err := s.st.CountActiveOmpWorkers()
+		if err != nil {
+			writeError(w, 500, "internal_error", "failed to count omp workers")
+			return
+		}
+		if ompActive >= config.MaxConcurrentOmpWorkers {
+			writeError(w, 409, "worker_limit_reached", "omp active worker limit reached")
+			return
+		}
+	}
 	if !s.beginIdempotent(w, "worker.create", req.RequestID, req, "") {
 		return
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
+	modelAlias, modelName, effort, contextWindow := profileDef.ModelAlias, profileDef.ModelName, profileDef.Effort, spec.ContextWindow
+	providerID, modelID := profileDef.Provider, profileDef.ModelID
+	executor := ""
+	if isOmp {
+		executor = "omp"
+		providerID = "omp"
+		modelID = config.OmpModel(s.settings.Omp)
+		modelAlias = "omp"
+		modelName = modelID
+		if modelName == "" {
+			modelName = "omp default"
+		}
+		effort = config.OmpThinking(s.settings.Omp)
+		contextWindow = 0
+	}
 	rec := model.WorkerRecord{
 		Worker: model.Worker{
 			ID:              idgen.UUID(),
@@ -249,15 +285,15 @@ func (s *Node) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 			ProfileID:       profileDef.ID,
 			ProfileRevision: profileDef.Revision,
 			Name:            deriveWorkerName(req.Brief, profileDef.Name),
-			ModelAlias:      profileDef.ModelAlias,
-			ModelName:       profileDef.ModelName,
-			Effort:          profileDef.Effort,
+			ModelAlias:      modelAlias,
+			ModelName:       modelName,
+			Effort:          effort,
 			Brief:           req.Brief,
 			Status:          "queued",
 			Turn:            0,
 			CreatedAt:       now,
 			UpdatedAt:       now,
-			ContextWindow:   spec.ContextWindow,
+			ContextWindow:   contextWindow,
 			ChangedPaths:    []string{},
 			TestEvidence:    []string{},
 		},
@@ -266,8 +302,9 @@ func (s *Node) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 		ProfileName:   profileDef.Name,
 		ProfilePrompt: profileDef.Prompt,
 		SessionID:     idgen.UUID(),
-		Provider:      profileDef.Provider,
-		ModelID:       profileDef.ModelID,
+		Executor:      executor,
+		Provider:      providerID,
+		ModelID:       modelID,
 	}
 	response, err := json.Marshal(rec.Summary(time.Now().UTC()))
 	if err != nil {

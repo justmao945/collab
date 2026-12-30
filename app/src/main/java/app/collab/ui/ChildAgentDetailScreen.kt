@@ -30,8 +30,10 @@ fun ChildAgentDetailScreen(
     agentId: String,
     state: CollabUiState,
     viewModel: CollabViewModel,
+    nodeId: String? = null,
 ) {
     val detail = state.childAgentDetail
+    val nodeLabel = state.nodeLabel(nodeId)
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -47,6 +49,12 @@ fun ChildAgentDetailScreen(
                 .align(Alignment.CenterHorizontally)
                 .fillMaxWidth(),
         ) {
+            if (!nodeLabel.isNullOrBlank()) {
+                NodeBadge(
+                    label = nodeLabel,
+                    modifier = Modifier.testTag("child_agent_detail_node_badge"),
+                )
+            }
             when {
                 state.childAgentDetailLoading -> Box(
                     modifier = Modifier
@@ -68,7 +76,7 @@ fun ChildAgentDetailScreen(
                     )
                     CollabPrimaryButton(
                         text = stringResource(R.string.agent_retry),
-                        onClick = { viewModel.loadChildAgentDetail(agentId) },
+                        onClick = { viewModel.loadChildAgentDetail(agentId, nodeId) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("child_agent_detail_retry"),

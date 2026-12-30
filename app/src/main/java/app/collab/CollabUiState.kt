@@ -4,16 +4,21 @@ import app.collab.data.ChatStore
 import app.collab.db.TimelineMessageEntity
 import app.collab.db.TodoEntity
 import app.collab.director.DirectorPhase
+import app.collab.director.PendingNodeSelectionRequest
 import app.collab.director.PendingTaskCancelRequest
 import app.collab.model.ACTIVE_WORKER_STATUSES
 import app.collab.model.AgentSettings
 import app.collab.model.NodeAgent
 import app.collab.model.NodeAgentDetail
+import app.collab.model.NodeAgentItem
+import app.collab.model.NodeEndpoint
 import app.collab.model.NodeInfo
+import app.collab.model.NodeProjectItem
 import app.collab.model.PairedNode
 import app.collab.model.ProjectInfo
 import app.collab.model.STATUS_RUNNING
 import app.collab.model.WorkerSummary
+import app.collab.model.shortNodeId
 import app.collab.net.SyncStatus
 import app.collab.provider.ProviderUsage
 
@@ -27,11 +32,11 @@ sealed interface ProviderUsageState {
 sealed interface AppRoute {
     data object Chat : AppRoute
     data object Tasks : AppRoute
-    data class WorkerDetail(val workerId: String) : AppRoute
+    data class WorkerDetail(val workerId: String, val nodeId: String? = null) : AppRoute
     data object Settings : AppRoute
     data object Agents : AppRoute
     data object ChildAgents : AppRoute
-    data class ChildAgentDetail(val agentId: String) : AppRoute
+    data class ChildAgentDetail(val agentId: String, val nodeId: String? = null) : AppRoute
     data object LargeModels : AppRoute
     data class ProviderDetail(val providerId: String) : AppRoute
     data object Agent : AppRoute
@@ -45,11 +50,14 @@ object RouteCodec {
     fun encode(route: AppRoute): String = when (route) {
         AppRoute.Chat -> "chat"
         AppRoute.Tasks -> "tasks"
-        is AppRoute.WorkerDetail -> "worker:${route.workerId}"
+        is AppRoute.WorkerDetail -> route.nodeId?.let { "worker:$it:${route.workerId}" }
+            ?: "worker:${route.workerId}"
         AppRoute.Settings -> "settings"
         AppRoute.Agents -> "settings:agents"
         AppRoute.ChildAgents -> "settings:agents:children"
-        is AppRoute.ChildAgentDetail -> "settings:agents:children:${route.agentId}"
+        is AppRoute.ChildAgentDetail -> route.nodeId?.let {
+            "settings:agents:children:$it:${route.agentId}"
+        } ?: "settings:agents:children:${route.agentId}"
         AppRoute.LargeModels -> "settings:models"
         is AppRoute.ProviderDetail -> "settings:provider:${route.providerId}"
         AppRoute.Agent -> "settings:agent"
@@ -63,13 +71,23 @@ object RouteCodec {
         val raw = value.orEmpty()
         return when {
             raw == "tasks" -> AppRoute.Tasks
-            raw.startsWith("worker:") -> AppRoute.WorkerDetail(raw.removePrefix("worker:"))
+            raw.startsWith("worker:") -> {
+                val rest = raw.removePrefix("worker:")
+                val split = rest.indexOf(':')
+                if (split > 0) AppRoute.WorkerDetail(rest.substring(split + 1), rest.substring(0, split))
+                else AppRoute.WorkerDetail(rest)
+            }
             raw == "settings" -> AppRoute.Settings
             raw == "settings:agents" -> AppRoute.Agents
             raw == "settings:agents:children" -> AppRoute.ChildAgents
-            raw.startsWith("settings:agents:children:") -> AppRoute.ChildAgentDetail(
-                raw.removePrefix("settings:agents:children:"),
-            )
+            raw.startsWith("settings:agents:children:") -> {
+                val rest = raw.removePrefix("settings:agents:children:")
+                val split = rest.indexOf(':')
+                if (split > 0) AppRoute.ChildAgentDetail(
+                    rest.substring(split + 1),
+                    rest.substring(0, split),
+                ) else AppRoute.ChildAgentDetail(rest)
+            }
             raw == "settings:models" -> AppRoute.LargeModels
             raw.startsWith("settings:provider:") -> AppRoute.ProviderDetail(
                 raw.removePrefix("settings:provider:"),
@@ -173,6 +191,9 @@ object UiLogic {
     fun visibleAgents(agents: List<NodeAgent>): List<NodeAgent> =
         agents.filter { it.id.isNotBlank() }
 
+    fun visibleNodeAgents(agents: List<NodeAgentItem>): List<NodeAgentItem> =
+        agents.filter { it.agent.id.isNotBlank() }
+
     fun mergeTimeline(
         messages: List<TimelineMessageEntity>,
         streamingText: String,
@@ -270,11 +291,13 @@ data class CollabUiState(
     val streamingText: String = "",
     val todo: List<TodoEntity> = emptyList(),
     val workers: List<WorkerSummary> = emptyList(),
-    val agents: List<NodeAgent> = emptyList(),
-    val projects: List<ProjectInfo> = emptyList(),
-    val pairedNode: PairedNode? = null,
-    val nodeInfo: NodeInfo? = null,
-    val syncStatus: SyncStatus = SyncStatus(),
+    val agents: List<NodeAgentItem> = emptyList(),
+    val projects: List<NodeProjectItem> = emptyList(),
+    val pairedNodes: List<PairedNode> = emptyList(),
+    val syncStatusByNode: Map<String, SyncStatus> = emptyMap(),
+    val nodeInfoByNode: Map<String, NodeInfo> = emptyMap(),
+    val nodeRoutes: Map<String, NodeEndpoint> = emptyMap(),
+    val workerNodeIds: Map<String, String> = emptyMap(),
     val lastPromptTokens: Long? = null,
     val childAgentDetail: NodeAgentDetail? = null,
     val childAgentDetailLoading: Boolean = false,
@@ -294,7 +317,22 @@ data class CollabUiState(
     val pairingError: UiText? = null,
     val pairingResetRequired: Boolean = false,
     val pendingTaskCancel: PendingTaskCancelRequest? = null,
+    val pendingNodeSelection: PendingNodeSelectionRequest? = null,
     val message: UiText? = null,
 ) {
-    fun worker(workerId: String): WorkerSummary? = workers.firstOrNull { it.id == workerId }
+    fun worker(workerId: String, nodeId: String? = null): WorkerSummary? {
+        if (nodeId == null) return workers.firstOrNull { it.id == workerId }
+        return workers.firstOrNull { it.id == workerId && workerNodeIds[it.id] == nodeId }
+    }
+
+    fun workerNodeId(workerId: String): String? = workerNodeIds[workerId]
+
+    fun nodeName(nodeId: String?): String? {
+        if (nodeId.isNullOrBlank()) return null
+        val paired = pairedNodes.firstOrNull { it.nodeId == nodeId }
+        val name = paired?.nodeName ?: nodeInfoByNode[nodeId]?.nodeName
+        return name?.takeIf { it.isNotBlank() }
+    }
+
+    fun nodeLabel(nodeId: String?): String? = nodeName(nodeId) ?: nodeId?.takeIf { it.isNotBlank() }?.let(::shortNodeId)
 }

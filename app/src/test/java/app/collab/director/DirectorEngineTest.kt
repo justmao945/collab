@@ -1,5 +1,7 @@
 package app.collab.director
 
+import app.collab.TEST_CHANNEL_KEY
+import app.collab.testLanEndpoint
 import app.collab.FakePendingPromptDao
 import app.collab.FakeNodeDataStore
 import app.collab.FakeNodeGateway
@@ -322,14 +324,16 @@ class DirectorEngineTest {
             val nodeData = FakeNodeDataStore(
                 paired = PairedNode(
                     nodeId = "node-1",
-                    origin = "http://collab.example:7443",
+                    key = TEST_CHANNEL_KEY,
+                    endpoints = listOf(testLanEndpoint("collab.example", 7443)),
+
                     nodeName = "Test",
                     deviceId = "device-1",
                     token = "token-1",
                     pairedAt = 1,
                 ),
             )
-            val workerStore = WorkerSummaryStore().apply { replaceAuthoritative(listOf(worker)) }
+            val workerStore = WorkerSummaryStore().apply { replaceAuthoritative("node-1", listOf(worker)) }
             val gateway = FakeNodeGateway().apply { workers = listOf(worker) }
             val confirmation = TaskCancelConfirmationCoordinator()
             val kimi = ScriptedKimiGateway(

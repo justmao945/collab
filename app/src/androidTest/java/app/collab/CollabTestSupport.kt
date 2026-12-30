@@ -11,6 +11,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.collab.model.ModelCompletion
 import app.collab.model.ModelDelta
 import app.collab.model.NodeAgent
+import app.collab.model.NodeConnection
+import app.collab.model.NodeEndpoint
 import app.collab.model.NodeAgentDetail
 import app.collab.model.NodeInfo
 import app.collab.model.NodeProvider
@@ -20,7 +22,6 @@ import app.collab.model.ToolSpec
 import app.collab.model.WorkerCreateRequest
 import app.collab.model.WorkerSummary
 import app.collab.net.DirectorGateway
-import app.collab.net.NodeConnection
 import app.collab.net.NodeException
 import app.collab.net.NodeGateway
 import app.collab.net.NodeTransportException
@@ -37,10 +38,11 @@ import org.junit.Assert.assertTrue
 
 object CollabTestSupport {
     const val PACKAGE_NAME = "app.collab"
-    const val TEST_ORIGIN = "http://10.0.2.2:7443"
+    const val TEST_KEY = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
     const val TEST_NODE_ID = "node-test"
     const val TEST_DEVICE_ID = "device-ui"
     const val TEST_TOKEN = "token-ui"
+    val TEST_ENDPOINT = NodeEndpoint(NodeEndpoint.TYPE_LAN, "ws://10.0.2.2:7443")
 
     fun app(): CollabApplication =
         InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
@@ -88,12 +90,23 @@ object CollabTestSupport {
 
     fun pairedNode(): PairedNode = PairedNode(
         nodeId = TEST_NODE_ID,
-        origin = TEST_ORIGIN,
         nodeName = "Test Node",
+        key = TEST_KEY,
+        endpoints = listOf(TEST_ENDPOINT),
         deviceId = TEST_DEVICE_ID,
         token = TEST_TOKEN,
         pairedAt = 100L,
     )
+
+    fun qrPayload(
+        nodeId: String = TEST_NODE_ID,
+        name: String = "Test Node",
+        code: String = "fresh-one-time",
+        endpoints: List<NodeEndpoint> = listOf(TEST_ENDPOINT),
+    ): String {
+        val endpointJson = endpoints.joinToString(",") { """{"type":"${it.type}","url":"${it.url}"}""" }
+        return """{"v":2,"nodeId":"$nodeId","name":"$name","key":"$TEST_KEY","endpoints":[$endpointJson],"code":"$code"}"""
+    }
 
     fun setNightMode(mode: String) {
         shell("cmd uimode night $mode")
@@ -230,15 +243,16 @@ class FakeUiNodeGateway : NodeGateway {
     @Volatile
     var getNodeOverride: ((NodeConnection) -> NodeInfo)? = null
 
-    override suspend fun pair(qr: QrPayload, deviceName: String): NodeConnection {
-        calls += "pair:${qr.nodeId}:${qr.origin}"
+    override suspend fun pair(qr: QrPayload, endpoint: NodeEndpoint, deviceName: String): NodeConnection {
+        calls += "pair:${qr.nodeId}:${endpoint.url}"
         pairFailure?.let { throw it }
         return NodeConnection(
             nodeId = qr.nodeId,
-            origin = qr.origin,
             nodeName = qr.name,
             deviceId = CollabTestSupport.TEST_DEVICE_ID,
             token = CollabTestSupport.TEST_TOKEN,
+            key = qr.key,
+            endpoint = endpoint,
         )
     }
 

@@ -37,6 +37,9 @@ func Open(dataDir string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	if _, err := LoadOrCreateChannelKey(dir); err != nil {
+		return nil, err
+	}
 	s := &Store{
 		dataDir: dir, cfg: cfg, lockF: lockFile,
 		tasks: map[string]*taskState{}, idem: map[string]idemEntry{}, pending: map[string]pendingRequest{},
@@ -112,6 +115,14 @@ func (s *Store) Config() config.NodeConfig {
 	out.ProviderKeys = make(map[string]string, len(s.cfg.ProviderKeys))
 	for k, v := range s.cfg.ProviderKeys {
 		out.ProviderKeys[k] = v
+	}
+	if s.cfg.Omp != nil {
+		omp := *s.cfg.Omp
+		out.Omp = &omp
+	}
+	if s.cfg.Relay != nil {
+		relay := *s.cfg.Relay
+		out.Relay = &relay
 	}
 	return out
 }
@@ -238,6 +249,19 @@ func (s *Store) CountActiveWorkers(projectID string) (int, error) {
 			continue
 		}
 		if projectID == "" || st.rec.ProjectID == projectID {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// CountActiveOmpWorkers counts queued/running Workers executed by omp.
+func (s *Store) CountActiveOmpWorkers() (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, st := range s.tasks {
+		if isActiveStatus(st.rec.Status) && st.rec.Executor == "omp" {
 			n++
 		}
 	}

@@ -171,6 +171,20 @@ var specs = []Spec{
 		},
 		UserAgent: "KaiwuCraft/0.1",
 	},
+	{
+		Provider:      "kimi-code",
+		ModelID:       "k3.2-flash",
+		WireModel:     "k3.2-flash",
+		BaseURL:       "https://api.kimi.com/coding/v1/chat/completions",
+		ContextWindow: 1_048_576,
+		Efforts:       []string{"low", "high", "max"},
+		DefaultEffort: "high",
+		Compat: Compat{
+			SupportsToolChoice: true,
+			EmptyToolContent:   nil,
+		},
+		UserAgent: "KaiwuCraft/0.1",
+	},
 }
 
 // Lookup resolves an executable provider/model pair. Unknown combinations are

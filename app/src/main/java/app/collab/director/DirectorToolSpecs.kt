@@ -48,18 +48,22 @@ internal fun directorToolSpecs(): List<ToolSpec> = listOf(
         ),
         ToolSpec(
             name = "project_list",
-            description = "List projects available on the paired Agent Node.",
+            description = "List projects across all paired Agent Nodes. Every project carries its " +
+                "nodeId and nodeName; pass nodeId to project_read or task when the same project id " +
+                "exists on multiple nodes.",
             parameters = objectSchema(buildJsonObject {}, emptyList()),
         ),
         ToolSpec(
             name = "project_read",
             description = "Read one bounded directory listing or one line range of a project file through " +
-                "the paired Agent Node. A single bounded lookup only: use it for trivial lookups of a known " +
+                "its Agent Node. A single bounded lookup only: use it for trivial lookups of a known " +
                 "directory, file and range, and for targeted verification. Use task for multi-file " +
-                "or cross-module exploration.",
+                "or cross-module exploration. Pass nodeId when the user named a node or the project " +
+                "exists on multiple nodes; otherwise the app errors node_ambiguous with candidates.",
             parameters = objectSchema(
                 properties = buildJsonObject {
                     put("projectId", stringProp("Project id."))
+                    put("nodeId", stringProp("Optional pairing node id; required when projectId is ambiguous."))
                     put("path", stringProp("Relative path inside the project."))
                     put("offset", integerProp("Line/entry offset, default 0."))
                     put("limit", integerProp("Line/entry limit, 1..2000, default 200."))
@@ -69,18 +73,23 @@ internal fun directorToolSpecs(): List<ToolSpec> = listOf(
         ),
         ToolSpec(
             name = "agent_list",
-            description = "List built-in child agents available on the paired Agent Node.",
+            description = "List built-in child agents across all paired Agent Nodes. Every agent carries " +
+                "its nodeId and nodeName; a node's agents and projects are fetched first when its " +
+                "catalog is empty or stale.",
             parameters = objectSchema(buildJsonObject {}, emptyList()),
         ),
         ToolSpec(
             name = "task",
-            description = "Create a child agent worker on the paired Agent Node for a project and profile. " +
+            description = "Create a child agent worker on an Agent Node for a project and profile. " +
                 "This is the default for substantial implementation and for multi-file or cross-module " +
                 "exploration, architecture analysis and broad symbol or search work. The brief must be " +
                 "self-contained: objective, starting paths or symbols, constraints, read/write scope, " +
-                "acceptance criteria and required evidence; exploration-only briefs forbid edits.",
+                "acceptance criteria and required evidence; exploration-only briefs forbid edits. " +
+                "Pass nodeId when the user named a node or the profile/project exists on exactly one " +
+                "node; when several nodes match and none was named, the app asks the user to choose.",
             parameters = objectSchema(
                 properties = buildJsonObject {
+                    put("nodeId", stringProp("Optional pairing node id to select when several nodes match."))
                     put("projectId", stringProp("Project id."))
                     put("profileId", stringProp("Built-in agent profile id."))
                     put("brief", stringProp("Task brief (max 8000 chars)."))
@@ -90,7 +99,8 @@ internal fun directorToolSpecs(): List<ToolSpec> = listOf(
         ),
         ToolSpec(
             name = "task_status",
-            description = "Get the current lightweight worker summary (status, activity, usage and counts).",
+            description = "Get the current lightweight worker summary (status, activity, usage and counts) " +
+                "from whichever paired Agent Node owns workerId.",
             parameters = objectSchema(
                 properties = buildJsonObject { put("workerId", stringProp("Worker id.")) },
                 required = listOf("workerId"),
@@ -125,7 +135,7 @@ internal fun directorToolSpecs(): List<ToolSpec> = listOf(
         ),
         ToolSpec(
             name = "task_steer",
-            description = "Send a steering message to a running worker (native Agent Node steer).",
+            description = "Send a steering message to a running worker on whichever paired Agent Node owns it.",
             parameters = objectSchema(
                 properties = buildJsonObject {
                     put("workerId", stringProp("Worker id."))
@@ -136,7 +146,7 @@ internal fun directorToolSpecs(): List<ToolSpec> = listOf(
         ),
         ToolSpec(
             name = "task_cancel",
-            description = "Abort a worker through the paired Agent Node.",
+            description = "Abort a worker through whichever paired Agent Node owns it.",
             parameters = objectSchema(
                 properties = buildJsonObject { put("workerId", stringProp("Worker id.")) },
                 required = listOf("workerId"),

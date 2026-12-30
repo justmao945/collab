@@ -17,7 +17,9 @@ import (
 	"time"
 
 	"collab/node/internal/api"
+	"collab/node/internal/channel"
 	"collab/node/internal/config"
+	"collab/node/internal/relayclient"
 	"collab/node/internal/store"
 )
 
@@ -59,7 +61,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  qr      write a fresh one-time pairing code and print its QR")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Node configuration lives in <dataDir>/config.json and is edited offline.")
-	fmt.Fprintln(w, "The LAN HTTP API is served only by `serve`.")
+	fmt.Fprintln(w, "The sealed LAN WebSocket channel is served only by `serve`.")
 }
 
 func runServe(args []string, stderr io.Writer) int {
@@ -126,7 +128,8 @@ func serve(dataDirFlag string) error {
 	if err != nil {
 		return fmt.Errorf("plan worker recovery: %w", err)
 	}
-	settings := config.Settings{Name: st.NodeName(), Limits: config.DefaultLimits()}
+	cfg := st.Config()
+	settings := config.Settings{Name: st.NodeName(), Limits: config.DefaultLimits(), Omp: cfg.Omp, Relay: cfg.Relay}
 	node := api.New(api.Runtime{DataDir: st.CanonicalDataDir(), DeviceListen: st.Listen(), Streamer: serveStreamer()}, st, settings)
 	nodeShutdown := false
 	defer func() {
@@ -147,17 +150,52 @@ func serve(dataDirFlag string) error {
 	}
 	node.Log("info", "node", fmt.Sprintf("starting collab-node %s name=%q", api.Version, settings.Name))
 	listen := st.Listen()
+	channelKey, err := st.ChannelKey()
+	if err != nil {
+		return fmt.Errorf("channel key: %w", err)
+	}
+	channelServer := &channel.Server{
+		Key: channelKey, NodeID: st.NodeID(), NodeName: st.NodeName(), Version: api.Version,
+		Host: listen, Handler: node,
+	}
+	var relayClient *relayclient.Client
+	if cfg.Relay != nil {
+		relaySecret, err := cfg.Relay.DecodeSecret()
+		if err != nil {
+			return err
+		}
+		relayClient, err = relayclient.New(relayclient.Config{
+			URL: cfg.Relay.URL, Secret: relaySecret, Server: channelServer, Logf: node.Log,
+		})
+		if err != nil {
+			return err
+		}
+	}
 	deviceLn, err := listenTCP("tcp", listen)
 	if err != nil {
 		return fmt.Errorf("device listen %s: %w", listen, err)
 	}
 	defer func() { _ = deviceLn.Close() }()
-	deviceHTTP := newHTTPServer(node)
+	channelCtx, cancelChannel := context.WithCancel(context.Background())
+	defer cancelChannel()
+	deviceHTTP := newHTTPServer(channel.NewHTTPHandler(channelCtx, channelServer, api.Version))
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- deviceHTTP.Serve(deviceLn) }()
-	node.Log("info", "node", fmt.Sprintf("device API listening on http://%s/", deviceLn.Addr().String()))
-	log.Printf("collab-node %s device API http://%s/", api.Version, deviceLn.Addr().String())
+	node.Log("info", "node", fmt.Sprintf("device listener listening on ws://%s/n/<nodeId>", deviceLn.Addr().String()))
+	log.Printf("collab-node %s device listener ws://%s/n/<nodeId> (health http://%s/healthz)", api.Version, deviceLn.Addr().String(), deviceLn.Addr().String())
 	log.Printf("run `collab-node qr -dataDir %s` to print a fresh pairing QR", dataDir)
+	var relayCancel context.CancelFunc
+	var relayDone chan struct{}
+	if relayClient != nil {
+		relayCtx, cancel := context.WithCancel(context.Background())
+		relayCancel = cancel
+		relayDone = make(chan struct{})
+		go func() {
+			defer close(relayDone)
+			relayClient.Run(relayCtx)
+		}()
+		node.Log("info", "relay", "relay client started")
+	}
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
@@ -173,6 +211,14 @@ func serve(dataDirFlag string) error {
 		runErr = fmt.Errorf("device http listener error: %w", err)
 		node.Log("error", "node", runErr.Error())
 	}
+	if relayCancel != nil {
+		relayCancel()
+		select {
+		case <-relayDone:
+		case <-time.After(3 * time.Second):
+			node.Log("warning", "relay", "relay client did not stop before shutdown timeout")
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	if err := deviceHTTP.Shutdown(ctx); err != nil {
@@ -182,6 +228,7 @@ func serve(dataDirFlag string) error {
 		}
 		node.Log("error", "node", fmt.Sprintf("shutdown: %v", err))
 	}
+	cancelChannel()
 	node.Shutdown()
 	nodeShutdown = true
 	node.Log("info", "node", "shutdown complete")

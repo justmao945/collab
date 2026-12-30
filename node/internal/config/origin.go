@@ -48,10 +48,11 @@ func LANIPv4Candidates() ([]string, error) {
 	return out, nil
 }
 
-// DerivePairingOrigin computes the QR origin from the configured listen
-// address. A specific listen host is used verbatim (IPv6 bracketed with port).
-// A wildcard listen requires exactly one suitable current LAN IPv4 candidate.
-func DerivePairingOrigin(listen string, candidates func() ([]string, error)) (string, error) {
+// DeriveLANEndpoint computes the ws://HOST:PORT LAN endpoint from the
+// configured listen address. A specific listen host is used verbatim (IPv6
+// bracketed with port). A wildcard listen requires exactly one suitable current
+// LAN IPv4 candidate. The URL carries no path; the app appends /n/<nodeId>.
+func DeriveLANEndpoint(listen string, candidates func() ([]string, error)) (string, error) {
 	host, port, err := net.SplitHostPort(listen)
 	if err != nil {
 		return "", fmt.Errorf("listen must be host:port: %w", err)
@@ -78,7 +79,7 @@ func DerivePairingOrigin(listen string, candidates func() ([]string, error)) (st
 		}
 		host = ips[0]
 	}
-	return "http://" + net.JoinHostPort(host, port), nil
+	return "ws://" + net.JoinHostPort(host, port), nil
 }
 
 // CanonicalPath resolves an existing path to its cleaned canonical form.

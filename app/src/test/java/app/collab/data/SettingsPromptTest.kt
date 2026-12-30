@@ -9,6 +9,10 @@ import app.collab.model.DEFAULT_AGENT_PROMPT
 import app.collab.model.DEFAULT_EFFORT
 import app.collab.model.ToolSpec
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import app.collab.provider.ModelCatalog
 import app.collab.provider.ProviderCatalog
 import app.collab.storage.JvmAesGcmCipher
 import app.collab.storage.SecretBox
@@ -61,6 +65,12 @@ class SettingsPromptTest {
         assertFalse(prompt.contains("200 lines"))
         assertFalse(prompt.lowercase().contains("persistent session"))
         assertFalse(prompt.lowercase().contains("omp"))
+        // Multi-node delegation targets and selection policy are part of the built-in prompt.
+        assertTrue(prompt.contains("nodeId + projectId + profileId"))
+        assertTrue(prompt.contains("agent_list"))
+        assertTrue(prompt.contains("project_list"))
+        assertTrue(prompt.contains("Pass nodeId when the user named a node"))
+        assertTrue(prompt.contains("the app asks the user to choose the node"))
     }
 
     @Test
@@ -75,6 +85,14 @@ class SettingsPromptTest {
         assertTrue(system.contains("- agent_list: "))
         assertTrue(system.contains("- task: "))
         assertTrue(system.contains("- task_wait: "))
+        val taskSpec = specs.first { it.name == "task" }
+        assertTrue(taskSpec.parameters["properties"]!!.jsonObject.containsKey("nodeId"))
+        assertEquals(
+            setOf("projectId", "profileId", "brief"),
+            taskSpec.parameters["required"]!!.jsonArray.map { it.jsonPrimitive.content }.toSet(),
+        )
+        val readSpec = specs.first { it.name == "project_read" }
+        assertTrue(readSpec.parameters["properties"]!!.jsonObject.containsKey("nodeId"))
         assertFalse(system.contains("worker_profile_list"))
         assertFalse(system.contains("delegate_task"))
 
@@ -147,6 +165,40 @@ class SettingsPromptTest {
         assertEquals(DEFAULT_AGENT_PROMPT, settings.prompt)
         assertEquals("high", settings.effort)
         assertEquals(70, settings.contextThresholdPercent)
+    }
+
+    @Test
+    fun kimiK32FlashSettingsRoundTripKeepsHighDefaultAndExplicitOverride() = runTest {
+        val dao = FakeSettingsDao()
+        val store = newStore(dao)
+        val flash = ModelCatalog.require(ProviderCatalog.KIMI_CODE, ProviderCatalog.KIMI_FLASH_MODEL)
+
+        store.saveAgentSettings(
+            AgentSettings(
+                providerId = ProviderCatalog.KIMI_CODE,
+                modelId = ProviderCatalog.KIMI_FLASH_MODEL,
+            ),
+        )
+        val saved = store.getAgentSettings()
+        assertEquals(ProviderCatalog.KIMI_CODE, saved.providerId)
+        assertEquals(ProviderCatalog.KIMI_FLASH_MODEL, saved.modelId)
+        assertEquals("high", saved.effort)
+        assertEquals(flash.contextWindowTokens / 2, saved.thresholdTokens)
+        assertEquals("high", dao.get(SettingsStore.KEY_AGENT_EFFORT))
+
+        // A stored model without an effort row resolves to the model default high, never max.
+        dao.delete(SettingsStore.KEY_AGENT_EFFORT)
+        assertEquals("high", store.getAgentSettings().effort)
+
+        // The user may still choose another effort explicitly for K3.2 Flash.
+        store.saveAgentSettings(
+            AgentSettings(
+                providerId = ProviderCatalog.KIMI_CODE,
+                modelId = ProviderCatalog.KIMI_FLASH_MODEL,
+                effort = "max",
+            ),
+        )
+        assertEquals("max", store.getAgentSettings().effort)
     }
 
     @Test

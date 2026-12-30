@@ -6,24 +6,23 @@ import app.collab.data.SettingsStore
 import app.collab.data.TodoStore
 import app.collab.data.WorkerSummaryStore
 import app.collab.data.trackWorkerMutation
-import app.collab.model.ModelToolCall
 import app.collab.model.ACTIVE_WORKER_STATUSES
+import app.collab.model.ModelToolCall
 import app.collab.model.NodeAgent
-import app.collab.model.NodeIdentity
 import app.collab.model.PairedNode
+import app.collab.model.ProjectInfo
 import app.collab.model.ProviderApiException
 import app.collab.model.ProviderException
 import app.collab.model.ProviderHttpException
 import app.collab.model.ProviderSchemaException
 import app.collab.model.ProviderTransportException
-import app.collab.model.RemoteNodeCachePolicy
 import app.collab.model.ToolSpec
 import app.collab.model.WorkerCreateRequest
 import app.collab.model.WorkerSummary
 import app.collab.net.DirectorGateway
-import app.collab.net.NodeConnection
 import app.collab.net.NodeException
 import app.collab.net.NodeGateway
+import app.collab.net.NodeRouter
 import app.collab.net.NodeTransportException
 import app.collab.provider.ModelCatalog
 import app.collab.provider.ProviderCatalog
@@ -32,7 +31,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -47,7 +45,6 @@ import kotlinx.serialization.json.put
 
 private class MissingApiKeyException(providerName: String) :
     Exception("No $providerName API key is saved.")
-private class MissingPairingException : Exception("No Agent Node is paired.")
 
 /**
  * Strict allowlisted native Director tools. Every result is a JSON object string; failures are
@@ -64,10 +61,13 @@ class DirectorTools(
     private val chat: ChatStore,
     private val clock: () -> Long = System::currentTimeMillis,
     private val cancelConfirmation: TaskCancelConfirmation = DeclineTaskCancelConfirmation,
+    private val router: NodeRouter = NodeRouter(),
+    private val nodeSelectionConfirmation: NodeSelectionConfirmation = DismissNodeSelectionConfirmation,
 ) {
     private val todoMutex = Mutex()
     private val taskSteerMutex = Mutex()
     private val taskCancelMutex = Mutex()
+    private val nodes = DirectorNodeResolver(cache, workers, gateway, router)
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -91,7 +91,6 @@ class DirectorTools(
         "task_cancel",
     )
 
-    /** The native tool schemas are fixed for this registry and reused across every model round. */
     private val toolSpecs: List<ToolSpec> = directorToolSpecs()
 
     fun specs(): List<ToolSpec> = toolSpecs
@@ -119,6 +118,8 @@ class DirectorTools(
                 "task_cancel" -> taskCancelTool(args, toolCall, assistantLocalId)
                 else -> error("unknown_tool", "Tool is not allowed.")
             }
+        } catch (e: ToolErrorException) {
+            error(e.code, e.message.orEmpty(), e.candidates)
         } catch (e: CancellationException) {
             throw e
         } catch (e: MissingApiKeyException) {
@@ -144,7 +145,7 @@ class DirectorTools(
         } catch (e: Exception) {
             error("tool_failed", e.message ?: "Tool failed.")
         }
-        return capResult(raw)
+        return capToolResult(raw)
     }
 
     private suspend fun todoTool(
@@ -158,7 +159,7 @@ class DirectorTools(
                 put(
                     "todos",
                     buildJsonArray {
-                        for (todo in todos.list()) add(todoJson(todo))
+                        for (todo in todos.list()) add(app.collab.director.todoJson(todo))
                     },
                 )
             }.toString()
@@ -178,7 +179,7 @@ class DirectorTools(
                 val done = args.optionalBoolean("done")
                 val updated = todos.update(id, text, done)
                     ?: return error("not_found", "To-do item not found.")
-                buildJsonObject { put("todo", todoJson(updated)) }.toString()
+                buildJsonObject { put("todo", app.collab.director.todoJson(updated)) }.toString()
             }
 
             "delete" -> {
@@ -221,50 +222,53 @@ class DirectorTools(
     }
 
     private suspend fun projectListTool(): String {
-        val connection = connection()
-        val projects = gateway.getProjects(connection)
-        if (!cache.replaceProjectsOwnedBy(connection.identity(), projects)) throw pairingChanged()
+        val paired = nodes.pairedNodes()
+        val projects = ArrayList<Pair<PairedNode, ProjectInfo>>()
+        for (node in paired) {
+            nodes.ensureCatalog(node)
+            for (project in cache.catalog.projects(node.nodeId)) {
+                projects += node to project
+            }
+        }
         return buildJsonObject {
             put(
                 "projects",
                 buildJsonArray {
-                    for (project in projects) {
-                        add(
-                            buildJsonObject {
-                                put("id", project.id)
-                                put("name", project.name)
-                                put("root", project.root)
-                                put("activeWorkers", project.activeWorkers)
-                            },
-                        )
-                    }
+                    for ((node, project) in projects) add(projectJson(node, project))
                 },
             )
         }.toString()
     }
 
     private suspend fun projectReadTool(args: JsonObject): String {
-        val connection = connection()
         val projectId = args.requireString("projectId")
+        val nodeId = args.optionalNodeId()
         val path = args.optionalString("path") ?: ""
         require(!path.contains('\u0000')) { "Invalid path." }
         require(path.length <= 1024) { "Path is too long." }
         val offset = (args.optionalInt("offset") ?: 0).coerceAtLeast(0)
         val limit = (args.optionalInt("limit") ?: 200).coerceIn(1, 2000)
-        val result = gateway.readProject(connection, projectId, path, offset, limit)
-        ensureOwned(connection)
+        val node = nodes.resolveProjectNode(projectId, nodeId)
+        val (result, _) = nodes.routeOnNode(node.nodeId) {
+            gateway.readProject(it, projectId, path, offset, limit)
+        }
         return result.toString()
     }
 
     private suspend fun agentListTool(): String {
-        val connection = connection()
-        val agents = gateway.getAgents(connection)
-        if (!cache.replaceAgentsOwnedBy(connection.identity(), agents)) throw pairingChanged()
+        val paired = nodes.pairedNodes()
+        val agents = ArrayList<Pair<PairedNode, NodeAgent>>()
+        for (node in paired) {
+            nodes.ensureCatalog(node)
+            for (agent in cache.catalog.agents(node.nodeId)) {
+                agents += node to agent
+            }
+        }
         return buildJsonObject {
             put(
                 "agents",
                 buildJsonArray {
-                    for (agent in agents) add(agentJson(agent))
+                    for ((node, agent) in agents) add(agentWithNodeJson(node, agent, json))
                 },
             )
         }.toString()
@@ -275,44 +279,78 @@ class DirectorTools(
         call: ModelToolCall,
         assistantLocalId: String,
     ): String {
-        val connection = connection()
         val projectId = args.requireString("projectId")
         val profileId = args.requireString("profileId")
+        val nodeFilter = args.optionalNodeId()
         val brief = args.requireString("brief").trim()
         require(brief.isNotEmpty() && brief.length <= 8000) { "Brief must be 1..8000 characters." }
-        ensureOwned(connection)
-        val key = "director:task:$assistantLocalId:${call.id}:$projectId:$profileId"
+
+        val candidates = nodes.resolveTaskCandidates(nodeFilter, projectId, profileId)
+        val chosen = when {
+            candidates.isEmpty() -> {
+                val available = nodes.availableTaskCandidates(projectId, profileId)
+                val combos = available.map(NodeTaskCandidate::toComboJson)
+                return error(
+                    "no_such_agent_or_project",
+                    "No paired Agent Node has both profile '$profileId' and project '$projectId'.",
+                    candidates = combos,
+                    available = combos,
+                )
+            }
+            candidates.size == 1 -> candidates.single()
+            else -> {
+                val combos = candidates.map(NodeTaskCandidate::toComboJson)
+                when (val decision = nodeSelectionConfirmation.request(candidates)) {
+                    is NodeSelectionDecision.Selected -> candidates.firstOrNull {
+                        it.nodeId == decision.nodeId
+                    } ?: return error(
+                        "node_unspecified",
+                        "The selected Agent Node is no longer a candidate.",
+                        candidates = combos,
+                    )
+                    NodeSelectionDecision.Dismissed -> return error(
+                        "node_unspecified",
+                        "Multiple Agent Nodes match this agent and project; the user dismissed the node picker.",
+                        candidates = combos,
+                    )
+                }
+            }
+        }
+
+        val key = "director:task:$assistantLocalId:${call.id}:${chosen.nodeId}:$projectId:$profileId"
         val requestId = cache.requestIdForKey(key, "worker_create")
-        val worker = gateway.createWorker(
-            connection = connection,
-            request = WorkerCreateRequest(
-                requestId = requestId,
-                projectId = projectId,
-                profileId = profileId,
-                brief = brief,
-            ),
-        )
-        val owner = ownedPaired(connection)
-        // An idempotent create replay can return stale queued; never overwrite newer poll state.
-        val current = workers.mergeMutation(worker)
+        val (worker, connection) = nodes.routeOnNode(chosen.nodeId) { routed ->
+            gateway.createWorker(
+                connection = routed,
+                request = WorkerCreateRequest(
+                    requestId = requestId,
+                    projectId = projectId,
+                    profileId = profileId,
+                    brief = brief,
+                ),
+            )
+        }
+        val owner = nodes.ownedPaired(connection)
+        val current = workers.mergeMutation(connection.nodeId, worker)
         cache.trackWorkerMutation(owner, current)
         chat.upsertWorkerCard(current)
         workers.requestCatchUpCallback?.invoke()
-        return workerJson(current)
+        return workerJson(current, json)
     }
 
     private suspend fun taskStatusTool(args: JsonObject): String {
-        val connection = connection()
         val workerId = args.requireString("workerId")
-        ensureOwned(connection)
-        val worker = gateway.getWorker(connection, workerId)
-        val owner = ownedPaired(connection)
-        val current = workers.mergeMutation(worker)
+        val resolved = nodes.resolveWorker(workerId, fetchOnKnownNode = true)
+        val worker = resolved.worker
+            ?: throw NodeException(404, "unknown_task", "Unknown task id: $workerId")
+        val connection = resolved.connection ?: nodes.openConnection(resolved.nodeId)
+        val owner = nodes.ownedPaired(connection)
+        val current = workers.mergeMutation(resolved.nodeId, worker)
         if (current.status in ACTIVE_WORKER_STATUSES) {
             cache.trackWorkerMutation(owner, current)
         }
         chat.upsertWorkerCard(current)
-        return workerJson(current)
+        return workerJson(current, json)
     }
 
     private suspend fun taskWaitTool(args: JsonObject): String = executeTaskWaitTool(
@@ -321,7 +359,8 @@ class DirectorTools(
         gateway = gateway,
         cache = cache,
         chat = chat,
-        openConnection = ::connection,
+        resolveWorker = { id, slots -> nodes.resolveWorker(id, fetchOnKnownNode = true, slots = slots) },
+        openConnection = { nodeId -> nodes.openConnection(nodeId) },
     )
 
     private suspend fun taskSteerTool(
@@ -329,20 +368,24 @@ class DirectorTools(
         call: ModelToolCall,
         assistantLocalId: String,
     ): String = taskSteerMutex.withLock {
-        val connection = connection()
         val workerId = args.requireString("workerId")
         val message = args.requireString("message").trim()
         require(message.isNotEmpty() && message.length <= 8000) { "Message must be 1..8000 characters." }
-        ensureOwned(connection)
+        val resolved = nodes.resolveWorker(workerId, fetchOnKnownNode = false)
         val key = "director:steer:$assistantLocalId:${call.id}:$workerId"
         val requestId = cache.requestIdForKey(key, "worker_steer")
-        val worker = gateway.steerWorker(connection, workerId, requestId, message)
-        val owner = ownedPaired(connection)
-        val current = workers.mergeMutation(worker)
+        val (worker, connection) = nodes.routeOnNode(
+            resolved.nodeId,
+            expectedDeviceId = resolved.connection?.deviceId,
+        ) { routed ->
+            gateway.steerWorker(routed, workerId, requestId, message)
+        }
+        val owner = nodes.ownedPaired(connection)
+        val current = workers.mergeMutation(connection.nodeId, worker)
         cache.trackWorkerMutation(owner, current)
         chat.upsertWorkerCard(current)
         workers.requestCatchUpCallback?.invoke()
-        return workerJson(current)
+        return workerJson(current, json)
     }
 
     private suspend fun taskCancelTool(
@@ -350,27 +393,39 @@ class DirectorTools(
         call: ModelToolCall,
         assistantLocalId: String,
     ): String = taskCancelMutex.withLock {
-        val connection = connection()
         val workerId = args.requireString("workerId")
-        ensureOwned(connection)
-        // No model-supplied argument can bypass the app-level confirmation dialog.
-        val target = workers.get(workerId) ?: gateway.getWorker(connection, workerId)
-        ensureOwned(connection)
+        val resolved = nodes.resolveWorker(workerId, fetchOnKnownNode = false)
+        var connection: app.collab.model.NodeConnection? = resolved.connection
+        val target = resolved.worker
+            ?: workers.get(workerId, resolved.nodeId)
+            ?: run {
+                val fetched = nodes.routeOnNode(resolved.nodeId) { gateway.getWorker(it, workerId) }
+                connection = fetched.second
+                fetched.first
+            }
+        if (connection == null) connection = nodes.openConnection(resolved.nodeId)
+        val captured = requireNotNull(connection)
+        nodes.ownedPaired(captured)
         val decision = cancelConfirmation.request(target)
         if (decision != TaskCancelDecision.CONFIRMED) {
             return error("user_declined", "User declined to cancel the worker.")
         }
         coroutineContext.ensureActive()
-        ensureOwned(connection)
+        nodes.ownedPaired(captured)
         val key = "director:cancel:$assistantLocalId:${call.id}:$workerId"
         val requestId = cache.requestIdForKey(key, "worker_abort")
-        val worker = gateway.abortWorker(connection, workerId, requestId)
-        val owner = ownedPaired(connection)
-        val current = workers.mergeMutation(worker)
+        val (worker, used) = nodes.routeOnNode(
+            resolved.nodeId,
+            expectedDeviceId = captured.deviceId,
+        ) { routed ->
+            gateway.abortWorker(routed, workerId, requestId)
+        }
+        val owner = nodes.ownedPaired(used)
+        val current = workers.mergeMutation(used.nodeId, worker)
         cache.trackWorkerMutation(owner, current)
         chat.upsertWorkerCard(current)
         workers.requestCatchUpCallback?.invoke()
-        return workerJson(current)
+        return workerJson(current, json)
     }
 
     private suspend fun activeProviderId(): String {
@@ -382,34 +437,13 @@ class DirectorTools(
         settings.readApiKey(providerId)?.takeIf { it.isNotBlank() }
             ?: throw MissingApiKeyException(ProviderCatalog.require(providerId).name)
 
-    private suspend fun connection(): NodeConnection {
-        val paired = cache.getPaired() ?: throw MissingPairingException()
-        return NodeConnection(
-            nodeId = paired.nodeId,
-            origin = paired.origin,
-            nodeName = paired.nodeName,
-            deviceId = paired.deviceId,
-            token = paired.token,
-        )
+    private fun JsonObject.optionalNodeId(): String? {
+        val raw = optionalString("nodeId") ?: return null
+        val id = raw.trim()
+        require(id.isNotEmpty()) { "nodeId must not be blank." }
+        require(id.length <= 64) { "nodeId is too long." }
+        return id
     }
-
-    /** Fails closed when the pairing or device identity changed while a Node call was in flight. */
-    private suspend fun ensureOwned(connection: NodeConnection) {
-        ownedPaired(connection)
-    }
-
-    private suspend fun ownedPaired(connection: NodeConnection): PairedNode {
-        val paired = cache.getPaired()
-        if (!RemoteNodeCachePolicy.ownsCache(paired, connection.nodeId, connection.deviceId)) {
-            throw pairingChanged()
-        }
-        return paired!!
-    }
-
-    private fun NodeConnection.identity() = NodeIdentity(nodeId.trim(), deviceId)
-
-    private fun pairingChanged(): NodeException =
-        NodeException(0, "pairing_changed", "Agent Node pairing changed during the request.")
 
     private fun parseArgs(raw: String): JsonObject? {
         val trimmed = raw.trim()
@@ -417,42 +451,12 @@ class DirectorTools(
         return runCatching { json.parseToJsonElement(trimmed) as? JsonObject }.getOrNull()
     }
 
-    private fun todoJson(todo: app.collab.db.TodoEntity): JsonObject = buildJsonObject {
-        put("id", todo.id)
-        put("text", todo.text)
-        put("done", todo.done)
-        put("createdAt", todo.createdAt)
-        put("updatedAt", todo.updatedAt)
-    }
-
-    private fun agentJson(agent: NodeAgent): JsonObject {
-        @Suppress("UNCHECKED_CAST")
-        val serializer = NodeAgent.serializer() as KSerializer<NodeAgent>
-        return json.encodeToJsonElement(serializer, agent) as JsonObject
-    }
-
-    private fun workerJson(worker: WorkerSummary): String =
-        json.encodeToString(WorkerSummary.serializer(), worker)
-
-    private fun error(code: String, message: String): String =
-        buildJsonObject {
-            put(
-                "error",
-                buildJsonObject {
-                    put("code", code)
-                    put("message", message.take(600))
-                },
-            )
-        }.toString()
-
-    private fun capResult(raw: String): String {
-        if (raw.length <= MAX_TOOL_RESULT_CHARS) return raw
-        return buildJsonObject {
-            put("truncated", true)
-            put("originalLength", raw.length)
-            put("content", raw.take(MAX_TOOL_RESULT_CHARS))
-        }.toString()
-    }
+    private fun error(
+        code: String,
+        message: String,
+        candidates: List<JsonObject>? = null,
+        available: List<JsonObject>? = null,
+    ): String = toolErrorJson(code, message, candidates, available)
 
     companion object {
         const val MAX_TOOL_RESULT_CHARS = 60_000

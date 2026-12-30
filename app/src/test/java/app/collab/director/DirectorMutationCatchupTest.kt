@@ -1,5 +1,7 @@
 package app.collab.director
 
+import app.collab.TEST_CHANNEL_KEY
+import app.collab.testLanEndpoint
 import app.collab.FakeDocumentDao
 import app.collab.FakeNodeDataStore
 import app.collab.FakeNodeGateway
@@ -14,7 +16,9 @@ import app.collab.data.SettingsStore
 import app.collab.data.TodoStore
 import app.collab.data.WorkerSummaryStore
 import app.collab.model.ModelToolCall
+import app.collab.model.NodeAgent
 import app.collab.model.PairedNode
+import app.collab.model.ProjectInfo
 import app.collab.model.WorkerSummary
 import app.collab.storage.JvmAesGcmCipher
 import app.collab.storage.SecretBox
@@ -43,7 +47,9 @@ class DirectorMutationCatchupTest {
         val nodeData = FakeNodeDataStore(
             paired = PairedNode(
                 nodeId = "node-1",
-                origin = "http://collab.example:7443",
+                key = TEST_CHANNEL_KEY,
+                endpoints = listOf(testLanEndpoint("collab.example", 7443)),
+
                 nodeName = "Test",
                 deviceId = "device-1",
                 token = "token-1",
@@ -51,6 +57,11 @@ class DirectorMutationCatchupTest {
             ),
         )
         nodeGateway = FakeNodeGateway()
+        nodeData.catalog.replace(
+            "node-1",
+            listOf(ProjectInfo("p1", "Project", "/work", 0)),
+            listOf(NodeAgent(id = "prof-1", name = "Builder")),
+        )
         val keyGen = KeyGenerator.getInstance("AES").apply { init(256) }
         settingsStore = SettingsStore(
             FakeSettingsDao(),
@@ -87,7 +98,7 @@ class DirectorMutationCatchupTest {
             updatedAt = 5000,
             elapsedMs = 4000,
         )
-        workers.replaceAuthoritative(listOf(current))
+        workers.replaceAuthoritative("node-1", listOf(current))
         nodeGateway.workers = listOf(
             current.copy(status = "running", currentActivity = "stale gateway", updatedAt = 1000),
         )
@@ -115,7 +126,7 @@ class DirectorMutationCatchupTest {
             elapsedMs = 3000,
             counts = app.collab.model.WorkerCounts(changedFiles = 1, testEvidence = 1),
         )
-        workers.replaceAuthoritative(listOf(idle))
+        workers.replaceAuthoritative("node-1", listOf(idle))
         var catchUps = 0
         workers.requestCatchUpCallback = { catchUps++ }
         nodeGateway.workers = listOf(idle)

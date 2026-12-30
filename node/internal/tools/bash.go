@@ -101,6 +101,18 @@ func classifyCheckCommand(command string) bool {
 	return checkCommandPattern.MatchString(strings.TrimSpace(command))
 }
 
+// CheckCommandEvidence applies the native bash test-evidence heuristic and
+// returns the formatted evidence entry when the command looks like verification.
+func CheckCommandEvidence(command, status string) (string, bool) {
+	if !classifyCheckCommand(command) {
+		return "", false
+	}
+	if len(command) > 200 {
+		command = command[:200] + "…"
+	}
+	return fmt.Sprintf("%s (%s)", command, status), true
+}
+
 func (r *Registry) runBash(ctx context.Context, raw json.RawMessage) Outcome {
 	var args struct {
 		Command   string `json:"command"`
@@ -238,16 +250,12 @@ func (r *Registry) runBash(ctx context.Context, raw json.RawMessage) Outcome {
 	}
 	result := baseResult()
 	effects := Outcome{}
-	if classifyCheckCommand(args.Command) {
-		status := fmt.Sprintf("exit %d", exitCode)
-		if timedOut {
-			status = "timed out"
-		}
-		command := args.Command
-		if len(command) > 200 {
-			command = command[:200] + "…"
-		}
-		effects.TestEvidence = []string{fmt.Sprintf("%s (%s)", command, status)}
+	status := fmt.Sprintf("exit %d", exitCode)
+	if timedOut {
+		status = "timed out"
+	}
+	if evidence, ok := CheckCommandEvidence(args.Command, status); ok {
+		effects.TestEvidence = []string{evidence}
 	}
 	return success(result, effects)
 }

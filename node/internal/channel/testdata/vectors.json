@@ -1,0 +1,20 @@
+{
+  "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+  "nonce": "AgICAgICAgICAgICAgICAg==",
+  "clientNonce": "AwMDAwMDAwMDAwMDAwMDAw==",
+  "saltA": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ=",
+  "saltN": "BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU=",
+  "relaySecret": "BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY=",
+  "relayNonce": "CAgICAgICAgICAgICAgICA==",
+  "nodeNonce": "CQkJCQkJCQkJCQkJCQkJCQ==",
+  "frameNonce": "CgoKCgoKCgoKCgoK",
+  "regNonce": "CwsLCwsLCwsLCwsL",
+  "accessKey": "maErY3U2wr4z89Dpjs6b4MCSB55Q94ofKHcAi5iAalc=",
+  "helloMac": "fbH9z47Rt4a59UCj3dxZjRSyDsULOBvlALovGveXFAc=",
+  "connKey": "1bGsdXeb/0Y51cCZq3IkkdwEVGg25T4okN4/0Irx4Us=",
+  "sealedFrame": "AQAAAAAAAAABCgoKCgoKCgoKCgoKfkWR/5/P1JtfXxI7/tNKWTUj/meWKg==",
+  "registerPlaintext": "{\"nodeId\":\"11111111-2222-3333-4444-555555555555\",\"accessKey\":\"maErY3U2wr4z89Dpjs6b4MCSB55Q94ofKHcAi5iAalc=\"}",
+  "regKey": "QI1wObkv2DahMb81LVbs1Pa/psBk2trVbYWta9ZB/AA=",
+  "registerSeal": "CwsLCwsLCwsLCwsLc7SVqviWEoxw5E9nzUT1V/FC1M+871iHFU2dE3kVBbFXx2HGoVGD/Mbk2rnaCgfNp0t3fVYCibAVKMKDQ1+lwsZU55996LK3Npx+KssAjdg61S/tzH2t4b9+0mn1dvgzF0IisBLD7t3VFrFTvz/adXNmWwWfOxwxifaNrw==",
+  "registeredMac": "7EeTa1QdDhwMaJ/YHnQYjiG9ZxZ9tZmjO1OI4O4nYLg="
+}

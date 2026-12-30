@@ -123,6 +123,9 @@ func (s *Supervisor) Recover() error {
 		if rec.Status != "queued" && rec.Status != "running" {
 			continue
 		}
+		if rec.Executor == "omp" && rec.Status == "running" {
+			continue
+		}
 		if _, ok := s.workers[rec.ID]; ok {
 			continue
 		}

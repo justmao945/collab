@@ -2,6 +2,7 @@ package store
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -23,18 +24,36 @@ func TestPairingQRFileFlowAndInodeStability(t *testing.T) {
 		t.Fatalf("GeneratePairing: %v", err)
 	}
 	var payload struct {
-		V      int    `json:"v"`
-		NodeID string `json:"nodeId"`
-		Origin string `json:"origin"`
-		Code   string `json:"code"`
-		Name   string `json:"name"`
+		V         int    `json:"v"`
+		NodeID    string `json:"nodeId"`
+		Name      string `json:"name"`
+		Key       string `json:"key"`
+		Endpoints []struct {
+			Type string `json:"type"`
+			URL  string `json:"url"`
+		} `json:"endpoints"`
+		Code string `json:"code"`
 	}
 	if err := json.Unmarshal([]byte(out.Payload), &payload); err != nil {
 		t.Fatal(err)
 	}
-	if payload.V != 1 || payload.NodeID != env.cfg.NodeID || payload.Origin != "http://127.0.0.1:7443" ||
-		payload.Code != out.Code || payload.Name != env.cfg.NodeName {
+	if payload.V != 2 || payload.NodeID != env.cfg.NodeID || payload.Name != env.cfg.NodeName || payload.Code != out.Code {
 		t.Fatalf("QR payload = %+v", payload)
+	}
+	channelKey, keyErr := LoadOrCreateChannelKey(env.dir)
+	if keyErr != nil || payload.Key != base64.StdEncoding.EncodeToString(channelKey) {
+		t.Fatalf("QR key does not match channel.json: %q", payload.Key)
+	}
+	if len(payload.Endpoints) != 1 || payload.Endpoints[0].Type != "lan" || payload.Endpoints[0].URL != "ws://127.0.0.1:7443" {
+		t.Fatalf("QR endpoints = %+v", payload.Endpoints)
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(out.Payload), &keys); err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) != 6 || keys["v"] == nil || keys["nodeId"] == nil || keys["name"] == nil ||
+		keys["key"] == nil || keys["endpoints"] == nil || keys["code"] == nil || keys["origin"] != nil {
+		t.Fatalf("QR payload keys = %v", keys)
 	}
 	if strings.Contains(out.Payload, env.cfg.ProviderKeys["opencode-go"]) || strings.Contains(out.Payload, "token") {
 		t.Fatalf("QR leaked secret fields: %s", out.Payload)

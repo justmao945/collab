@@ -56,16 +56,21 @@ fun AgentModelPickerScreen(
     var selectedKey by rememberSaveable { mutableStateOf(state.agentSettings.model.key) }
     var saveState by remember { mutableStateOf(AgentSaveState.IDLE) }
     var lastModel by remember { mutableStateOf<ModelSpec?>(null) }
+    var lastEffort by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(state.agentSettings.model.key) {
         selectedKey = state.agentSettings.model.key
     }
-    fun persist(model: ModelSpec) {
+    fun persist(
+        model: ModelSpec,
+        effort: String = ModelCatalog.normalizeEffort(model, state.agentSettings.effort),
+    ) {
         lastModel = model
+        lastEffort = effort
         saveState = AgentSaveState.SAVING
         viewModel.saveAgentSettings(
             providerId = model.providerId,
             modelId = model.modelId,
-            effort = ModelCatalog.normalizeEffort(model, state.agentSettings.effort),
+            effort = effort,
             thresholdPercent = state.agentSettings.contextThresholdPercent,
         ) { result ->
             saveState = if (result.isSuccess) AgentSaveState.SAVED else AgentSaveState.ERROR
@@ -103,7 +108,11 @@ fun AgentModelPickerScreen(
             )
             AgentAutoSaveRow(
                 state = saveState,
-                onRetry = { lastModel?.let(::persist) },
+                onRetry = {
+                    lastModel?.let { model ->
+                        persist(model, lastEffort ?: model.defaultEffort)
+                    }
+                },
             )
             ProviderCatalog.providers.forEach { provider ->
                 val prefix = providerPrefix(provider.id)
@@ -175,7 +184,13 @@ fun AgentModelPickerScreen(
                                 onClick = {
                                     if (model.key != selectedKey) {
                                         selectedKey = model.key
-                                        persist(model)
+                                        persist(
+                                            model,
+                                            ModelCatalog.effortForModelPick(
+                                                model,
+                                                state.agentSettings.effort,
+                                            ),
+                                        )
                                     }
                                 },
                             )
@@ -273,6 +288,12 @@ internal fun ModelOptionCard(
                         R.string.agent_context_window,
                         contextWindowText(model.contextWindowTokens),
                     ),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = stringResource(R.string.effort_default) + " · " + effortLabel(model.defaultEffort),
                     style = MaterialTheme.typography.bodySmall,
                     fontSize = 11.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

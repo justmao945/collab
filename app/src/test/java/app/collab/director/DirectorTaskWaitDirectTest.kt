@@ -1,5 +1,7 @@
 package app.collab.director
 
+import app.collab.TEST_CHANNEL_KEY
+import app.collab.testLanEndpoint
 import app.collab.FakeNodeDataStore
 import app.collab.FakeNodeGateway
 import app.collab.FakePendingPromptDao
@@ -53,7 +55,9 @@ class DirectorTaskWaitDirectTest {
         nodeData = FakeNodeDataStore(
             paired = PairedNode(
                 nodeId = "node-1",
-                origin = "http://collab.example:7443",
+                key = TEST_CHANNEL_KEY,
+                endpoints = listOf(testLanEndpoint("collab.example", 7443)),
+
                 nodeName = "Test",
                 deviceId = "device-1",
                 token = "token-1",
@@ -146,7 +150,7 @@ class DirectorTaskWaitDirectTest {
 
     @Test
     fun backgroundCancellationStopsPollingWithoutAbortingWorker() = runTest {
-        workers.replaceAuthoritative(listOf(worker("w1", "running")))
+        workers.replaceAuthoritative("node-1", listOf(worker("w1", "running")))
         gateway.workers = listOf(worker("w1", "running"))
         var catchUps = 0
         workers.requestCatchUpCallback = { catchUps++ }
@@ -174,7 +178,7 @@ class DirectorTaskWaitDirectTest {
 
     @Test
     fun transientPollFailureRetriesUntilTerminalWithoutFabricatingCompletion() = runTest {
-        workers.replaceAuthoritative(listOf(worker("w1", "running")))
+        workers.replaceAuthoritative("node-1", listOf(worker("w1", "running")))
         var attempts = 0
         gateway.getWorkerHandler = {
             attempts++
@@ -206,7 +210,7 @@ class DirectorTaskWaitDirectTest {
 
     @Test
     fun persistentPollFailuresReturnHonestTimeoutNotStaleSuccess() = runTest {
-        workers.replaceAuthoritative(listOf(worker("w1", "running")))
+        workers.replaceAuthoritative("node-1", listOf(worker("w1", "running")))
         gateway.getWorkerHandler = { throw NodeTransportException("offline") }
         val wait = async {
             tools.execute(
@@ -251,10 +255,10 @@ class DirectorTaskWaitDirectTest {
             .copy(currentActivity = "foreground terminal")
         val staleActive = worker("w1", "running", updatedAt = 9000)
             .copy(currentActivity = "stale active response")
-        workers.replaceAuthoritative(listOf(active))
+        workers.replaceAuthoritative("node-1", listOf(active))
         gateway.getWorkerHandler = {
             // Foreground sync commits terminal while the slow direct GET is in flight.
-            workers.upsertDetail(terminal)
+            workers.upsertDetail("node-1", terminal)
             staleActive
         }
         val wait = async {
@@ -281,7 +285,7 @@ class DirectorTaskWaitDirectTest {
 
     @Test
     fun directTerminalReplacesActiveEvenWhenUpdatedAtIsOlderAndProgressesToNewerTerminal() = runTest {
-        workers.replaceAuthoritative(
+        workers.replaceAuthoritative("node-1", 
             listOf(worker("w1", "running", updatedAt = 5000)),
         )
         gateway.workers = listOf(
@@ -306,7 +310,7 @@ class DirectorTaskWaitDirectTest {
 
         val newerTerminal = worker("w1", "failed", changedFiles = 9, updatedAt = 6000)
             .copy(currentActivity = "newer terminal")
-        val merged = workers.mergeObserved(newerTerminal)
+        val merged = workers.mergeObserved("node-1", newerTerminal)
         assertEquals(newerTerminal, merged)
         assertEquals(newerTerminal, workers.get("w1"))
         assertEquals("failed", workers.get("w1")?.status)
@@ -343,7 +347,7 @@ class DirectorTaskWaitDirectTest {
         maxInFlight = 0
         inFlight = 0
         val activeIds = (1..8).map { "a$it" }
-        workers.replaceAuthoritative(activeIds.map { worker(it, "running") })
+        workers.replaceAuthoritative("node-1", activeIds.map { worker(it, "running") })
         gateway.getWorkerHandler = { id ->
             inFlight++
             maxInFlight = maxOf(maxInFlight, inFlight)

@@ -3,10 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,8 +18,11 @@ import (
 	"testing"
 	"time"
 
+	"collab/node/internal/channel"
 	"collab/node/internal/config"
 	"collab/node/internal/idgen"
+	"collab/node/internal/relay"
+	"collab/node/internal/store"
 )
 
 func buildTestBinaries(t *testing.T) string {
@@ -54,6 +59,11 @@ func writeTestProject(t *testing.T, base string) string {
 
 func writeTestConfigFile(t *testing.T, dataDir, project, listen string, keys map[string]string) config.NodeConfig {
 	t.Helper()
+	return writeTestConfigRelay(t, dataDir, project, listen, keys, nil)
+}
+
+func writeTestConfigRelay(t *testing.T, dataDir, project, listen string, keys map[string]string, relayCfg *config.RelayConfig) config.NodeConfig {
+	t.Helper()
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +73,7 @@ func writeTestConfigFile(t *testing.T, dataDir, project, listen string, keys map
 	cfg := config.NodeConfig{
 		Version: config.NodeConfigVersion, NodeID: idgen.UUID(), NodeName: "binary test node",
 		Listen: listen, Projects: []config.ProjectConfig{{ID: "demo", Root: project}},
-		ProviderKeys: keys,
+		ProviderKeys: keys, Relay: relayCfg,
 	}
 	if err := config.ValidateNodeConfig(&cfg, dataDir); err != nil {
 		t.Fatal(err)
@@ -106,38 +116,90 @@ func startNodeProcess(t *testing.T, nodeBin string, args ...string) (*exec.Cmd, 
 	return cmd, logs, waitCh
 }
 
-type httpResult struct {
+type pairingPayload struct {
+	V         int    `json:"v"`
+	NodeID    string `json:"nodeId"`
+	Name      string `json:"name"`
+	Key       string `json:"key"`
+	Endpoints []struct {
+		Type string `json:"type"`
+		URL  string `json:"url"`
+	} `json:"endpoints"`
+	Code string `json:"code"`
+}
+
+func decodePairingPayload(t *testing.T, out store.PairingOutput) (pairingPayload, []byte) {
+	t.Helper()
+	var p pairingPayload
+	if err := json.Unmarshal([]byte(out.Payload), &p); err != nil {
+		t.Fatalf("decode pairing payload: %v", err)
+	}
+	key, err := base64.StdEncoding.DecodeString(p.Key)
+	if err != nil || len(key) != 32 {
+		t.Fatalf("pairing key: %v len=%d", err, len(key))
+	}
+	if p.Code != out.Code || p.V != 2 {
+		t.Fatalf("pairing payload = %+v", p)
+	}
+	return p, key
+}
+
+type channelResult struct {
 	status int
 	body   []byte
 }
 
-func httpRequest(t *testing.T, method, url string, body any, token string) httpResult {
+func dialNode(t *testing.T, ctx context.Context, wsBase, nodeID string, key []byte) *channel.Client {
 	t.Helper()
-	var reader io.Reader
+	client, err := channel.Dial(ctx, wsBase, nodeID, key, channel.WithPingInterval(0))
+	if err != nil {
+		t.Fatalf("channel dial %s: %v", wsBase, err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	return client
+}
+
+func waitChannelDial(t *testing.T, timeout time.Duration, wsBase, nodeID string, key []byte) *channel.Client {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	deadline := time.Now().Add(timeout)
+	var lastErr error
+	for time.Now().Before(deadline) {
+		client, err := channel.Dial(ctx, wsBase, nodeID, key, channel.WithPingInterval(0))
+		if err == nil {
+			t.Cleanup(func() { _ = client.Close() })
+			return client
+		}
+		lastErr = err
+		time.Sleep(30 * time.Millisecond)
+	}
+	t.Fatalf("channel dial %s did not succeed: %v", wsBase, lastErr)
+	return nil
+}
+
+func channelRequest(t *testing.T, ctx context.Context, client *channel.Client, method, path string, body any, token string) channelResult {
+	t.Helper()
+	var raw []byte
 	if body != nil {
-		raw, err := json.Marshal(body)
+		var err error
+		raw, err = json.Marshal(body)
 		if err != nil {
 			t.Fatal(err)
 		}
-		reader = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequest(method, url, reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	headers := map[string]string{}
 	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+		headers["Content-Type"] = "application/json"
 	}
 	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+		headers["Authorization"] = "Bearer " + token
 	}
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	status, _, respBody, err := client.Do(ctx, channel.Request{Method: method, Path: path, Headers: headers, Body: raw})
 	if err != nil {
-		t.Fatalf("%s %s: %v", method, url, err)
+		t.Fatalf("%s %s over channel: %v", method, path, err)
 	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
-	return httpResult{status: resp.StatusCode, body: raw}
+	return channelResult{status: status, body: respBody}
 }
 
 func waitHTTPReady(t *testing.T, url string, timeout time.Duration) {
@@ -155,6 +217,17 @@ func waitHTTPReady(t *testing.T, url string, timeout time.Duration) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatalf("node did not become ready at %s", url)
+}
+
+func httpGETStatus(t *testing.T, url string) int {
+	t.Helper()
+	resp, err := (&http.Client{Timeout: 3 * time.Second}).Get(url)
+	if err != nil {
+		t.Fatalf("GET %s: %v", url, err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode
 }
 
 func runNodeCLI(t *testing.T, nodeBin string, args ...string) (string, error) {
@@ -180,4 +253,32 @@ func freePortError(host string, port int) error {
 		return err
 	}
 	return ln.Close()
+}
+
+// startTestRelay runs the in-process relay library handler on a local port.
+func startTestRelay(t *testing.T, secret []byte) (wsBase string) {
+	t.Helper()
+	rl, err := relay.New(relay.Config{Secret: secret})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(rl)
+	t.Cleanup(func() {
+		rl.Close()
+		ts.Close()
+	})
+	return "ws://" + strings.TrimPrefix(ts.URL, "http://")
+}
+
+func relaySecretB64() string {
+	return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
+}
+
+func decodeRelaySecret(t *testing.T, raw string) []byte {
+	t.Helper()
+	b, err := base64.StdEncoding.DecodeString(raw)
+	if err != nil || len(b) != 32 {
+		t.Fatalf("relay secret: %v", err)
+	}
+	return b
 }

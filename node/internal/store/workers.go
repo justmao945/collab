@@ -227,7 +227,11 @@ func (s *Store) StartWorker(rec *model.WorkerRecord, initial []model.ContextMess
 	}
 	candidate.Status = "running"
 	candidate.CurrentActivity = activity
-	candidate.Turn = 1
+	if candidate.Executor == "omp" {
+		candidate.Turn = 0
+	} else {
+		candidate.Turn = 1
+	}
 	candidate.Error = ""
 	candidate.UpdatedAt = now
 	candidate.StartedAt = started
@@ -337,6 +341,21 @@ func (s *Store) PlanWorkerRecovery(t time.Time) ([]model.Worker, error) {
 	for _, id := range ids {
 		st := s.tasks[id]
 		if st.rec.Status != "queued" && st.rec.Status != "running" {
+			continue
+		}
+		if st.rec.Status == "running" && st.rec.Executor == "omp" {
+			rec := copyWorkerRecord(st.rec)
+			markRecoveryInterrupted(&rec, model.OmpRestartInterruptedReason, t)
+			diags := append([]model.WorkerToolCall{}, st.diagnostics...)
+			ops := []taskOp{
+				{Op: "worker.put", Worker: &rec},
+				{Op: "diagnostics.put", Diagnostics: &diags},
+				{Op: "context.delete"},
+			}
+			if err := s.commitTaskOpsLocked(st, ops, true); err != nil {
+				return nil, err
+			}
+			changed = append(changed, copyWorker(st.rec.Worker))
 			continue
 		}
 		if st.rec.Status == "queued" {

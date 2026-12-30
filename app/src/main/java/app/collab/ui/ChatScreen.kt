@@ -114,8 +114,8 @@ fun ChatScreen(
     val contextDismissDescription = stringResource(R.string.context_detail_dismiss)
     val listState = rememberLazyListState()
     val timeline = state.timeline
-    val openWorker: (String) -> Unit = remember(viewModel) {
-        { workerId -> viewModel.navigate(AppRoute.WorkerDetail(workerId)) }
+    val openWorker: (String, String?) -> Unit = remember(viewModel) {
+        { workerId, nodeId -> viewModel.navigate(AppRoute.WorkerDetail(workerId, nodeId)) }
     }
     var composerHeightPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
@@ -230,9 +230,12 @@ fun ChatScreen(
                             verticalArrangement = Arrangement.spacedBy(20.dp),
                         ) {
                             items(items = timeline, key = { it.id }) { item ->
+                                val workerNodeId = item.refId?.let { state.workerNodeId(it) }
                                 TimelineRow(
                                     item = item,
-                                    worker = item.refId?.let { state.worker(it) },
+                                    worker = item.refId?.let { state.worker(it, workerNodeId) },
+                                    workerNodeId = workerNodeId,
+                                    workerNodeLabel = state.nodeLabel(workerNodeId),
                                     onOpenWorker = openWorker,
                                 )
                             }

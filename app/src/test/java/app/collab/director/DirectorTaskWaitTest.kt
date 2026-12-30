@@ -1,5 +1,7 @@
 package app.collab.director
 
+import app.collab.TEST_CHANNEL_KEY
+import app.collab.testLanEndpoint
 import app.collab.FakeDocumentDao
 import app.collab.FakeNodeDataStore
 import app.collab.FakeNodeGateway
@@ -52,7 +54,9 @@ class DirectorTaskWaitTest {
         nodeData = FakeNodeDataStore(
             paired = PairedNode(
                 nodeId = "node-1",
-                origin = "http://collab.example:7443",
+                key = TEST_CHANNEL_KEY,
+                endpoints = listOf(testLanEndpoint("collab.example", 7443)),
+
                 nodeName = "Test",
                 deviceId = "device-1",
                 token = "token-1",
@@ -84,7 +88,7 @@ class DirectorTaskWaitTest {
 
     @Test
     fun terminalTasksReturnImmediatelyInCallerOrderDedupedWithStatsOnly() = runTest {
-        workers.replaceAuthoritative(
+        workers.replaceAuthoritative("node-1", 
             listOf(
                 worker("w-idle", "idle", changedFiles = 2, testEvidence = 1),
                 worker("w-failed", "failed", changedFiles = 0, testEvidence = 0),
@@ -114,7 +118,7 @@ class DirectorTaskWaitTest {
 
     @Test
     fun invalidAndUnknownTaskWaitArgumentsFailDeterministically() = runTest {
-        workers.replaceAuthoritative(listOf(worker("w1", "idle")))
+        workers.replaceAuthoritative("node-1", listOf(worker("w1", "idle")))
         val invalidCases = listOf(
             """{"taskIds":[]}""",
             """{"taskIds":"w1"}""",
@@ -141,7 +145,7 @@ class DirectorTaskWaitTest {
 
     @Test
     fun taskWaitWaitsForAllAndNeverCancelsWorkers() = runTest {
-        workers.replaceAuthoritative(
+        workers.replaceAuthoritative("node-1", 
             listOf(worker("w2", "queued"), worker("w1", "running")),
         )
         gateway.workers = listOf(worker("w1", "running"), worker("w2", "queued"))
@@ -177,7 +181,7 @@ class DirectorTaskWaitTest {
 
     @Test
     fun timeoutReturnsHonestPerTaskStatusAndCancellationOnlyStopsWait() = runTest {
-        workers.replaceAuthoritative(
+        workers.replaceAuthoritative("node-1", 
             listOf(worker("w1", "running"), worker("w2", "idle")),
         )
         gateway.workers = listOf(worker("w1", "running"))

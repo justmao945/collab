@@ -5,11 +5,11 @@ import app.collab.data.NodeDataStore
 import app.collab.data.WorkerSummaryStore
 import app.collab.data.trackWorkerMutation
 import app.collab.model.ACTIVE_WORKER_STATUSES
+import app.collab.model.NodeConnection
 import app.collab.model.PairedNode
 import app.collab.model.RemoteNodeCachePolicy
 import app.collab.model.TERMINAL_WORKER_STATUSES
 import app.collab.model.WorkerSummary
-import app.collab.net.NodeConnection
 import app.collab.net.NodeException
 import app.collab.net.NodeGateway
 import app.collab.net.NodeJson
@@ -31,9 +31,9 @@ internal const val TASK_WAIT_POLL_INTERVAL_MS = 1_000L
 internal const val TASK_WAIT_MAX_IN_FLIGHT_HTTP = 4
 
 /**
- * Bounded call-local `task_wait`: resolves missing IDs via direct GET /v1/workers/{id}, then polls
- * only active requested IDs directly until terminal or timeout. It never depends on the
- * foreground sync loop, opens no stream, and never aborts or steers Workers.
+ * Bounded call-local `task_wait`: resolves missing IDs across paired Nodes, then polls only active
+ * requested IDs directly until terminal or timeout. It never depends on the foreground sync loop,
+ * opens no stream, and never aborts or steers Workers.
  */
 internal suspend fun executeTaskWaitTool(
     args: JsonObject,
@@ -41,7 +41,8 @@ internal suspend fun executeTaskWaitTool(
     gateway: NodeGateway,
     cache: NodeDataStore,
     chat: ChatStore,
-    openConnection: suspend () -> NodeConnection,
+    resolveWorker: suspend (String, Semaphore) -> ResolvedWorker,
+    openConnection: suspend (String) -> NodeConnection,
     pollIntervalMs: Long = TASK_WAIT_POLL_INTERVAL_MS,
 ): String {
     require(args.keys.all { it == "taskIds" || it == "timeoutSeconds" }) {
@@ -62,29 +63,46 @@ internal suspend fun executeTaskWaitTool(
     }
     val ordered = ids.toList()
     val summaries = LinkedHashMap<String, WorkerSummary>()
-    for (id in ordered) {
-        workers.get(id)?.let { summaries[id] = it }
-    }
-    val missing = ordered.filter { it !in summaries }
-    val hasActive = summaries.values.any { it.status !in TERMINAL_WORKER_STATUSES }
-    val nodeConnection = if (missing.isNotEmpty() || hasActive) openConnection() else null
-    if (nodeConnection != null) ensureStillOwned(cache, nodeConnection)
-
+    val nodeByWorker = HashMap<String, String>()
+    val connections = HashMap<String, NodeConnection>()
     val trackedActive = HashSet<String>()
     val httpSlots = Semaphore(TASK_WAIT_MAX_IN_FLIGHT_HTTP)
-    if (nodeConnection != null && missing.isNotEmpty()) {
-        val fetched = coroutineScope {
+
+    for (id in ordered) {
+        val nodeId = workers.nodeIdFor(id) ?: continue
+        val cached = workers.get(id, nodeId) ?: continue
+        summaries[id] = cached
+        nodeByWorker[id] = nodeId
+    }
+
+    val missing = ordered.filter { it !in summaries }
+    if (missing.isNotEmpty()) {
+        val resolved = coroutineScope {
             missing.map { id ->
-                async { id to fetchRequestedWorker(gateway, nodeConnection, id, httpSlots) }
+                async { id to resolveWorker(id, httpSlots) }
             }.awaitAll()
         }
-        ensureStillOwned(cache, nodeConnection)
-        for ((id, worker) in fetched) {
-            summaries[id] = applyDirectWorker(worker, nodeConnection, workers, cache, chat, trackedActive)
+        for ((id, hit) in resolved) {
+            val connection = hit.connection
+                ?: throw NodeException(404, "unknown_task", "Unknown task id: $id")
+            val worker = hit.worker
+                ?: throw NodeException(404, "unknown_task", "Unknown task id: $id")
+            connections[hit.nodeId] = connection
+            nodeByWorker[id] = hit.nodeId
+            summaries[id] = applyDirectWorker(worker, connection, workers, cache, chat, trackedActive)
         }
     }
 
-    if (nodeConnection != null && ordered.any { summaries.getValue(it).status !in TERMINAL_WORKER_STATUSES }) {
+    suspend fun connectionFor(nodeId: String): NodeConnection {
+        connections[nodeId]?.let { return it }
+        val connection = openConnection(nodeId)
+        ensureStillOwned(cache, connection)
+        connections[nodeId] = connection
+        return connection
+    }
+
+    val initiallyActive = ordered.any { summaries.getValue(it).status !in TERMINAL_WORKER_STATUSES }
+    if (initiallyActive) {
         withTimeoutOrNull(timeoutSeconds * 1000L) {
             while (true) {
                 val activeIds = ordered.filter {
@@ -92,18 +110,25 @@ internal suspend fun executeTaskWaitTool(
                 }
                 if (activeIds.isEmpty()) return@withTimeoutOrNull
                 delay(pollIntervalMs)
-                ensureStillOwned(cache, nodeConnection)
+                val nodeIds = activeIds.map { nodeByWorker.getValue(it) }.distinct()
+                for (nodeId in nodeIds) {
+                    ensureStillOwned(cache, connectionFor(nodeId))
+                }
                 val results = coroutineScope {
                     activeIds.map { id ->
-                        async { id to fetchForPoll(gateway, nodeConnection, id, httpSlots) }
+                        async {
+                            val connection = connectionFor(nodeByWorker.getValue(id))
+                            id to fetchForPoll(gateway, connection, id, httpSlots)
+                        }
                     }.awaitAll()
                 }
-                ensureStillOwned(cache, nodeConnection)
+                for (nodeId in nodeIds) ensureStillOwned(cache, connections.getValue(nodeId))
                 for ((id, result) in results) {
                     result.getOrNull()?.let { worker ->
+                        val connection = connections.getValue(nodeByWorker.getValue(id))
                         summaries[id] = applyDirectWorker(
                             worker,
-                            nodeConnection,
+                            connection,
                             workers,
                             cache,
                             chat,
@@ -113,25 +138,11 @@ internal suspend fun executeTaskWaitTool(
                 }
             }
         }
-        ensureStillOwned(cache, nodeConnection)
+        val polledNodes = ordered.mapNotNull { nodeByWorker[it] }.distinct()
+            .filter { connections.containsKey(it) }
+        for (nodeId in polledNodes) ensureStillOwned(cache, connections.getValue(nodeId))
     }
     return taskWaitJson(ordered.map { summaries.getValue(it) })
-}
-
-private suspend fun fetchRequestedWorker(
-    gateway: NodeGateway,
-    connection: NodeConnection,
-    id: String,
-    httpSlots: Semaphore,
-): WorkerSummary = httpSlots.withPermit {
-    try {
-        gateway.getWorker(connection, id)
-    } catch (e: NodeException) {
-        if (e.status == 404) {
-            throw NodeException(404, "unknown_task", "Unknown task id: $id")
-        }
-        throw e
-    }
 }
 
 private suspend fun fetchForPoll(
@@ -150,6 +161,22 @@ private suspend fun fetchForPoll(
     Result.failure(e)
 }
 
+private suspend fun fetchRequestedWorker(
+    gateway: NodeGateway,
+    connection: NodeConnection,
+    id: String,
+    httpSlots: Semaphore,
+): WorkerSummary = httpSlots.withPermit {
+    try {
+        gateway.getWorker(connection, id)
+    } catch (e: NodeException) {
+        if (e.status == 404) {
+            throw NodeException(404, "unknown_task", "Unknown task id: $id")
+        }
+        throw e
+    }
+}
+
 private suspend fun applyDirectWorker(
     worker: WorkerSummary,
     connection: NodeConnection,
@@ -159,13 +186,14 @@ private suspend fun applyDirectWorker(
     trackedActive: MutableSet<String>,
 ): WorkerSummary {
     val owner = ownedPaired(cache, connection)
-    val existing = workers.get(worker.id)
+    val existing = workers.get(worker.id, connection.nodeId)
     val current = if (existing == null) {
-        workers.mergeMutation(worker)
+        workers.mergeMutation(connection.nodeId, worker)
     } else {
-        workers.mergeObserved(worker)
+        workers.mergeObserved(connection.nodeId, worker)
     }
-    if (current.status in ACTIVE_WORKER_STATUSES && trackedActive.add(current.id)) {
+    val trackKey = "${connection.nodeId}:${current.id}"
+    if (current.status in ACTIVE_WORKER_STATUSES && trackedActive.add(trackKey)) {
         cache.trackWorkerMutation(owner, current)
     }
     chat.upsertWorkerCard(current)
@@ -177,7 +205,7 @@ private suspend fun ensureStillOwned(cache: NodeDataStore, connection: NodeConne
 }
 
 private suspend fun ownedPaired(cache: NodeDataStore, connection: NodeConnection): PairedNode {
-    val paired = cache.getPaired()
+    val paired = cache.getPaired(connection.nodeId)
     if (!RemoteNodeCachePolicy.ownsCache(paired, connection.nodeId, connection.deviceId)) {
         throw NodeException(0, "pairing_changed", "Agent Node pairing changed during task_wait.")
     }

@@ -1,6 +1,6 @@
 package app.collab.model
 
-/** Identity of the one currently paired Agent Node; origin is only a last-working address. */
+/** Identity of a paired Agent Node and device; endpoints are only reachability hints. */
 data class NodeIdentity(val nodeId: String, val deviceId: String)
 
 object RemoteNodeCachePolicy {

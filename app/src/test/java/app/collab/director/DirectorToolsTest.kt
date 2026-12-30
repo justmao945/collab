@@ -1,5 +1,7 @@
 package app.collab.director
 
+import app.collab.TEST_CHANNEL_KEY
+import app.collab.testLanEndpoint
 import app.collab.FakeDocumentDao
 import app.collab.FakePendingPromptDao
 import app.collab.FakeNodeDataStore
@@ -71,7 +73,9 @@ class DirectorToolsTest {
         nodeData = FakeNodeDataStore(
             paired = PairedNode(
                 nodeId = "node-1",
-                origin = "http://collab.example:7443",
+                key = TEST_CHANNEL_KEY,
+                endpoints = listOf(testLanEndpoint("collab.example", 7443)),
+
                 nodeName = "Test",
                 deviceId = "device-1",
                 token = "token-1",
@@ -316,7 +320,7 @@ class DirectorToolsTest {
             counts = app.collab.model.WorkerCounts(changedFiles = 2, testEvidence = 1),
         )
         nodeGateway.workers = listOf(idleWorker)
-        workers.replaceAuthoritative(listOf(idleWorker))
+        workers.replaceAuthoritative("node-1", listOf(idleWorker))
 
         val projects = tools.execute(ModelToolCall("p1", "project_list", "{}"), "assistant:1")
         val projectJson = parseObject(projects)["projects"]!!.jsonArray[0].jsonObject

@@ -36,17 +36,22 @@ import app.collab.AppRoute
 import app.collab.CollabUiState
 import app.collab.CollabViewModel
 import app.collab.R
+import app.collab.model.NodeEndpoint
+import app.collab.model.NodeInfo
+import app.collab.model.PairedNode
+import app.collab.model.shortNodeId
+import app.collab.net.SyncStatus
+import java.text.DateFormat
+import java.util.Date
 
-/** Capabilities: read-only Node status and pairing actions; child agents live under Settings → Agents. */
+/** Capabilities: paired Agent Node list with per-node status/path and pairing actions. */
 @Composable
 fun NodeSettingsScreen(
     state: CollabUiState,
     viewModel: CollabViewModel,
 ) {
-    var showUnpairConfirm by rememberSaveable { mutableStateOf(false) }
-    val paired = state.pairedNode
-    val info = state.nodeInfo
-    val syncStatus = state.syncStatus
+    var unpairTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    val pairedNodes = state.pairedNodes
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -71,160 +76,44 @@ fun NodeSettingsScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                QuietCard {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            StatusDot(
-                                color = if (paired == null) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                } else {
-                                    MaterialTheme.colorScheme.primary
-                                },
-                                size = 8.dp,
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.node_status_label),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = stringResource(
-                                    if (paired == null) R.string.node_not_paired else R.string.node_paired,
-                                ),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (paired == null) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                } else {
-                                    MaterialTheme.colorScheme.primary
-                                },
-                                modifier = Modifier.testTag("node_pair_state"),
-                            )
-                        }
-                        if (paired == null && state.pairingResetRequired) {
-                            BannerMessage(
-                                text = stringResource(R.string.node_pairing_reset_notice),
-                                isError = true,
-                                modifier = Modifier.testTag("node_pairing_reset_notice"),
-                            )
-                        }
-                        if (paired == null) {
-                            Text(
-                                text = stringResource(R.string.node_unpaired_hint),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.testTag("node_unpaired_hint"),
-                            )
-                        } else {
-                            NodeInfoLine(
-                                text = stringResource(
-                                    R.string.node_name_label,
-                                    info?.nodeName?.takeIf { it.isNotBlank() } ?: paired.nodeName,
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 3,
-                            )
-                            NodeInfoLine(
-                                text = stringResource(R.string.node_node_id_label, paired.nodeId),
-                                maxLines = 2,
-                            )
-                            NodeInfoLine(
-                                text = stringResource(R.string.node_origin_label, paired.origin),
-                                maxLines = 3,
-                            )
-                            NodeInfoLine(
-                                text = stringResource(R.string.node_device_label, paired.deviceId),
-                                maxLines = 2,
-                            )
-                            info?.let { live ->
-                                if (live.version.isNotBlank()) {
-                                    NodeInfoLine(
-                                        text = stringResource(R.string.node_version_label, live.version),
-                                        maxLines = 2,
-                                    )
-                                }
-                                if (live.startedAt.isNotBlank()) {
-                                    NodeInfoLine(
-                                        text = stringResource(R.string.node_started_label, live.startedAt),
-                                        maxLines = 2,
-                                    )
-                                }
-                            }
-                            val syncStateText = if (syncStatus.connected) {
-                                stringResource(R.string.node_sync_state_polling)
-                            } else {
-                                stringResource(R.string.node_sync_state_offline)
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                StatusDot(
-                                    color = if (syncStatus.connected) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    size = 6.dp,
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = syncStateText,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (syncStatus.connected) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.testTag("node_sync_state"),
-                                )
-                            }
-                            syncStatus.lastError?.takeIf { it.isNotBlank() }?.let { error ->
-                                BannerMessage(
-                                    text = stringResource(R.string.node_sync_error, error.take(200)),
-                                    isError = true,
-                                    modifier = Modifier.testTag("node_sync_error"),
-                                )
-                            }
-                            Text(
-                                text = stringResource(
-                                    R.string.node_readonly_summary,
-                                    state.projects.size,
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.testTag("node_readonly_summary"),
-                            )
-                        }
-                    }
+                if (state.pairingResetRequired) {
+                    BannerMessage(
+                        text = stringResource(R.string.node_pairing_reset_notice),
+                        isError = true,
+                        modifier = Modifier.testTag("node_pairing_reset_notice"),
+                    )
                 }
-
-                if (paired == null) {
+                if (pairedNodes.isEmpty()) {
+                    QuietCard {
+                        NodeUnpairedCard(state = state)
+                    }
+                } else {
                     CollabPrimaryButton(
-                        text = stringResource(R.string.node_add_child_agent_action),
+                        text = stringResource(R.string.node_add_action),
                         onClick = { viewModel.navigate(AppRoute.PairScanner) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("node_pair_button"),
                     )
-                } else {
-                    CollabSecondaryButton(
-                        text = stringResource(R.string.node_rescan_action),
+                    pairedNodes.forEach { node ->
+                        val nodeId = node.nodeId
+                        NodeCard(
+                            node = node,
+                            info = state.nodeInfoByNode[nodeId],
+                            sync = state.syncStatusByNode[nodeId] ?: SyncStatus(),
+                            route = state.nodeRoutes[nodeId],
+                            onRescan = { viewModel.navigate(AppRoute.PairScanner) },
+                            onUnpair = { unpairTarget = nodeId },
+                        )
+                    }
+                }
+                if (pairedNodes.isEmpty()) {
+                    CollabPrimaryButton(
+                        text = stringResource(R.string.node_add_action),
                         onClick = { viewModel.navigate(AppRoute.PairScanner) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("node_rescan_button"),
-                    )
-                    CollabSecondaryButton(
-                        text = stringResource(R.string.node_unpair_action),
-                        onClick = { showUnpairConfirm = true },
-                        destructive = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("node_unpair_button"),
+                            .testTag("node_pair_button"),
                     )
                 }
                 Text(
@@ -237,16 +126,30 @@ fun NodeSettingsScreen(
         }
     }
 
-    if (showUnpairConfirm) {
+    val target = unpairTarget
+    if (target != null) {
+        val node = pairedNodes.firstOrNull { it.nodeId == target }
         AlertDialog(
-            onDismissRequest = { showUnpairConfirm = false },
+            onDismissRequest = { unpairTarget = null },
             title = { Text(stringResource(R.string.node_unpair_confirm_title)) },
-            text = { Text(stringResource(R.string.node_unpair_confirm_message)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (node != null) {
+                        Text(
+                            text = node.nodeName.ifBlank { shortNodeId(node.nodeId) },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    Text(stringResource(R.string.node_unpair_confirm_message))
+                }
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        showUnpairConfirm = false
-                        viewModel.unpair()
+                        unpairTarget = null
+                        viewModel.unpairNode(target)
                     },
                     modifier = Modifier.testTag("node_unpair_confirm"),
                 ) {
@@ -257,7 +160,7 @@ fun NodeSettingsScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showUnpairConfirm = false }) {
+                TextButton(onClick = { unpairTarget = null }) {
                     Text(stringResource(R.string.action_cancel))
                 }
             },
@@ -266,10 +169,162 @@ fun NodeSettingsScreen(
 }
 
 @Composable
+private fun NodeUnpairedCard(state: CollabUiState) {
+    Column(
+        modifier = Modifier.padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            StatusDot(color = MaterialTheme.colorScheme.onSurfaceVariant, size = 8.dp)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = stringResource(R.string.node_status_label),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = stringResource(R.string.node_not_paired),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("node_pair_state"),
+            )
+        }
+        if (state.pairedNodes.isEmpty()) {
+            Text(
+                text = stringResource(R.string.node_unpaired_hint),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("node_unpaired_hint"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun NodeCard(
+    node: PairedNode,
+    info: NodeInfo?,
+    sync: SyncStatus,
+    route: NodeEndpoint?,
+    onRescan: () -> Unit,
+    onUnpair: () -> Unit,
+) {
+    val nodeId = node.nodeId
+    val displayName = info?.nodeName?.takeIf { it.isNotBlank() } ?: node.nodeName
+    val connected = sync.connected
+    val syncing = sync.syncing
+    val statusText = when {
+        syncing -> stringResource(R.string.node_status_syncing)
+        connected -> stringResource(R.string.node_status_connected)
+        else -> stringResource(R.string.node_status_offline)
+    }
+    val statusColor = if (connected || syncing) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val pathType = route?.let {
+        stringResource(if (it.isLan) R.string.node_path_lan else R.string.node_path_relay)
+    } ?: stringResource(R.string.node_path_none)
+    val lastSynced = if (sync.lastSyncedAt > 0L) {
+        DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+            .format(Date(sync.lastSyncedAt))
+    } else {
+        stringResource(R.string.node_last_synced_never)
+    }
+    QuietCard(modifier = Modifier.testTag("node_row_$nodeId")) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StatusDot(color = statusColor, size = 8.dp)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = displayName,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("node_name_$nodeId"),
+                )
+            }
+            NodeInfoLine(
+                text = stringResource(R.string.node_short_id_label, shortNodeId(nodeId)),
+                modifier = Modifier.testTag("node_short_id_$nodeId"),
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StatusDot(color = statusColor, size = 6.dp)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = statusColor,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.testTag("node_sync_state_$nodeId"),
+                )
+            }
+            NodeInfoLine(
+                text = stringResource(R.string.node_path_label, pathType),
+                color = if (route != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("node_path_$nodeId"),
+            )
+            NodeInfoLine(
+                text = stringResource(
+                    R.string.node_origin_label,
+                    node.endpoints.joinToString(" · ") { "${it.type}: ${it.url}" },
+                ),
+                maxLines = 3,
+                modifier = Modifier.testTag("node_endpoints_$nodeId"),
+            )
+            NodeInfoLine(
+                text = stringResource(R.string.node_last_synced_label, lastSynced),
+                modifier = Modifier.testTag("node_last_synced_$nodeId"),
+            )
+            sync.lastError?.takeIf { it.isNotBlank() }?.let { error ->
+                BannerMessage(
+                    text = stringResource(R.string.node_sync_error, error.take(200)),
+                    isError = true,
+                    modifier = Modifier.testTag("node_sync_error_$nodeId"),
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CollabSecondaryButton(
+                    text = stringResource(R.string.node_rescan_action),
+                    onClick = onRescan,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("node_rescan_$nodeId"),
+                )
+                CollabSecondaryButton(
+                    text = stringResource(R.string.node_unpair_action),
+                    onClick = onUnpair,
+                    destructive = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("node_unpair_$nodeId"),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun NodeInfoLine(
     text: String,
     color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     maxLines: Int = 2,
+    modifier: Modifier = Modifier,
 ) {
     Text(
         text = text,
@@ -279,5 +334,6 @@ private fun NodeInfoLine(
         color = color,
         maxLines = maxLines,
         overflow = TextOverflow.Ellipsis,
+        modifier = modifier,
     )
 }

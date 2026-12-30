@@ -51,8 +51,13 @@ func printPairingOutput(out io.Writer, pairing store.PairingOutput) {
 		expiresIn = 0
 	}
 	fmt.Fprintln(out)
-	fmt.Fprintln(out, "Scan this QR with the Collab Android app on the same LAN.")
-	fmt.Fprintf(out, "Pairing QR expires %s (in %s).\n\n", pairing.ExpiresAt.Local().Format("2006-01-02 15:04:05 MST"), expiresIn)
+	fmt.Fprintln(out, "Scan this QR with the Collab Android app.")
+	fmt.Fprintf(out, "Pairing QR expires %s (in %s).\n", pairing.ExpiresAt.Local().Format("2006-01-02 15:04:05 MST"), expiresIn)
+	fmt.Fprintln(out, "Endpoints:")
+	for _, ep := range pairing.Endpoints {
+		fmt.Fprintf(out, "  %-5s %s\n", ep.Type, ep.URL)
+	}
+	fmt.Fprintln(out)
 	fmt.Fprint(out, pairing.QR)
 	if !strings.HasSuffix(pairing.QR, "\n") {
 		fmt.Fprintln(out)

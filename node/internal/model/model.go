@@ -95,6 +95,7 @@ type WorkerRecord struct {
 	ProfileName   string           `json:"profileName,omitempty"`
 	ProfilePrompt string           `json:"profilePrompt,omitempty"`
 	SessionID     string           `json:"sessionId,omitempty"`
+	Executor      string           `json:"executor,omitempty"`
 	Provider      string           `json:"provider,omitempty"`
 	ModelID       string           `json:"modelId,omitempty"`
 	UsageState    WorkerUsageState `json:"usageState"`

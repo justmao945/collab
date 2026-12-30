@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"collab/node/internal/api"
+	"collab/node/internal/channel"
 	"collab/node/internal/config"
 	"collab/node/internal/fakeprovider"
 	"collab/node/internal/idgen"
@@ -30,19 +31,19 @@ import (
 const defaultModelAlias = "deepseek-v4.1-flash"
 
 type readyDescriptor struct {
-	Origin           string `json:"origin"`
-	Listen           string `json:"listen"`
-	QRPayload        string `json:"qrPayload"`
-	PairingExpiresAt string `json:"pairingExpiresAt"`
-	NodeID           string `json:"nodeId"`
-	NodeName         string `json:"nodeName"`
-	ProjectID        string `json:"projectId"`
-	ProjectRoot      string `json:"projectRoot"`
-	ProfileID        string `json:"profileId"`
-	ModelAlias       string `json:"modelAlias"`
-	DataDir          string `json:"dataDir"`
-	FakeProvider     bool   `json:"fakeProvider"`
-	Note             string `json:"note"`
+	Endpoints        []store.PairingEndpoint `json:"endpoints"`
+	Listen           string                  `json:"listen"`
+	QRPayload        string                  `json:"qrPayload"`
+	PairingExpiresAt string                  `json:"pairingExpiresAt"`
+	NodeID           string                  `json:"nodeId"`
+	NodeName         string                  `json:"nodeName"`
+	ProjectID        string                  `json:"projectId"`
+	ProjectRoot      string                  `json:"projectRoot"`
+	ProfileID        string                  `json:"profileId"`
+	ModelAlias       string                  `json:"modelAlias"`
+	DataDir          string                  `json:"dataDir"`
+	FakeProvider     bool                    `json:"fakeProvider"`
+	Note             string                  `json:"note"`
 }
 
 func main() {
@@ -130,6 +131,7 @@ func run(readyFile, listenHost, projectRoot, dataDir, nodeName string) error {
 	}
 	var node *api.Node
 	var httpServer *http.Server
+	var cancelChannel context.CancelFunc
 	var cleanupOnce sync.Once
 	cleanup := func() {
 		cleanupOnce.Do(func() {
@@ -139,6 +141,9 @@ func run(readyFile, listenHost, projectRoot, dataDir, nodeName string) error {
 				if err := httpServer.Shutdown(ctx); err != nil {
 					_ = httpServer.Close()
 				}
+			}
+			if cancelChannel != nil {
+				cancelChannel()
 			}
 			if node != nil {
 				node.Shutdown()
@@ -156,7 +161,22 @@ func run(readyFile, listenHost, projectRoot, dataDir, nodeName string) error {
 	if err := node.RecoverWorkers(); err != nil {
 		return fmt.Errorf("recover workers: %w", err)
 	}
-	httpServer = &http.Server{Handler: node, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second, MaxHeaderBytes: 64 << 10}
+	channelKey, err := st.ChannelKey()
+	if err != nil {
+		return fmt.Errorf("channel key: %w", err)
+	}
+	channelServer := &channel.Server{
+		Key: channelKey, NodeID: st.NodeID(), NodeName: st.NodeName(), Version: api.Version,
+		Host: listenAddr, Handler: node,
+	}
+	channelCtx, cancelChannelFn := context.WithCancel(context.Background())
+	cancelChannel = cancelChannelFn
+	httpServer = &http.Server{
+		Handler:           channel.NewHTTPHandler(channelCtx, channelServer, api.Version),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    64 << 10,
+	}
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- httpServer.Serve(deviceLn) }()
 	probeHost := listenHost
@@ -204,21 +224,23 @@ func run(readyFile, listenHost, projectRoot, dataDir, nodeName string) error {
 		return fmt.Errorf("create pairing code: %w", err)
 	}
 	var payload struct {
-		V      int    `json:"v"`
-		NodeID string `json:"nodeId"`
-		Origin string `json:"origin"`
-		Code   string `json:"code"`
-		Name   string `json:"name"`
+		V         int                     `json:"v"`
+		NodeID    string                  `json:"nodeId"`
+		Name      string                  `json:"name"`
+		Key       string                  `json:"key"`
+		Endpoints []store.PairingEndpoint `json:"endpoints"`
+		Code      string                  `json:"code"`
 	}
 	if err := json.Unmarshal([]byte(pairing.Payload), &payload); err != nil {
 		return fmt.Errorf("decode pairing payload: %w", err)
 	}
-	origin := "http://" + net.JoinHostPort(listenHost, port)
-	if payload.V != 1 || payload.Origin != origin || payload.NodeID != cfg.NodeID || payload.Name != nodeName || payload.Code != pairing.Code {
-		return fmt.Errorf("unexpected pairing payload origin=%q", payload.Origin)
+	wsEndpoint := "ws://" + net.JoinHostPort(listenHost, port)
+	if payload.V != 2 || payload.NodeID != cfg.NodeID || payload.Name != nodeName || payload.Code != pairing.Code || payload.Key == "" ||
+		len(payload.Endpoints) != 1 || payload.Endpoints[0].Type != "lan" || payload.Endpoints[0].URL != wsEndpoint {
+		return fmt.Errorf("unexpected pairing payload v=%d endpoints=%+v", payload.V, payload.Endpoints)
 	}
 	desc := readyDescriptor{
-		Origin: origin, Listen: listenAddr, QRPayload: pairing.Payload,
+		Endpoints: payload.Endpoints, Listen: listenAddr, QRPayload: pairing.Payload,
 		PairingExpiresAt: pairing.ExpiresAt.UTC().Format(time.RFC3339),
 		NodeID:           cfg.NodeID, NodeName: nodeName, ProjectID: "fixture", ProjectRoot: canonicalRoot,
 		ProfileID: "task", ModelAlias: defaultModelAlias, DataDir: dataDir, FakeProvider: true,
@@ -237,7 +259,7 @@ func run(readyFile, listenHost, projectRoot, dataDir, nodeName string) error {
 		line, _ := json.Marshal(desc)
 		fmt.Println(string(line))
 	}
-	fmt.Fprintf(os.Stderr, "collab-node-fixture: origin=%s listen=%s project=%s profile=task\n", origin, listenAddr, "fixture")
+	fmt.Fprintf(os.Stderr, "collab-node-fixture: listen=%s endpoint=%s project=%s profile=task\n", listenAddr, wsEndpoint, "fixture")
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	defer signal.Stop(sigCh)

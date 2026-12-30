@@ -59,6 +59,7 @@ object ProviderCatalog {
     /** Identifies this client to the gateways; they ask clients to use a genuine identity. */
     const val USER_AGENT = "KaiwuCraft/0.1"
     const val KIMI_MODEL = "k3.1-pro"
+    const val KIMI_FLASH_MODEL = "k3.2-flash"
     const val OPENCODE_GO_MODEL = "deepseek-v4.1-flash"
 
     val EFFORTS: List<String> = listOf("low", "high", "max")
@@ -124,6 +125,14 @@ object ModelCatalog {
             contextWindowTokens = 1_048_576L,
         ),
         ModelSpec(
+            providerId = ProviderCatalog.KIMI_CODE,
+            modelId = ProviderCatalog.KIMI_FLASH_MODEL,
+            name = "Kimi K3.2 Flash",
+            efforts = ProviderCatalog.EFFORTS,
+            defaultEffort = "high",
+            contextWindowTokens = 1_048_576L,
+        ),
+        ModelSpec(
             providerId = ProviderCatalog.OPENCODE_GO,
             modelId = ProviderCatalog.OPENCODE_GO_MODEL,
             name = "DeepSeek V4.1 Flash",
@@ -168,4 +177,15 @@ object ModelCatalog {
         val clean = effort?.trim().orEmpty()
         return if (clean in model.efforts) clean else model.defaultEffort
     }
+
+    /**
+     * Effort saved when the user picks [model] in the model picker. Kimi K3.2 Flash starts at its
+     * high default; other models keep a valid current effort.
+     */
+    fun effortForModelPick(model: ModelSpec, currentEffort: String?): String =
+        if (model.modelId == ProviderCatalog.KIMI_FLASH_MODEL) {
+            model.defaultEffort
+        } else {
+            normalizeEffort(model, currentEffort)
+        }
 }

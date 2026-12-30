@@ -4,12 +4,14 @@ import app.collab.data.NodeSyncCache
 import app.collab.data.WorkerActivityTracker
 import app.collab.data.WorkerSummaryStore
 import app.collab.model.ACTIVE_WORKER_STATUSES
+import app.collab.model.NodeConnection
 import app.collab.model.NodeIdentity
 import app.collab.model.NodeInfo
 import app.collab.model.PairedNode
 import app.collab.model.RemoteNodeCachePolicy
 import app.collab.model.TERMINAL_WORKER_STATUSES
 import app.collab.model.WorkerSummary
+import app.collab.model.toConnection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -36,67 +38,59 @@ data class SyncStatus(
 )
 
 /**
- * Foreground-only Agent Node poller. Workers are in-memory summaries; no events, WebSocket, epoch,
- * cursor or background push exist. Active work polls about every 2s, idle about every 15s; resume,
- * pairing changes, route entry and manual sync perform an immediate full reconciliation.
+ * Foreground-only multi-node poller: one independent loop/status/nodeInfo per paired node. Workers,
+ * catalogs, completion detection and active tracking are scoped per node. Active nodes poll about
+ * every 2 s while idle nodes poll about every 15 s; unpairing stops the loop and drops its data.
  */
-class NodeSyncController(
+class MultiNodeSyncController(
     private val scope: CoroutineScope,
     private val cache: NodeSyncCache,
     private val activityTracker: WorkerActivityTracker,
     private val workers: WorkerSummaryStore,
     private val gateway: NodeGateway,
     private val foreground: StateFlow<Boolean>,
-    private val onWorkerTerminal: suspend (WorkerSummary) -> Unit,
+    private val onWorkerTerminal: suspend (nodeId: String, WorkerSummary) -> Unit,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val router: NodeRouter = NodeRouter(),
     private val activePollMs: Long = ACTIVE_POLL_MS,
     private val idlePollMs: Long = IDLE_POLL_MS,
 ) {
-    private val mutex = Mutex()
-    private val _status = MutableStateFlow(SyncStatus())
-    val status: StateFlow<SyncStatus> = _status.asStateFlow()
-
-    private val _nodeInfo = MutableStateFlow<NodeInfo?>(null)
-    val nodeInfo: StateFlow<NodeInfo?> = _nodeInfo.asStateFlow()
+    private val stateLock = Any()
+    private val _statuses = MutableStateFlow<Map<String, SyncStatus>>(emptyMap())
+    val statuses: StateFlow<Map<String, SyncStatus>> = _statuses.asStateFlow()
+    private val _nodeInfos = MutableStateFlow<Map<String, NodeInfo>>(emptyMap())
+    val nodeInfos: StateFlow<Map<String, NodeInfo>> = _nodeInfos.asStateFlow()
 
     private val watchedWorkerId = MutableStateFlow<String?>(null)
     private var syncJob: Job? = null
+    private val nodeJobs = HashMap<String, Job>()
+    private val nodeTargets = HashMap<String, PairedNode>()
+    private val identities = HashMap<String, NodeIdentity>()
+    private val mutexes = HashMap<String, Mutex>()
 
-    fun start(pairedFlow: Flow<PairedNode?>) {
+    fun start(pairedFlow: Flow<List<PairedNode>>) {
         syncJob?.cancel()
         syncJob = scope.launch {
-            var activeIdentity: NodeIdentity? = null
             combine(pairedFlow, foreground) { paired, active -> paired to active }
                 .distinctUntilChanged()
-                .collectLatest { (paired, active) ->
-                    if (paired == null) {
-                        activeIdentity = null
-                        workers.clear()
-                        activityTracker.setTrackedActiveWorkers(null)
-                        _nodeInfo.value = null
-                        _status.value = SyncStatus()
-                        return@collectLatest
-                    }
-                    if (!active) {
-                        _status.update { it.copy(syncing = false) }
-                        return@collectLatest
-                    }
-                    val identity = RemoteNodeCachePolicy.identity(paired)
-                    if (activeIdentity != identity) {
-                        activeIdentity = identity
-                        workers.clear()
-                        _nodeInfo.value = null
-                    }
-                    runPollLoop(paired)
-                }
+                .collectLatest { (paired, active) -> reconcile(paired, active) }
         }
     }
 
     fun stop() {
         syncJob?.cancel()
         syncJob = null
-        _status.value = SyncStatus()
-        _nodeInfo.value = null
+        val jobs = synchronized(stateLock) {
+            val snapshot = nodeJobs.values.toList()
+            nodeJobs.clear()
+            nodeTargets.clear()
+            identities.clear()
+            mutexes.clear()
+            snapshot
+        }
+        jobs.forEach { it.cancel() }
+        _statuses.value = emptyMap()
+        _nodeInfos.value = emptyMap()
         watchedWorkerId.value = null
     }
 
@@ -107,37 +101,48 @@ class NodeSyncController(
 
     /** Immediate full reconciliation for manual sync, route entry, create/steer/abort and resume. */
     suspend fun refreshNow(): Result<Unit> {
-        val paired = cache.getPaired() ?: return Result.failure(IllegalStateException("Not paired"))
-        val result = try {
-            mutex.withLock { refreshLocked(paired, markSyncing = true) }
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
+        val paired = cache.listPaired()
+        if (paired.isEmpty()) return Result.failure(IllegalStateException("Not paired"))
+        var failure: Throwable? = null
+        for (node in paired) {
+            val result = refreshNode(node, markSyncing = true)
+            if (result.isFailure && failure == null) failure = result.exceptionOrNull()
         }
-        return result
+        return failure?.let { Result.failure(it) } ?: Result.success(Unit)
     }
 
-    /** Refreshes one WorkerSummary detail, e.g. from an open detail screen. */
-    suspend fun refreshWorker(workerId: String): Result<Unit> {
-        val paired = cache.getPaired() ?: return Result.failure(IllegalStateException("Not paired"))
-        val connection = paired.toConnection()
+    suspend fun refreshNow(nodeId: String): Result<Unit> {
+        val node = cache.getPaired(nodeId)
+            ?: return Result.failure(IllegalStateException("Not paired"))
+        return refreshNode(node, markSyncing = true)
+    }
+
+    private suspend fun refreshNode(node: PairedNode, markSyncing: Boolean): Result<Unit> = try {
+        mutexFor(node.nodeId).withLock { refreshLocked(node, markSyncing) }
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    /** Refreshes one WorkerSummary detail, e.g. from an open detail screen or task_wait. */
+    suspend fun refreshWorker(workerId: String, nodeId: String? = null): Result<Unit> {
+        val ownerNodeId = nodeId ?: workers.nodeIdFor(workerId)
+            ?: cache.listPaired().firstOrNull()?.nodeId
+        val paired = ownerNodeId?.let { cache.getPaired(it) }
+            ?: return Result.failure(IllegalStateException("Not paired"))
         val identity = RemoteNodeCachePolicy.identity(paired)
         return try {
-            mutex.withLock {
-                val detail = gateway.getWorker(connection, workerId)
-                if (!RemoteNodeCachePolicy.ownsCache(cache.getPaired(), identity.nodeId, identity.deviceId)) {
-                    return@withLock
-                }
+            mutexFor(paired.nodeId).withLock {
+                val detail = routed(paired) { connection -> gateway.getWorker(connection, workerId) }
+                if (!owns(identity)) return@withLock
                 val tracked = observedTrackedActive(identity)
-                val previous = workers.get(workerId)
+                val previous = workers.get(workerId, paired.nodeId)
                 val wasActive = previous?.status in ACTIVE_WORKER_STATUSES || workerId in tracked
-                workers.upsertDetail(detail)
+                workers.upsertDetail(paired.nodeId, detail)
                 if (wasActive && detail.status in TERMINAL_WORKER_STATUSES) {
-                    // Propagate failure so the tracked active id survives for the next retry;
-                    // ChatStore's trigger key dedupes a retry after a partially completed wake.
-                    onWorkerTerminal(detail)
+                    onWorkerTerminal(paired.nodeId, detail)
                 }
                 val active = detail.status in ACTIVE_WORKER_STATUSES
                 activityTracker.updateTrackedActiveWorkers(paired) { current ->
@@ -152,51 +157,116 @@ class NodeSyncController(
         }
     }
 
-    private suspend fun runPollLoop(paired: PairedNode) {
-        while (currentCoroutineContext().isActive) {
-            try {
-                mutex.withLock { refreshLocked(paired, markSyncing = false) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Keep the previous summaries and status error; the next foreground poll retries.
+    private suspend fun reconcile(pairedList: List<PairedNode>, active: Boolean) {
+        val byId = pairedList.associateBy { it.nodeId }
+        val canceled = ArrayList<Job>()
+        val lostIdentities = ArrayList<NodeIdentity>()
+        val started = ArrayList<PairedNode>()
+        synchronized(stateLock) {
+            val knownIds = identities.keys.toSet() + nodeTargets.keys
+            for (nodeId in knownIds) {
+                if (nodeId !in byId) {
+                    identities.remove(nodeId)?.let { lostIdentities += it }
+                    nodeTargets.remove(nodeId)
+                    nodeJobs.remove(nodeId)?.let { canceled += it }
+                }
             }
-            if (!currentCoroutineContext().isActive) break
-            val delayMs = if (workers.snapshot().any { it.status in ACTIVE_WORKER_STATUSES }) {
-                activePollMs
-            } else {
-                idlePollMs
+            for (node in pairedList) {
+                val nodeId = node.nodeId
+                val identity = RemoteNodeCachePolicy.identity(node)
+                val oldIdentity = identities[nodeId]
+                if (oldIdentity != null && oldIdentity != identity) {
+                    lostIdentities += oldIdentity
+                    nodeJobs.remove(nodeId)?.let { canceled += it }
+                    nodeTargets.remove(nodeId)
+                    identities[nodeId] = identity
+                } else if (oldIdentity == null) {
+                    identities[nodeId] = identity
+                }
+                val oldTarget = nodeTargets[nodeId]
+                if (active) {
+                    if (oldTarget != node || nodeJobs[nodeId]?.isActive != true) {
+                        nodeJobs.remove(nodeId)?.let { canceled += it }
+                        nodeTargets[nodeId] = node
+                        started += node
+                    }
+                } else {
+                    nodeJobs.remove(nodeId)?.let { canceled += it }
+                    nodeTargets[nodeId] = node
+                }
             }
-            delay(delayMs)
+        }
+        canceled.forEach { it.cancel() }
+        for (identity in lostIdentities) {
+            workers.clearNode(identity.nodeId)
+            cache.catalog.clear(identity.nodeId)
+            removeNodeState(identity.nodeId)
+            activityTracker.clearTrackedActiveWorkers(identity.nodeId, identity.deviceId)
+        }
+        if (!active) {
+            _statuses.update { map ->
+                map.mapValues { (_, status) ->
+                    if (status.syncing) status.copy(syncing = false) else status
+                }
+            }
+            return
+        }
+        started.forEach { launchNodeJob(it) }
+    }
+
+    private fun launchNodeJob(node: PairedNode) {
+        val nodeId = node.nodeId
+        val job = scope.launch {
+            while (currentCoroutineContext().isActive) {
+                val target = currentTarget(nodeId) ?: break
+                try {
+                    mutexFor(nodeId).withLock { refreshLocked(target, markSyncing = false) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Keep previous summaries and status error; the next poll retries.
+                }
+                if (!currentCoroutineContext().isActive) break
+                val delayMs = if (workers.snapshot(nodeId).any { it.status in ACTIVE_WORKER_STATUSES }) {
+                    activePollMs
+                } else {
+                    idlePollMs
+                }
+                delay(delayMs)
+            }
+        }
+        synchronized(stateLock) {
+            nodeJobs[nodeId]?.takeIf { it !== job }?.cancel()
+            nodeJobs[nodeId] = job
         }
     }
 
     private suspend fun refreshLocked(target: PairedNode, markSyncing: Boolean) {
+        val nodeId = target.nodeId
         if (markSyncing) {
-            _status.update { current ->
-                if (current.syncing) current else current.copy(syncing = true)
-            }
+            updateStatus(nodeId) { if (it.syncing) it else it.copy(syncing = true) }
         }
         try {
-            val connection = target.toConnection()
             val identity = RemoteNodeCachePolicy.identity(target)
-            val info = gateway.getNode(connection)
+            val info = routed(target) { connection -> gateway.getNode(connection) }
             if (info.nodeId != target.nodeId) {
                 throw NodeException(0, "node_identity_mismatch", "Agent Node identity changed at this address.")
             }
             if (!owns(identity)) {
-                _status.update { it.copy(syncing = false) }
+                updateStatus(nodeId) { it.copy(syncing = false) }
                 return
             }
-            _nodeInfo.value = info
-            val projects = gateway.getProjects(connection)
-            val agents = gateway.getAgents(connection)
-            val workerMutationVersion = workers.mutationVersion
-            var list = fetchAllWorkers(connection)
+            _nodeInfos.update { map ->
+                if (map[nodeId] == info) map else map + (nodeId to info)
+            }
+            val projects = routed(target) { connection -> gateway.getProjects(connection) }
+            val agents = routed(target) { connection -> gateway.getAgents(connection) }
+            val workerMutationVersion = workers.mutationVersion(nodeId)
+            var list = fetchAllWorkers(target)
             val watched = watchedWorkerId.value
             if (!watched.isNullOrBlank() && list.any { it.id == watched }) {
                 val detail = try {
-                    gateway.getWorker(connection, watched)
+                    routed(target) { connection -> gateway.getWorker(connection, watched) }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -207,20 +277,17 @@ class NodeSyncController(
                 }
             }
             if (!owns(identity) || !cache.replaceRemoteDataOwnedBy(identity, projects, agents)) {
-                _status.update { it.copy(syncing = false) }
+                updateStatus(nodeId) { it.copy(syncing = false) }
                 return
             }
             val trackedActive = observedTrackedActive(identity)
-            val inMemoryActive = workers.snapshot()
+            val inMemoryActive = workers.snapshot(nodeId)
                 .filter { it.status in ACTIVE_WORKER_STATUSES }
                 .map { it.id }
                 .toSet()
             val activeBefore = trackedActive + inMemoryActive
-            if (!workers.replaceAuthoritativeIfUnchanged(list, workerMutationVersion)) {
-                // A Director/UI mutation or direct task_wait observation landed while this poll
-                // was in flight. Keep that newer local state and let the next poll/catch-up
-                // reconcile the worker list and active tracking.
-                _status.update {
+            if (!workers.replaceAuthoritativeIfUnchanged(nodeId, list, workerMutationVersion)) {
+                updateStatus(nodeId) {
                     it.copy(
                         syncing = false,
                         connected = true,
@@ -234,41 +301,39 @@ class NodeSyncController(
             for (workerId in activeBefore) {
                 val worker = byId[workerId] ?: continue
                 if (worker.status !in TERMINAL_WORKER_STATUSES) continue
-                // Propagate failure before persisting the new active set so the tracked id retries;
-                // ChatStore's trigger key dedupes a retry after a partially completed wake.
-                onWorkerTerminal(worker)
+                onWorkerTerminal(nodeId, worker)
             }
             val nextActive = list
                 .filter { it.status in ACTIVE_WORKER_STATUSES }
                 .map { it.id }
                 .toSet()
             activityTracker.updateTrackedActiveWorkers(target) { current ->
-                // Preserve ids added by a concurrent Director/UI mutation during this poll while
-                // retiring ids observed terminal by the fetched snapshot.
                 val addedConcurrently = current - trackedActive
                 nextActive + addedConcurrently
             }
-            _status.update {
+            updateStatus(nodeId) {
                 it.copy(syncing = false, connected = true, lastSyncedAt = clock(), lastError = null)
             }
         } catch (e: CancellationException) {
-            _status.update { it.copy(syncing = false) }
+            updateStatus(nodeId) { it.copy(syncing = false) }
             throw e
         } catch (e: Exception) {
-            _status.update {
+            updateStatus(nodeId) {
                 it.copy(syncing = false, connected = false, lastError = e.message ?: "Sync failed")
             }
             throw e
         }
     }
 
-    private suspend fun fetchAllWorkers(connection: NodeConnection): List<WorkerSummary> {
+    private suspend fun fetchAllWorkers(target: PairedNode): List<WorkerSummary> {
         val all = ArrayList<WorkerSummary>()
         val seenCursors = HashSet<String>()
         var after: String? = null
         var pages = 0
         while (pages < MAX_WORKER_PAGES) {
-            val page = gateway.getWorkers(connection, activeOnly = false, after = after, limit = 200)
+            val page = routed(target) { connection ->
+                gateway.getWorkers(connection, activeOnly = false, after = after, limit = 200)
+            }
             all += page.workers
             val next = page.nextCursor.trim()
             if (next.isBlank() || next == after || !seenCursors.add(next)) return all
@@ -278,22 +343,41 @@ class NodeSyncController(
         throw NodeException(0, null, "Agent Node worker list exceeded polling bound.")
     }
 
+    private suspend fun <T> routed(target: PairedNode, call: suspend (NodeConnection) -> T): T =
+        router.runFor(target) { endpoint ->
+            val connection = target.toConnection(endpoint)
+            gateway.connect(connection)
+            call(connection)
+        }
+
     private suspend fun observedTrackedActive(identity: NodeIdentity): Set<String> =
-        activityTracker.getTrackedActiveWorkers()
-            ?.takeIf { it.nodeId == identity.nodeId && it.deviceId == identity.deviceId }
-            ?.workerIds
-            .orEmpty()
+        activityTracker.getTrackedActiveWorkers(identity.nodeId, identity.deviceId)?.workerIds.orEmpty()
 
     private suspend fun owns(identity: NodeIdentity): Boolean =
-        RemoteNodeCachePolicy.ownsCache(cache.getPaired(), identity.nodeId, identity.deviceId)
+        RemoteNodeCachePolicy.ownsCache(
+            cache.getPaired(identity.nodeId),
+            identity.nodeId,
+            identity.deviceId,
+        )
 
-    private fun PairedNode.toConnection() = NodeConnection(
-        nodeId = nodeId,
-        origin = origin,
-        nodeName = nodeName,
-        deviceId = deviceId,
-        token = token,
-    )
+    private fun updateStatus(nodeId: String, transform: (SyncStatus) -> SyncStatus) {
+        _statuses.update { map ->
+            val current = map[nodeId] ?: SyncStatus()
+            val next = transform(current)
+            if (next == current && map.containsKey(nodeId)) map else map + (nodeId to next)
+        }
+    }
+
+    private fun removeNodeState(nodeId: String) {
+        _statuses.update { it - nodeId }
+        _nodeInfos.update { it - nodeId }
+    }
+
+    private fun currentTarget(nodeId: String): PairedNode? =
+        synchronized(stateLock) { nodeTargets[nodeId] }
+
+    private fun mutexFor(nodeId: String): Mutex =
+        synchronized(stateLock) { mutexes.getOrPut(nodeId) { Mutex() } }
 
     companion object {
         const val ACTIVE_POLL_MS = 2_000L

@@ -11,17 +11,18 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
 /**
- * In-memory WorkerSummary list for the currently connected Node. Summaries are never persisted
- * into legacy Room worker_cache columns; a process restart starts with an empty list and fully
- * reconciles from GET /v1/workers before showing history.
+ * In-memory WorkerSummary lists keyed by nodeId. Summaries are never persisted; each node's poll
+ * publishes only into its own list/version so one node can never clobber another. The aggregated
+ * `workers` flow preserves node order and is used by single-node UI while multi-node UI uses the
+ * per-node accessors.
  */
 class WorkerSummaryStore {
     private val lock = Any()
+    private val nodeWorkers = LinkedHashMap<String, List<WorkerSummary>>()
+    private val nodeVersions = HashMap<String, Long>()
+    private val workerNodeIds = HashMap<String, String>()
     private val _workers = MutableStateFlow<List<WorkerSummary>>(emptyList())
-    private var localMutationVersion = 0L
     val workers: StateFlow<List<WorkerSummary>> = _workers.asStateFlow()
-    /** Monotonic version for local writes, so a poll cannot publish an older snapshot over them. */
-    val mutationVersion: Long get() = synchronized(lock) { localMutationVersion }
     val activeCount: Flow<Int> = _workers
         .map { list -> list.count { it.status in ACTIVE_WORKER_STATUSES } }
         .distinctUntilChanged()
@@ -30,47 +31,82 @@ class WorkerSummaryStore {
     @Volatile
     var requestCatchUpCallback: (() -> Unit)? = null
 
-    fun snapshot(): List<WorkerSummary> = _workers.value
+    fun snapshot(nodeId: String? = null): List<WorkerSummary> = synchronized(lock) {
+        if (nodeId == null) _workers.value else nodeWorkers[nodeId]?.toList().orEmpty()
+    }
 
-    fun get(id: String): WorkerSummary? = _workers.value.firstOrNull { it.id == id }
-
-    fun clear() {
-        synchronized(lock) {
-            _workers.value = emptyList()
-            localMutationVersion++
+    fun get(id: String, nodeId: String? = null): WorkerSummary? = synchronized(lock) {
+        if (nodeId != null) {
+            nodeWorkers[nodeId]?.firstOrNull { it.id == id }
+        } else {
+            _workers.value.firstOrNull { it.id == id }
         }
     }
 
-    fun replaceAuthoritative(workers: List<WorkerSummary>) {
+    /** Resolves the node that currently owns a worker id (first node in stable order). */
+    fun nodeIdFor(workerId: String): String? = synchronized(lock) { workerNodeIds[workerId] }
+
+    fun nodeIds(): List<String> = synchronized(lock) { nodeWorkers.keys.toList() }
+
+    /** Snapshot of workerId -> owning nodeId in stable node order. */
+    fun workerNodeIds(): Map<String, String> = synchronized(lock) { workerNodeIds.toMap() }
+
+    /** Monotonic per-node version for local writes. */
+    fun mutationVersion(nodeId: String): Long = synchronized(lock) { nodeVersions[nodeId] ?: 0L }
+
+    fun clear() {
         synchronized(lock) {
-            _workers.value = workers
-            localMutationVersion++
+            val keys = nodeVersions.keys + nodeWorkers.keys
+            for (key in keys) nodeVersions[key] = (nodeVersions[key] ?: 0L) + 1L
+            nodeWorkers.clear()
+            publishLocked()
+        }
+    }
+
+    fun clearNode(nodeId: String) {
+        synchronized(lock) {
+            nodeVersions[nodeId] = (nodeVersions[nodeId] ?: 0L) + 1L
+            nodeWorkers.remove(nodeId)
+            publishLocked()
+        }
+    }
+
+    fun replaceAuthoritative(nodeId: String, workers: List<WorkerSummary>) {
+        synchronized(lock) {
+            nodeVersions[nodeId] = (nodeVersions[nodeId] ?: 0L) + 1L
+            nodeWorkers[nodeId] = workers
+            publishLocked()
         }
     }
 
     /**
-     * Publishes an authoritative snapshot only if no local write happened after its version was
-     * observed. A stale poll returns false instead of overwriting newer mutation/detail state.
+     * Publishes an authoritative snapshot for [nodeId] only if no local write happened to that
+     * node after [expectedVersion] was observed.
      */
-    fun replaceAuthoritativeIfUnchanged(workers: List<WorkerSummary>, expectedVersion: Long): Boolean =
-        synchronized(lock) {
-            if (localMutationVersion != expectedVersion) return false
-            _workers.value = workers
-            localMutationVersion++
-            true
-        }
+    fun replaceAuthoritativeIfUnchanged(
+        nodeId: String,
+        workers: List<WorkerSummary>,
+        expectedVersion: Long,
+    ): Boolean = synchronized(lock) {
+        if ((nodeVersions[nodeId] ?: 0L) != expectedVersion) return false
+        nodeVersions[nodeId] = expectedVersion + 1L
+        nodeWorkers[nodeId] = workers
+        publishLocked()
+        true
+    }
 
     /** Detail refresh updates an existing row in place; a new id appends in creation order. */
-    fun upsertDetail(worker: WorkerSummary) {
+    fun upsertDetail(nodeId: String, worker: WorkerSummary) {
         synchronized(lock) {
-            val current = _workers.value
+            val current = nodeWorkers[nodeId].orEmpty()
             val index = current.indexOfFirst { it.id == worker.id }
-            _workers.value = if (index >= 0) {
+            nodeWorkers[nodeId] = if (index >= 0) {
                 current.toMutableList().also { it[index] = worker }
             } else {
                 current + worker
             }
-            localMutationVersion++
+            nodeVersions[nodeId] = (nodeVersions[nodeId] ?: 0L) + 1L
+            publishLocked()
         }
     }
 
@@ -78,46 +114,62 @@ class WorkerSummaryStore {
      * Observed direct-GET merge: a terminal summary is never replaced by a stale active one, a
      * terminal observation replaces active, and otherwise the newer/equal updatedAt wins.
      */
-    fun mergeObserved(worker: WorkerSummary): WorkerSummary {
+    fun mergeObserved(nodeId: String, worker: WorkerSummary): WorkerSummary {
         synchronized(lock) {
-            val list = _workers.value
+            val list = nodeWorkers[nodeId].orEmpty()
             val index = list.indexOfFirst { it.id == worker.id }
+            val merged: WorkerSummary
             if (index < 0) {
-                _workers.value = list + worker
-                localMutationVersion++
-                return worker
+                nodeWorkers[nodeId] = list + worker
+                merged = worker
+            } else {
+                val existing = list[index]
+                merged = mergeObservedWorker(existing, worker)
+                if (merged != existing) {
+                    nodeWorkers[nodeId] = list.toMutableList().also { it[index] = merged }
+                }
             }
-            val existing = list[index]
-            val merged = mergeObservedWorker(existing, worker)
-            if (merged != existing) {
-                _workers.value = list.toMutableList().also { it[index] = merged }
-            }
-            localMutationVersion++
+            nodeVersions[nodeId] = (nodeVersions[nodeId] ?: 0L) + 1L
+            publishLocked()
             return merged
         }
     }
 
     /**
-     * Mutation-response merge: inserts only when absent and never overwrites authoritative list
-     * state with a potentially stale idempotent replay; a differing existing entry requests catch-up.
+     * Mutation-response merge scoped to [nodeId]: inserts only when absent and never overwrites
+     * authoritative list state with a potentially stale idempotent replay; a differing existing
+     * entry requests catch-up.
      */
-    fun mergeMutation(worker: WorkerSummary): WorkerSummary {
+    fun mergeMutation(nodeId: String, worker: WorkerSummary): WorkerSummary {
         var current: WorkerSummary
         var shouldCatchUp = false
         synchronized(lock) {
-            val list = _workers.value
+            val list = nodeWorkers[nodeId].orEmpty()
             val existing = list.firstOrNull { it.id == worker.id }
             if (existing == null) {
-                _workers.value = list + worker
+                nodeWorkers[nodeId] = list + worker
                 current = worker
+                publishLocked()
             } else {
                 current = existing
                 shouldCatchUp = existing != worker
             }
-            localMutationVersion++
+            nodeVersions[nodeId] = (nodeVersions[nodeId] ?: 0L) + 1L
         }
         if (shouldCatchUp) requestCatchUpCallback?.invoke()
         return current
+    }
+
+    private fun publishLocked() {
+        val aggregated = ArrayList<WorkerSummary>()
+        workerNodeIds.clear()
+        for ((nodeId, list) in nodeWorkers) {
+            aggregated += list
+            for (worker in list) {
+                if (!workerNodeIds.containsKey(worker.id)) workerNodeIds[worker.id] = nodeId
+            }
+        }
+        _workers.value = aggregated
     }
 }
 

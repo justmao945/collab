@@ -10,7 +10,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class QrLumaDecoderTest {
-    private val payload = """{"v":1,"origin":"http://192.168.1.20:7443","code":"one-time","name":"Node"}"""
+    private val payload = """{"v":2,"nodeId":"node-1","name":"Node","key":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=","endpoints":[{"type":"lan","url":"ws://192.168.1.20:7443"}],"code":"one-time"}"""
 
     private fun qrLuma(size: Int = 320, inverted: Boolean = false): ByteArray {
         val matrix = QRCodeWriter().encode(

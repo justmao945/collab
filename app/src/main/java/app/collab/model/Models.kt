@@ -161,7 +161,7 @@ data class AgentSettings(
     val prompt: String = DEFAULT_AGENT_PROMPT,
     val providerId: String = ModelCatalog.DEFAULT_PROVIDER_ID,
     val modelId: String = ModelCatalog.DEFAULT_MODEL_ID,
-    val effort: String = DEFAULT_EFFORT,
+    val effort: String = ModelCatalog.resolve(providerId, modelId).defaultEffort,
     val contextThresholdPercent: Int = DEFAULT_THRESHOLD_PERCENT,
 ) {
     val model: ModelSpec
@@ -172,15 +172,6 @@ data class AgentSettings(
             contextThresholdPercent.coerceIn(MIN_THRESHOLD_PERCENT, MAX_THRESHOLD_PERCENT) / 100
 }
 
-data class PairedNode(
-    val nodeId: String,
-    val origin: String,
-    val nodeName: String,
-    val deviceId: String,
-    val token: String,
-    val pairedAt: Long,
-)
-
 enum class DocumentSaveResult {
     SAVED,
     CONFLICT,
@@ -189,7 +180,7 @@ enum class DocumentSaveResult {
 const val DEFAULT_THRESHOLD_PERCENT = 50
 const val MIN_THRESHOLD_PERCENT = 10
 const val MAX_THRESHOLD_PERCENT = 95
-const val DEFAULT_EFFORT = "max"
+val DEFAULT_EFFORT: String = ModelCatalog.default.defaultEffort
 
 const val STATUS_QUEUED = "queued"
 const val STATUS_RUNNING = "running"
@@ -216,9 +207,13 @@ const val DEFAULT_AGENT_PROMPT =
         "created in order and can run in parallel as Workers. Do not claim capabilities you do not " +
         "have: there is " +
         "no shell, no arbitrary file system access and no device control. " +
-        "The paired Agent Node runs child agents and stores their projects on the desktop; local Chat, " +
+        "Each paired Agent Node runs child agents and stores their projects on the desktop; local Chat, " +
         "Director context and provider API keys stay on this device. Never edit Node configuration, " +
         "provider keys, projects or devices, and never request or expose secrets. " +
+        "Multi-node tools: agent_list and project_list aggregate every paired Agent Node and label " +
+        "each entry with nodeId and nodeName. Delegation targets are nodeId + projectId + profileId. " +
+        "Pass nodeId when the user named a node or the agent/project exists on exactly one node; " +
+        "when several nodes match and none was named, the app asks the user to choose the node. " +
         "Delegation policy: use the child-agent task delegation tool for substantial implementation, and " +
         "by default also for multi-file or cross-module exploration, architecture and call-flow analysis, " +
         "and broad symbol or search work. Use the bounded project read tool directly only for trivial " +

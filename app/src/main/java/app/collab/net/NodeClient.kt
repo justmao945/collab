@@ -2,6 +2,8 @@ package app.collab.net
 
 import app.collab.model.NodeAgent
 import app.collab.model.NodeAgentDetail
+import app.collab.model.NodeConnection
+import app.collab.model.NodeEndpoint
 import app.collab.model.NodeInfo
 import app.collab.model.NodeProvider
 import app.collab.model.PairRequest
@@ -10,13 +12,14 @@ import app.collab.model.WorkerAbortRequest
 import app.collab.model.WorkerCreateRequest
 import app.collab.model.WorkerSteerRequest
 import app.collab.model.WorkerSummary
+import java.net.URI
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 class QrFormatException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
@@ -28,19 +31,13 @@ internal val NodeJson: Json = Json {
     coerceInputValues = true
 }
 
+/** Latest-only pairing QR v2: exact keys `{v,nodeId,name,key,endpoints,code}`. */
 data class QrPayload(
     val nodeId: String,
-    val origin: String,
-    val code: String,
     val name: String,
-)
-
-data class NodeConnection(
-    val nodeId: String,
-    val origin: String,
-    val nodeName: String,
-    val deviceId: String,
-    val token: String,
+    val key: String,
+    val endpoints: List<NodeEndpoint>,
+    val code: String,
 )
 
 data class WorkerPage(
@@ -56,9 +53,9 @@ class NodeException(
 
 class NodeTransportException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
-/** Latest-only Agent Node HTTP boundary. Plaintext HTTP on the trusted LAN only. */
+/** Latest-only Agent Node boundary over the sealed WebSocket channel. */
 interface NodeGateway {
-    suspend fun pair(qr: QrPayload, deviceName: String): NodeConnection
+    suspend fun pair(qr: QrPayload, endpoint: NodeEndpoint, deviceName: String): NodeConnection
 
     suspend fun getNode(connection: NodeConnection): NodeInfo
 
@@ -104,16 +101,24 @@ interface NodeGateway {
         workerId: String,
         requestId: String,
     ): WorkerSummary
+
+    /** Opens/ensures the channel for [connection]'s endpoint before a routed request. */
+    suspend fun connect(connection: NodeConnection) {}
+
+    /** Drops cached channel sockets for a locally unpaired node. */
+    fun closeNode(nodeId: String) {}
 }
 
-/** Strict QR parser: exact latest-only keys `{v,nodeId,origin,code,name}` and plain HTTP origin. */
+/** Strict QR parser: v2 only, exact latest-only keys, ws:// endpoints without paths. */
 object QrPayloadParser {
     private const val MAX_QR_CHARS = 8192
     private const val MAX_NODE_ID_CHARS = 64
     private const val MAX_CODE_CHARS = 256
     private const val MAX_NAME_CHARS = 100
+    private const val QR_VERSION = 2
     private val NODE_ID = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-    private val EXPECTED_KEYS = setOf("v", "nodeId", "origin", "code", "name")
+    private val EXPECTED_KEYS = setOf("v", "nodeId", "name", "key", "endpoints", "code")
+    private val ENDPOINT_KEYS = setOf("type", "url")
 
     fun parse(raw: String): QrPayload {
         if (raw.length > MAX_QR_CHARS) throw QrFormatException("QR payload is too large.")
@@ -125,24 +130,15 @@ object QrPayloadParser {
         val obj = element as? JsonObject
             ?: throw QrFormatException("QR payload must be a JSON object.")
         if (obj.keys != EXPECTED_KEYS) {
-            throw QrFormatException("QR payload must contain exactly v, nodeId, origin, code and name.")
+            throw QrFormatException("QR payload must contain exactly v, nodeId, name, key, endpoints and code.")
         }
         val v = (obj["v"] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
             ?: throw QrFormatException("QR payload is missing version.")
-        if (v != 1) throw QrFormatException("Unsupported pairing QR version.")
+        if (v != QR_VERSION) throw QrFormatException("Unsupported pairing QR version.")
 
         val nodeId = obj["nodeId"].strictString()?.trim().orEmpty()
         if (nodeId.length > MAX_NODE_ID_CHARS || !NODE_ID.matches(nodeId)) {
             throw QrFormatException("QR payload has an invalid nodeId.")
-        }
-        val origin = normalizeOrigin(
-            obj["origin"].strictString() ?: throw QrFormatException("QR payload is missing origin."),
-        )
-        val code = obj["code"].strictString()?.trim().orEmpty()
-        if (code.isEmpty() || code.length > MAX_CODE_CHARS ||
-            code.any { it.isWhitespace() || it.isISOControl() }
-        ) {
-            throw QrFormatException("QR payload has an invalid pairing code.")
         }
         val rawName = obj["name"].strictString()
             ?: throw QrFormatException("QR payload is missing name.")
@@ -150,28 +146,88 @@ object QrPayloadParser {
         if (name.isEmpty() || name.length > MAX_NAME_CHARS) {
             throw QrFormatException("QR payload has an invalid node name.")
         }
-        return QrPayload(nodeId = nodeId, origin = origin, code = code, name = name)
+        val key = obj["key"].strictString()
+            ?: throw QrFormatException("QR payload is missing key.")
+        try {
+            val keyBytes = ChannelCrypto.decodeBase64Strict(key)
+            if (keyBytes.size != ChannelCrypto.KEY_BYTES) {
+                throw QrFormatException("QR payload key must be 32 bytes.")
+            }
+        } catch (e: QrFormatException) {
+            throw e
+        } catch (e: Exception) {
+            throw QrFormatException("QR payload has an invalid key.", e)
+        }
+        val endpointsElement = obj["endpoints"] as? JsonArray
+            ?: throw QrFormatException("QR payload is missing endpoints.")
+        if (endpointsElement.isEmpty()) {
+            throw QrFormatException("QR payload must contain at least one endpoint.")
+        }
+        val endpoints = endpointsElement.map { endpointElement ->
+            val endpointObj = endpointElement as? JsonObject
+                ?: throw QrFormatException("QR endpoint must be a JSON object.")
+            if (endpointObj.keys != ENDPOINT_KEYS) {
+                throw QrFormatException("QR endpoint must contain exactly type and url.")
+            }
+            val type = endpointObj["type"].strictString()
+                ?: throw QrFormatException("QR endpoint is missing type.")
+            if (type != NodeEndpoint.TYPE_LAN && type != NodeEndpoint.TYPE_RELAY) {
+                throw QrFormatException("QR endpoint type must be lan or relay.")
+            }
+            val rawUrl = endpointObj["url"].strictString()
+                ?: throw QrFormatException("QR endpoint is missing url.")
+            NodeEndpoint(type = type, url = normalizeEndpointUrl(rawUrl))
+        }
+        val code = obj["code"].strictString()?.trim().orEmpty()
+        if (code.isEmpty() || code.length > MAX_CODE_CHARS ||
+            code.any { it.isWhitespace() || it.isISOControl() }
+        ) {
+            throw QrFormatException("QR payload has an invalid pairing code.")
+        }
+        return QrPayload(
+            nodeId = nodeId,
+            name = name,
+            key = key,
+            endpoints = endpoints,
+            code = code,
+        )
     }
 
-    fun normalizeOrigin(raw: String): String {
-        val url = raw.trim().toHttpUrlOrNull()
-            ?: throw QrFormatException("Agent Node origin is not a valid URL.")
-        if (url.scheme.equals("https", ignoreCase = true)) {
-            throw QrFormatException("Agent Node origin must use http://, not https://.")
+    /** Validates `ws://HOST:PORT` with no path, query, fragment or credentials. */
+    fun normalizeEndpointUrl(raw: String): String {
+        val text = raw.trim()
+        if (text.isEmpty() || text.any { it.isWhitespace() || it.isISOControl() }) {
+            throw QrFormatException("Agent Node endpoint is not a valid URL.")
         }
-        if (!url.scheme.equals("http", ignoreCase = true)) {
-            throw QrFormatException("Agent Node origin must use http://.")
+        val uri = try {
+            URI(text)
+        } catch (e: Exception) {
+            throw QrFormatException("Agent Node endpoint is not a valid URL.", e)
         }
-        if (url.host.isBlank()) {
-            throw QrFormatException("Agent Node origin is missing a host.")
+        if (uri.scheme == null || !uri.scheme.equals("ws", ignoreCase = true)) {
+            throw QrFormatException("Agent Node endpoint must use ws://.")
         }
-        if (url.username.isNotEmpty() || url.password.isNotEmpty()) {
-            throw QrFormatException("Agent Node origin must not contain credentials.")
+        if (uri.rawUserInfo != null) {
+            throw QrFormatException("Agent Node endpoint must not contain credentials.")
         }
-        if (url.query != null || url.fragment != null || url.encodedPath != "/") {
-            throw QrFormatException("Agent Node origin must not contain a path, query or fragment.")
+        if (!uri.rawPath.isNullOrEmpty()) {
+            throw QrFormatException("Agent Node endpoint must not contain a path.")
         }
-        return url.newBuilder().encodedPath("/").build().toString().trimEnd('/')
+        if (uri.rawQuery != null || uri.rawFragment != null) {
+            throw QrFormatException("Agent Node endpoint must not contain a query or fragment.")
+        }
+        if (uri.port !in 1..65535) {
+            throw QrFormatException("Agent Node endpoint must include a port.")
+        }
+        val rawHost = uri.host?.takeIf { it.isNotBlank() }
+            ?: throw QrFormatException("Agent Node endpoint is missing a host.")
+        val host = rawHost.lowercase()
+        val bracketedHost = when {
+            host.startsWith("[") -> host
+            host.contains(':') -> "[$host]"
+            else -> host
+        }
+        return "ws://$bracketedHost:${uri.port}"
     }
 
     private fun JsonElement?.strictString(): String? {

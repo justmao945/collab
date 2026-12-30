@@ -116,7 +116,7 @@ class LocalizationUiTest {
         }
         val viewModel = requireNotNull(ref.get())
         CollabTestSupport.waitFor("loaded paired node in zh-CN") {
-            !viewModel.uiState.value.loading && viewModel.uiState.value.pairedNode != null
+            !viewModel.uiState.value.loading && viewModel.uiState.value.pairedNodes.isNotEmpty()
         }
         composeRule.waitForIdle()
 
@@ -127,17 +127,17 @@ class LocalizationUiTest {
         composeRule.onNodeWithTag("settings_node").performScrollTo().performClick()
         waitForTag("settings_node_screen")
         composeRule.onNodeWithText("能力").assertIsDisplayed()
-        composeRule.onNodeWithTag("node_sync_state").assertIsDisplayed()
+        composeRule.onNodeWithTag("node_sync_state_${CollabTestSupport.TEST_NODE_ID}").assertIsDisplayed()
         assertTrue(
             "Sync now must be removed from Capabilities",
             composeRule.onAllNodesWithText("立即同步").fetchSemanticsNodes().isEmpty(),
         )
-        composeRule.onNodeWithTag("node_rescan_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("node_unpair_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("取消本机配对").assertIsDisplayed()
+        composeRule.onNodeWithTag("node_rescan_${CollabTestSupport.TEST_NODE_ID}").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("node_unpair_${CollabTestSupport.TEST_NODE_ID}").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("取消配对").assertIsDisplayed()
         composeRule.onAllNodesWithText("此应用只显示只读能力", substring = true)
             .fetchSemanticsNodes().isNotEmpty()
-        composeRule.onAllNodesWithText("只读状态", substring = true)
+        composeRule.onAllNodesWithText("上次同步", substring = true)
             .fetchSemanticsNodes().isNotEmpty()
         assertTrue(
             "Capabilities must not display child-agent catalog/count content",

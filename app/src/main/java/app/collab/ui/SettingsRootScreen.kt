@@ -24,6 +24,7 @@ import app.collab.CollabUiState
 import app.collab.CollabViewModel
 import app.collab.R
 import app.collab.model.WallpaperIds
+import app.collab.model.shortNodeId
 import app.collab.provider.ProviderCatalog
 
 @Composable
@@ -31,8 +32,8 @@ fun SettingsRootScreen(
     state: CollabUiState,
     viewModel: CollabViewModel,
 ) {
-    val paired = state.pairedNode
-    val agents = if (paired == null) emptyList() else state.agents
+    val pairedNodes = state.pairedNodes
+    val agents = if (pairedNodes.isEmpty()) emptyList() else state.agents
     val configuredProviders = ProviderCatalog.providers.count { state.providerKeyPresent[it.id] == true }
     val agentsSummary = stringResource(
         R.string.settings_agents_summary,
@@ -44,10 +45,13 @@ fun SettingsRootScreen(
         configuredProviders,
         ProviderCatalog.providers.size,
     )
-    val nodeSummary = if (paired == null) {
+    val nodeSummary = if (pairedNodes.isEmpty()) {
         stringResource(R.string.settings_node_unpaired_summary)
     } else {
-        stringResource(R.string.settings_node_paired_summary, paired.nodeName)
+        stringResource(
+            R.string.settings_node_paired_summary,
+            pairedNodes.joinToString(", ") { it.nodeName.ifBlank { shortNodeId(it.nodeId) } },
+        )
     }
     val wallpaperDisplayId = if (state.wallpaper == WallpaperIds.CUSTOM && !state.customWallpaperAvailable) {
         WallpaperIds.DEFAULT

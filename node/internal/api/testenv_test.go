@@ -33,13 +33,24 @@ type apiEnv struct {
 }
 
 func writeAPIConfig(t *testing.T, base, dataDir, project string, keys map[string]string, projects []config.ProjectConfig, listen string) config.NodeConfig {
+	return writeAPIConfigWithOmp(t, base, dataDir, project, keys, projects, listen, nil)
+}
+
+func writeAPIConfigWithOmp(t *testing.T, base, dataDir, project string, keys map[string]string, projects []config.ProjectConfig, listen string, omp *config.OmpConfig) config.NodeConfig {
 	t.Helper()
 	if keys == nil {
 		keys = map[string]string{"opencode-go": "fake-opencode-secret-key", "kimi-code": "fake-kimi-secret-key"}
 	}
+	if omp == nil {
+		fakePath := filepath.Join(base, "fake-omp")
+		if err := os.WriteFile(fakePath, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		omp = &config.OmpConfig{Path: fakePath}
+	}
 	cfg := config.NodeConfig{
 		Version: config.NodeConfigVersion, NodeID: idgen.UUID(), NodeName: "test node",
-		Listen: listen, Projects: projects, ProviderKeys: keys,
+		Listen: listen, Projects: projects, ProviderKeys: keys, Omp: omp,
 	}
 	if err := config.ValidateNodeConfig(&cfg, dataDir); err != nil {
 		t.Fatalf("validate test config: %v", err)
@@ -60,6 +71,14 @@ func newAPIEnvWithKeys(t *testing.T, keys map[string]string) *apiEnv {
 }
 
 func newAPIEnvWithStreamer(t *testing.T, keys map[string]string, streamer provider.Streamer) *apiEnv {
+	return newAPIEnvWithStreamerAndOmp(t, keys, streamer, nil)
+}
+
+func newAPIEnvWithOmp(t *testing.T, keys map[string]string, omp *config.OmpConfig) *apiEnv {
+	return newAPIEnvWithStreamerAndOmp(t, keys, fakeprovider.New(), omp)
+}
+
+func newAPIEnvWithStreamerAndOmp(t *testing.T, keys map[string]string, streamer provider.Streamer, omp *config.OmpConfig) *apiEnv {
 	t.Helper()
 	base := t.TempDir()
 	dataDir := filepath.Join(base, "data")
@@ -72,7 +91,7 @@ func newAPIEnvWithStreamer(t *testing.T, keys map[string]string, streamer provid
 	if err := os.WriteFile(filepath.Join(project, "src", "main.go"), []byte("package main\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := writeAPIConfig(t, base, dataDir, project, keys, []config.ProjectConfig{{ID: "demo", Root: project}}, "127.0.0.1:7443")
+	cfg := writeAPIConfigWithOmp(t, base, dataDir, project, keys, []config.ProjectConfig{{ID: "demo", Root: project}}, "127.0.0.1:7443", omp)
 	st, err := store.Open(dataDir)
 	if err != nil {
 		t.Fatal(err)

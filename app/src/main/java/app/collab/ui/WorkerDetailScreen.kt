@@ -71,9 +71,11 @@ fun WorkerDetailScreen(
     workerId: String,
     state: CollabUiState,
     viewModel: CollabViewModel,
+    nodeId: String? = null,
     onBottomBarHeightChanged: (Int) -> Unit = {},
 ) {
-    val worker = state.worker(workerId)
+    val worker = state.worker(workerId, nodeId)
+    val nodeLabel = state.nodeLabel(nodeId ?: state.workerNodeId(workerId))
     var steerInput by rememberSaveable(workerId) { mutableStateOf("") }
     var showAbortConfirm by rememberSaveable { mutableStateOf(false) }
     var overflowOpen by remember { mutableStateOf(false) }
@@ -155,7 +157,7 @@ fun WorkerDetailScreen(
         val sendSteer = {
             val message = steerInput.trim()
             if (message.isNotEmpty()) {
-                viewModel.steerWorker(workerId, message) { success ->
+                viewModel.steerWorker(workerId, message, nodeId) { success ->
                     if (success) steerInput = ""
                 }
             }
@@ -179,6 +181,14 @@ fun WorkerDetailScreen(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    if (!nodeLabel.isNullOrBlank()) {
+                        item(key = "node_badge") {
+                            NodeBadge(
+                                label = nodeLabel,
+                                modifier = Modifier.testTag("worker_detail_node_badge"),
+                            )
+                        }
+                    }
                     item(key = "hero") {
                         WorkerHeroCard(
                             worker = worker,
@@ -231,7 +241,7 @@ fun WorkerDetailScreen(
                             .fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        if (state.pairedNode == null) {
+                        if (state.pairedNodes.isEmpty()) {
                             BannerMessage(
                                 text = stringResource(R.string.worker_unpaired_hint),
                                 isError = false,
@@ -321,7 +331,7 @@ fun WorkerDetailScreen(
                 TextButton(
                     onClick = {
                         showAbortConfirm = false
-                        viewModel.abortWorker(workerId)
+                        viewModel.abortWorker(workerId, nodeId)
                     },
                     modifier = Modifier.testTag("worker_abort_confirm"),
                 ) {

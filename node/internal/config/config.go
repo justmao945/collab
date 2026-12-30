@@ -35,7 +35,8 @@ const (
 )
 
 var (
-	idPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	idPattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	regexpHost = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$`)
 )
 
 // ProjectConfig is one configured Workspace. Its display name is derived from
@@ -61,12 +62,16 @@ type NodeConfig struct {
 	Listen       string            `json:"listen"`
 	Projects     []ProjectConfig   `json:"projects"`
 	ProviderKeys map[string]string `json:"providerKeys"`
+	Omp          *OmpConfig        `json:"omp,omitempty"`
+	Relay        *RelayConfig      `json:"relay,omitempty"`
 }
 
 // Settings holds the immutable runtime values needed by the Worker runtime.
 type Settings struct {
 	Name   string
 	Limits LimitsConfig
+	Omp    *OmpConfig
+	Relay  *RelayConfig
 }
 
 // LimitsConfig is a fixed internal default set. It is not user-editable.
@@ -245,6 +250,12 @@ func ValidateNodeConfig(c *NodeConfig, dataDir string) error {
 		keys[id] = key
 	}
 	c.ProviderKeys = keys
+	if err := validateOmpConfig(c.Omp); err != nil {
+		return err
+	}
+	if err := validateRelayConfig(c.Relay); err != nil {
+		return err
+	}
 	return nil
 }
 

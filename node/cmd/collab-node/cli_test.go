@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"collab/node/internal/config"
 )
 
 func runCLI(t *testing.T, args ...string) (int, string, string) {
@@ -74,21 +76,35 @@ func TestQROfflineRequiresConfigAndWritesFreshLockedPairing(t *testing.T) {
 	if code != 0 || errOut != "" {
 		t.Fatalf("offline qr = code=%d out=%s err=%s", code, out, errOut)
 	}
-	for _, want := range []string{"Scan this QR with the Collab Android app on the same LAN.", "Pairing QR expires", "█"} {
+	for _, want := range []string{
+		"Scan this QR with the Collab Android app.", "Pairing QR expires", "Endpoints:",
+		"lan   ws://127.0.0.1:7443", "█",
+	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("qr output missing %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "Press Enter") {
-		t.Fatalf("qr output advertised refresh input:\n%s", out)
+	for _, forbidden := range []string{"Press Enter", "fake-opencode-key", "http://127.0.0.1:7443"} {
+		if strings.Contains(out, forbidden) {
+			t.Fatalf("qr output contains %q:\n%s", forbidden, out)
+		}
 	}
+	channelPath := filepath.Join(dataDir, "channel.json")
+	chInfo, err := os.Stat(channelPath)
+	if err != nil || chInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("channel.json stat=%v err=%v", chInfo, err)
+	}
+	channelBefore, _ := os.ReadFile(channelPath)
 	info, err := os.Stat(filepath.Join(dataDir, "pairing.json"))
 	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("pairing.json stat=%v err=%v", info, err)
 	}
 	rawBefore, _ := os.ReadFile(filepath.Join(dataDir, "pairing.json"))
-	if strings.Contains(string(rawBefore), "code\":\"") && strings.Contains(string(rawBefore), "used\":false") == false {
+	if strings.Contains(string(rawBefore), "used\":false") == false {
 		t.Fatalf("unexpected pairing file: %s", rawBefore)
+	}
+	if strings.Contains(string(rawBefore), "\"code\"") {
+		t.Fatalf("pairing.json contains plaintext code: %s", rawBefore)
 	}
 	time.Sleep(5 * time.Millisecond)
 	code, out2, errOut := runCLI(t, "qr", "-dataDir", dataDir)
@@ -98,5 +114,45 @@ func TestQROfflineRequiresConfigAndWritesFreshLockedPairing(t *testing.T) {
 	rawAfter, _ := os.ReadFile(filepath.Join(dataDir, "pairing.json"))
 	if string(rawBefore) == string(rawAfter) {
 		t.Fatal("fresh qr did not rewrite pairing.json")
+	}
+	if raw, _ := os.ReadFile(channelPath); string(raw) != string(channelBefore) {
+		t.Fatal("qr rewrote channel.json")
+	}
+}
+
+func TestQRIncludesRelayEndpointAndFailsClosedOnMissingChannel(t *testing.T) {
+	base := t.TempDir()
+	project := writeTestProject(t, base)
+	dataDir := filepath.Join(base, "data-relay")
+	relaySecret := relaySecretB64()
+	writeTestConfigRelay(t, dataDir, project, "127.0.0.1:7443", nil, &config.RelayConfig{
+		URL: "ws://relay.example:7444", Secret: relaySecret,
+	})
+	code, out, errOut := runCLI(t, "qr", "-dataDir", dataDir)
+	if code != 0 || errOut != "" {
+		t.Fatalf("relay qr = code=%d out=%s err=%s", code, out, errOut)
+	}
+	for _, want := range []string{"Endpoints:", "lan   ws://127.0.0.1:7443", "relay ws://relay.example:7444"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("relay qr output missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, relaySecret) {
+		t.Fatalf("relay qr output leaked relay secret:\n%s", out)
+	}
+
+	// Missing channel.json with existing devices.json fails closed and asks
+	// the operator to delete pairing state to re-pair.
+	failDir := filepath.Join(base, "data-fail")
+	writeTestConfigFile(t, failDir, project, "127.0.0.1:7443", nil)
+	if err := os.WriteFile(filepath.Join(failDir, "devices.json"), []byte(`{"version":1,"nodeId":"x","devices":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut = runCLI(t, "qr", "-dataDir", failDir)
+	if code != 1 || out != "" || !strings.Contains(errOut, "delete devices.json and tasks") || !strings.Contains(errOut, "re-pair") {
+		t.Fatalf("missing channel qr = code=%d out=%q err=%q", code, out, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(failDir, "channel.json")); !os.IsNotExist(err) {
+		t.Fatalf("qr created channel.json despite devices.json: %v", err)
 	}
 }

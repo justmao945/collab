@@ -129,6 +129,43 @@ func (s *Store) ApplyWorkerSteersWithContext(workerID string) ([]model.WorkerSte
 	return applied, messages, nil
 }
 
+// ApplyOmpSteers marks all accepted pending steers applied in acceptance
+// order and appends their user messages to the persisted omp context.
+func (s *Store) ApplyOmpSteers(workerID string) ([]model.WorkerSteer, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.tasks[workerID]
+	if st == nil {
+		return nil, ErrNotFound
+	}
+	if st.rec.Status != "running" {
+		return nil, ErrNotRunning
+	}
+	now := nowUTC()
+	newSteers := append([]model.WorkerSteer{}, st.steers...)
+	applied := []model.WorkerSteer{}
+	messages := []model.ContextMessage{}
+	for i := range newSteers {
+		if newSteers[i].AppliedAt != "" {
+			continue
+		}
+		newSteers[i].AppliedAt = now
+		applied = append(applied, newSteers[i])
+		messages = append(messages, model.ContextMessage{Role: "user", Content: newSteers[i].Message})
+	}
+	if len(applied) == 0 {
+		return nil, nil
+	}
+	ops := []taskOp{{Op: "steers.put", Steers: &newSteers}}
+	if st.context != nil {
+		ops = append(ops, taskOp{Op: "context.messages_append", Messages: &messages})
+	}
+	if err := s.commitTaskOpsLocked(st, ops, false); err != nil {
+		return nil, err
+	}
+	return applied, nil
+}
+
 // ListWorkerSteers returns accepted steers in acceptance order.
 func (s *Store) ListWorkerSteers(workerID string) ([]model.WorkerSteer, error) {
 	s.mu.Lock()

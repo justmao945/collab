@@ -6,12 +6,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import app.collab.director.DirectorEngine
-import app.collab.model.NodeInfo
-import app.collab.model.PairedNode
-import app.collab.model.WallpaperIds
-import app.collab.net.NodeSyncController
+import app.collab.net.MultiNodeSyncController
 import app.collab.net.QrPayloadParser
-import app.collab.net.SyncStatus
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -78,6 +74,11 @@ class CollabViewModel(
                 _uiState.update { it.copy(pendingTaskCancel = request) }
             }
         }
+        viewModelScope.launch {
+            container.nodeSelectionConfirmation.pending.collect { request ->
+                _uiState.update { it.copy(pendingNodeSelection = request) }
+            }
+        }
     }
 
     private suspend fun openAndAttach() {
@@ -100,7 +101,9 @@ class CollabViewModel(
         }
         _uiState.update { it.copy(customWallpaperAvailable = container.hasCustomWallpaper()) }
         if (_uiState.value.route.isProviderRoute()) loadApiKeysForEditing()
-        (_uiState.value.route as? AppRoute.ChildAgentDetail)?.let { loadChildAgentDetail(it.agentId) }
+        (_uiState.value.route as? AppRoute.ChildAgentDetail)?.let {
+            loadChildAgentDetail(it.agentId, it.nodeId)
+        }
         maybeRefreshRoute(_uiState.value.route)
     }
 
@@ -116,7 +119,7 @@ class CollabViewModel(
         }
     }
 
-    private fun attachCollectors(director: DirectorEngine, sync: NodeSyncController) {
+    private fun attachCollectors(director: DirectorEngine, sync: MultiNodeSyncController) {
         val stores = container.stores ?: return
         collectorJobs.forEach { it.cancel() }
         collectorJobs.clear()
@@ -147,34 +150,46 @@ class CollabViewModel(
             }
         }
         launchCollector {
-            combine(
-                stores.workers.workers,
-                stores.cache.observeAgents(),
-                stores.cache.observeProjects(),
-            ) { workers, agents, projects -> Triple(workers, agents, projects) }
-                .collect { (workers, agents, projects) ->
-                    _uiState.update {
-                        it.copy(workers = workers, agents = agents, projects = projects)
-                    }
+            stores.workers.workers.collect { workers ->
+                _uiState.update {
+                    it.copy(workers = workers, workerNodeIds = stores.workers.workerNodeIds())
                 }
+            }
         }
         launchCollector {
             combine(
-                stores.cache.observePaired(),
-                sync.status,
-                sync.nodeInfo,
-                stores.cache.observeLegacyPairing(),
+                stores.cache.observePairedNodes(),
+                stores.cache.catalog.agentsByNode,
+                stores.cache.catalog.projectsByNode,
+            ) { paired, agentsByNode, projectsByNode ->
+                buildNodeItems(paired, agentsByNode, projectsByNode)
+            }.collect { (agents, projects) ->
+                _uiState.update { it.copy(agents = agents, projects = projects) }
+            }
+        }
+        launchCollector {
+            combine(
+                stores.cache.observePairedNodes(),
+                sync.statuses,
+                sync.nodeInfos,
                 stores.settings.observePairingResetNotice(),
-            ) { paired, status, info, legacy, reset ->
-                NodeCollectorState(paired, status, info, legacy || reset)
+            ) { pairedNodes, statuses, infos, reset ->
+                NodeCollectorSnapshot(pairedNodes, statuses, infos, reset)
             }.collect { node ->
                 _uiState.update { current ->
-                    val sync = mergeUiSyncStatus(current.pairedNode, current.syncStatus, node.paired, node.status)
+                    val ids = node.pairedNodes.map { it.nodeId }.toSet()
                     current.copy(
-                        pairedNode = node.paired, syncStatus = sync,
-                        nodeInfo = node.info, pairingResetRequired = node.resetRequired,
+                        pairedNodes = node.pairedNodes,
+                        syncStatusByNode = mergeNodeStatuses(current, node.pairedNodes, node.statuses),
+                        nodeInfoByNode = node.infos.filterKeys { it in ids },
+                        pairingResetRequired = node.resetRequired,
                     )
                 }
+            }
+        }
+        launchCollector {
+            container.nodeRoutes.collect { routes ->
+                _uiState.update { it.copy(nodeRoutes = routes) }
             }
         }
         launchCollector {
@@ -199,13 +214,6 @@ class CollabViewModel(
             }
         }
     }
-
-    private data class NodeCollectorState(
-        val paired: PairedNode?,
-        val status: SyncStatus,
-        val info: NodeInfo?,
-        val resetRequired: Boolean,
-    )
 
     fun onDraftChange(value: String) {
         _uiState.update { it.copy(draft = value) }
@@ -244,6 +252,14 @@ class CollabViewModel(
 
     fun declineTaskCancel(requestId: String) {
         container.taskCancelConfirmation.decline(requestId)
+    }
+
+    fun selectNodeForTask(requestId: String, nodeId: String) {
+        container.nodeSelectionConfirmation.select(requestId, nodeId)
+    }
+
+    fun dismissNodeSelection(requestId: String) {
+        container.nodeSelectionConfirmation.dismiss(requestId)
     }
 
     fun navigate(route: AppRoute) {
@@ -308,11 +324,11 @@ class CollabViewModel(
         if (route is AppRoute.ProviderDetail && _uiState.value.providerKeysLoadedReady) {
             loadProviderUsage(route.providerId)
         }
-        if (route is AppRoute.ChildAgentDetail) loadChildAgentDetail(route.agentId)
+        if (route is AppRoute.ChildAgentDetail) loadChildAgentDetail(route.agentId, route.nodeId)
         maybeRefreshRoute(route)
     }
 
-    fun loadChildAgentDetail(agentId: String) {
+    fun loadChildAgentDetail(agentId: String, nodeId: String? = null) {
         childAgentDetailJob?.cancel()
         _uiState.update {
             it.copy(
@@ -322,8 +338,8 @@ class CollabViewModel(
             )
         }
         childAgentDetailJob = viewModelScope.launch {
-            val result = container.fetchAgentDetail(agentId)
-            if (_uiState.value.route != AppRoute.ChildAgentDetail(agentId)) return@launch
+            val result = container.fetchAgentDetail(agentId, nodeId)
+            if (_uiState.value.route != AppRoute.ChildAgentDetail(agentId, nodeId)) return@launch
             val detail = result.getOrNull()
             if (detail != null) {
                 _uiState.update {
@@ -357,7 +373,7 @@ class CollabViewModel(
     private fun maybeRefreshRoute(route: AppRoute) {
         val sync = container.sync ?: return
         sync.watchWorker((route as? AppRoute.WorkerDetail)?.workerId)
-        if (_uiState.value.pairedNode == null) return
+        if (_uiState.value.pairedNodes.isEmpty()) return
         if (route == AppRoute.Node || route == AppRoute.Agents || route == AppRoute.ChildAgents ||
             route is AppRoute.WorkerDetail
         ) {
@@ -407,16 +423,25 @@ class CollabViewModel(
 
     fun unpair() = nodeActions.unpair()
 
+    fun unpairNode(nodeId: String) = nodeActions.unpair(nodeId)
+
     fun syncNow() = nodeActions.syncNow()
 
     fun onSteerDraftChanged(workerId: String, draft: String) =
         nodeActions.onSteerDraftChanged(workerId, draft)
 
-    fun steerWorker(workerId: String, message: String, onResult: (Boolean) -> Unit = {}) =
-        nodeActions.steerWorker(workerId, message, onResult)
+    fun steerWorker(
+        workerId: String,
+        message: String,
+        nodeId: String? = null,
+        onResult: (Boolean) -> Unit = {},
+    ) = nodeActions.steerWorker(workerId, message, nodeId, onResult)
 
-    fun abortWorker(workerId: String, onResult: (Boolean) -> Unit = {}) =
-        nodeActions.abortWorker(workerId, onResult)
+    fun abortWorker(
+        workerId: String,
+        nodeId: String? = null,
+        onResult: (Boolean) -> Unit = {},
+    ) = nodeActions.abortWorker(workerId, nodeId, onResult)
 
     fun resetLocalData() {
         viewModelScope.launch {
@@ -435,31 +460,7 @@ class CollabViewModel(
             }
             val opened = container.resetLocalData()
             if (opened) {
-                _uiState.update {
-                    it.copy(
-                        loading = false,
-                        databaseFailure = null,
-                        timeline = emptyList(),
-                        todo = emptyList(),
-                        workers = emptyList(),
-                        agents = emptyList(),
-                        projects = emptyList(),
-                        pairedNode = null,
-                        nodeInfo = null,
-                        syncStatus = SyncStatus(),
-                        lastPromptTokens = null,
-                        childAgentDetail = null,
-                        childAgentDetailLoading = false,
-                        childAgentDetailError = null,
-                        wallpaper = WallpaperIds.DEFAULT,
-                        customWallpaperAvailable = container.hasCustomWallpaper(),
-                        wallpaperImporting = false,
-                        pairingOrigin = null,
-                        pairingResetRequired = false,
-                        pendingTaskCancel = null,
-                        draft = "",
-                    )
-                }
+                _uiState.update { it.clearedAfterReset(container.hasCustomWallpaper()) }
                 savedStateHandle[KEY_DRAFT] = ""
                 savedStateHandle.keys()
                     .filter { it.startsWith("pending_steer:") || it.startsWith("pending_abort:") }

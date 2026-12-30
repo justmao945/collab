@@ -19,6 +19,7 @@ import app.collab.CollabUiState
 import app.collab.CollabViewModel
 import app.collab.R
 import app.collab.UiLogic
+import app.collab.model.shortNodeId
 import app.collab.provider.ProviderCatalog
 
 /** Agents hub: local Chat settings plus the read-only built-in child agent list. */
@@ -27,23 +28,23 @@ fun AgentsSettingsScreen(
     state: CollabUiState,
     viewModel: CollabViewModel,
 ) {
-    val paired = state.pairedNode
-    val agents = if (paired == null) emptyList() else UiLogic.visibleAgents(state.agents)
+    val pairedNodes = state.pairedNodes
+    val agents = if (pairedNodes.isEmpty()) emptyList() else UiLogic.visibleNodeAgents(state.agents)
     val settings = state.agentSettings
     val model = settings.model
     val provider = ProviderCatalog.require(model.providerId)
     val directorReady = state.providerKeyPresent[provider.id] == true
     val childLine = when {
-        paired == null -> stringResource(R.string.agent_child_none)
+        pairedNodes.isEmpty() -> stringResource(R.string.agent_child_none)
         agents.isEmpty() -> stringResource(R.string.child_agents_empty)
         else -> stringResource(R.string.agent_child_count, agents.size)
     }
-    val childMeta = if (paired == null) {
+    val childMeta = if (pairedNodes.isEmpty()) {
         stringResource(R.string.settings_node_unpaired_summary)
     } else {
         stringResource(
             R.string.child_agents_synced_from,
-            paired.nodeName.ifBlank { paired.origin },
+            pairedNodes.joinToString(", ") { it.nodeName.ifBlank { shortNodeId(it.nodeId) } },
         )
     }
     Column(
@@ -88,7 +89,7 @@ fun AgentsSettingsScreen(
                 iconColor = workerStatusColor("idle"),
                 modelLine = childLine,
                 meta = childMeta,
-                ready = paired != null,
+                ready = pairedNodes.isNotEmpty(),
                 readyLabel = stringResource(R.string.node_paired),
                 notReadyLabel = stringResource(R.string.node_not_paired),
                 onClick = { viewModel.navigate(AppRoute.ChildAgents) },

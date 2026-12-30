@@ -165,6 +165,7 @@ internal fun PlanStateMark(done: Boolean, modifier: Modifier = Modifier) {
 internal fun WorkerCard(
     worker: WorkerSummary,
     onOpen: () -> Unit,
+    nodeLabel: String? = null,
 ) {
     val statusColor = workerStatusColor(worker.status)
     val running = worker.status == "running"
@@ -203,22 +204,33 @@ internal fun WorkerCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 WorkerGlyph(status = worker.status, size = 48.dp)
-                Row(
+                Column(
                     modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    WorkerStatusPill(status = worker.status)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        WorkerStatusPill(status = worker.status)
+                    }
+                    if (!nodeLabel.isNullOrBlank()) {
+                        NodeBadge(
+                            label = nodeLabel,
+                            modifier = Modifier.testTag("worker_card_node_${worker.id}"),
+                        )
+                    }
                 }
                 Icon(
                     painter = painterResource(R.drawable.ic_chevron_right),

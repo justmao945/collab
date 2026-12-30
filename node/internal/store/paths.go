@@ -203,7 +203,7 @@ func cleanDataDirTemps(dataDir string) {
 	}
 	for _, e := range entries {
 		name := e.Name()
-		if !strings.HasPrefix(name, ".config.tmp-") && !strings.HasPrefix(name, ".tmp-devices.json-") {
+		if !strings.HasPrefix(name, ".config.tmp-") && !strings.HasPrefix(name, ".tmp-devices.json-") && !strings.HasPrefix(name, ".tmp-channel.json-") {
 			continue
 		}
 		if e.IsDir() || e.Type()&os.ModeSymlink != 0 {

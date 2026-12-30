@@ -15,6 +15,7 @@ import app.collab.db.TimelineMessageEntity
 import app.collab.model.NodeAgent
 import app.collab.model.NodeAgentDetail
 import app.collab.model.NodeAgentTool
+import app.collab.model.NodeEndpoint
 import app.collab.model.NodeInfo
 import app.collab.model.ProjectInfo
 import app.collab.model.WorkerSummary
@@ -96,18 +97,17 @@ class NodeConfigUiTest {
         val viewModel = launch()
         CollabTestSupport.waitFor("sync loaded node info and caches") {
             val state = viewModel.uiState.value
-            state.nodeInfo != null && state.projects.isNotEmpty() && state.agents.isNotEmpty() &&
+            state.nodeInfoByNode[CollabTestSupport.TEST_NODE_ID] != null &&
+                state.projects.isNotEmpty() && state.agents.isNotEmpty() &&
                 state.workers.isNotEmpty()
         }
         runOnMain { viewModel.navigate(AppRoute.Node) }
         waitForTag("settings_node_screen")
         waitForText("Capabilities")
-        waitForText("Node: Test Node")
-        waitForText("Node ID: ${CollabTestSupport.TEST_NODE_ID}")
-        waitForText("Origin: ${CollabTestSupport.TEST_ORIGIN}")
-        waitForText("Device: ${CollabTestSupport.TEST_DEVICE_ID}")
-        waitForText("Version: 0.2.0")
-        waitForText("Read-only status · 1 projects")
+        waitForText("Test Node")
+        waitForText("ID: ${CollabTestSupport.TEST_NODE_ID.take(8)}")
+        waitForText("Endpoints: lan: ${CollabTestSupport.TEST_ENDPOINT.url}")
+        waitForTag("node_path_${CollabTestSupport.TEST_NODE_ID}")
         assertTrue(
             "Sync now must not exist in Capabilities",
             composeRule.onAllNodesWithTag("node_sync_button").fetchSemanticsNodes().isEmpty(),
@@ -121,8 +121,8 @@ class NodeConfigUiTest {
                 composeRule.onAllNodesWithText("Task").fetchSemanticsNodes().isEmpty() &&
                 composeRule.onAllNodesWithText("child agents", substring = true).fetchSemanticsNodes().isEmpty(),
         )
-        composeRule.onNodeWithTag("node_rescan_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("node_unpair_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("node_rescan_${CollabTestSupport.TEST_NODE_ID}").assertIsDisplayed()
+        composeRule.onNodeWithTag("node_unpair_${CollabTestSupport.TEST_NODE_ID}").performScrollTo().assertIsDisplayed()
 
         assertTrue(
             "Node configuration editors and subpages are removed",
@@ -139,16 +139,16 @@ class NodeConfigUiTest {
 
         // Unpair is local-only: no network mutation, remote caches cleared, local chat preserved.
         val callsBeforeUnpair = gateway.calls.size
-        composeRule.onNodeWithTag("node_unpair_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("node_unpair_${CollabTestSupport.TEST_NODE_ID}").performScrollTo().performClick()
         waitForTag("node_unpair_confirm")
         composeRule.onNodeWithTag("node_unpair_confirm").performClick()
         CollabTestSupport.waitFor("local unpair completed") {
-            viewModel.uiState.value.pairedNode == null && viewModel.uiState.value.workers.isEmpty()
+            viewModel.uiState.value.pairedNodes.isEmpty() && viewModel.uiState.value.workers.isEmpty()
         }
         composeRule.waitForIdle()
-        assertNull(runBlocking { app.container.stores!!.cache.getPaired() })
-        assertTrue(runBlocking { app.container.stores!!.cache.getProjects().isEmpty() })
-        assertTrue(runBlocking { app.container.stores!!.cache.getAgents().isEmpty() })
+        assertTrue(runBlocking { app.container.stores!!.cache.listPaired().isEmpty() })
+        assertTrue(runBlocking { app.container.stores!!.cache.catalog.projectsByNode.value.isEmpty() })
+        assertTrue(runBlocking { app.container.stores!!.cache.catalog.agentsByNode.value.isEmpty() })
         assertTrue(runBlocking { app.container.stores!!.workers.snapshot().isEmpty() })
         assertTrue(
             "unpair must not call any Node network operation",
@@ -161,11 +161,11 @@ class NodeConfigUiTest {
         assertNotNull(runBlocking { app.container.stores!!.database.timelineDao().getById("keep-local-chat") })
         waitForText("Not paired")
         composeRule.onNodeWithTag("node_pair_button").assertIsDisplayed()
-        composeRule.onNodeWithText("Add child agent").assertIsDisplayed()
+        composeRule.onNodeWithText("Add Agent Node").assertIsDisplayed()
     }
 
     @Test
-    fun unpairedCapabilitiesOffersAddChildAgentFlowOnly() {
+    fun unpairedCapabilitiesOffersAddNodeFlowOnly() {
         val gateway = configuredGateway()
         assertTrue(runBlocking { app.container.resetForTests(gateway, FakeUiKimiGateway()) })
         val viewModel = launch()
@@ -174,15 +174,15 @@ class NodeConfigUiTest {
         waitForText("Capabilities")
         waitForText("Not paired")
         composeRule.onNodeWithTag("node_pair_button").assertIsDisplayed()
-        composeRule.onNodeWithText("Add child agent").assertIsDisplayed()
+        composeRule.onNodeWithText("Add Agent Node").assertIsDisplayed()
         assertTrue(
             "Paired-only actions must stay hidden while unpaired",
-            composeRule.onAllNodesWithTag("node_rescan_button").fetchSemanticsNodes().isEmpty() &&
-                composeRule.onAllNodesWithTag("node_unpair_button").fetchSemanticsNodes().isEmpty() &&
+            composeRule.onAllNodesWithTag("node_rescan_${CollabTestSupport.TEST_NODE_ID}").fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithTag("node_unpair_${CollabTestSupport.TEST_NODE_ID}").fetchSemanticsNodes().isEmpty() &&
                 composeRule.onAllNodesWithTag("node_sync_button").fetchSemanticsNodes().isEmpty(),
         )
         assertTrue(
-            "The Add child agent pairing action must not render a child-agent catalog or count",
+            "The Add Agent Node pairing action must not render a child-agent catalog or count",
             listOf("child_agent_row_task", "capabilities_agents_empty").all { tag ->
                 composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty()
             } &&
@@ -197,7 +197,7 @@ class NodeConfigUiTest {
             ).all { tag -> composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty() },
         )
         composeRule.onNodeWithTag("node_pair_button").performClick()
-        CollabTestSupport.waitFor("Add child agent starts QR pairing") {
+        CollabTestSupport.waitFor("Add Agent Node starts QR pairing") {
             viewModel.uiState.value.route == AppRoute.PairScanner
         }
         waitForTag("pair_scanner_screen")
@@ -217,13 +217,13 @@ class NodeConfigUiTest {
             composeRule.onAllNodesWithTag("child_agent_row_task").fetchSemanticsNodes().isEmpty(),
         )
         // Generic saved-origin handling still restores an already-open detail to Node.
-        runOnMain { viewModel.navigate(AppRoute.ChildAgentDetail("task")) }
+        runOnMain { viewModel.navigate(AppRoute.ChildAgentDetail("task", CollabTestSupport.TEST_NODE_ID)) }
         waitForTag("settings_child_agent_detail_screen")
 
         // Opening another detail from detail must preserve the original Capabilities origin.
-        runOnMain { viewModel.navigate(AppRoute.ChildAgentDetail("second")) }
+        runOnMain { viewModel.navigate(AppRoute.ChildAgentDetail("second", CollabTestSupport.TEST_NODE_ID)) }
         CollabTestSupport.waitFor("second detail route active") {
-            viewModel.uiState.value.route == AppRoute.ChildAgentDetail("second")
+            viewModel.uiState.value.route == AppRoute.ChildAgentDetail("second", CollabTestSupport.TEST_NODE_ID)
         }
         runOnMain { viewModel.back() }
         CollabTestSupport.waitFor("detail back returns to Capabilities") {
@@ -233,11 +233,11 @@ class NodeConfigUiTest {
 
         runOnMain { viewModel.navigate(AppRoute.ChildAgents) }
         waitForTag("settings_child_agents_screen")
-        runOnMain { viewModel.navigate(AppRoute.ChildAgentDetail("task")) }
+        runOnMain { viewModel.navigate(AppRoute.ChildAgentDetail("task", CollabTestSupport.TEST_NODE_ID)) }
         waitForTag("settings_child_agent_detail_screen")
-        runOnMain { viewModel.navigate(AppRoute.ChildAgentDetail("second")) }
+        runOnMain { viewModel.navigate(AppRoute.ChildAgentDetail("second", CollabTestSupport.TEST_NODE_ID)) }
         CollabTestSupport.waitFor("second detail route active from child list") {
-            viewModel.uiState.value.route == AppRoute.ChildAgentDetail("second")
+            viewModel.uiState.value.route == AppRoute.ChildAgentDetail("second", CollabTestSupport.TEST_NODE_ID)
         }
         runOnMain { viewModel.back() }
         CollabTestSupport.waitFor("detail back returns to child agents list") {
@@ -253,8 +253,7 @@ class NodeConfigUiTest {
         runBlocking {
             val stores = app.container.stores!!
             stores.cache.savePaired(CollabTestSupport.pairedNode())
-            stores.cache.replaceProjects(listOf(project))
-            stores.cache.replaceAgents(listOf(agent))
+            stores.cache.catalog.replace(CollabTestSupport.TEST_NODE_ID, listOf(project), listOf(agent))
             stores.database.timelineDao().upsert(
                 TimelineMessageEntity(
                     id = "keep-rescan-chat",
@@ -267,7 +266,8 @@ class NodeConfigUiTest {
         }
         val viewModel = launch()
         CollabTestSupport.waitFor("initial sync loaded") {
-            viewModel.uiState.value.nodeInfo != null && viewModel.uiState.value.agents.isNotEmpty()
+            viewModel.uiState.value.nodeInfoByNode[CollabTestSupport.TEST_NODE_ID] != null &&
+                viewModel.uiState.value.agents.isNotEmpty()
         }
         gateway.nodeInfo = NodeInfo(
             nodeId = CollabTestSupport.TEST_NODE_ID,
@@ -275,16 +275,21 @@ class NodeConfigUiTest {
             version = "0.2.1",
             startedAt = "2026-01-02T00:00:00Z",
         )
-        val newOrigin = "http://10.0.2.3:7443"
-        val qr = """{"v":1,"nodeId":"${CollabTestSupport.TEST_NODE_ID}","origin":"$newOrigin",""" +
-            """"code":"fresh-one-time","name":"Renamed Node"}"""
+        val newEndpoint = NodeEndpoint(NodeEndpoint.TYPE_LAN, "ws://10.0.2.3:7443")
+        val qr = CollabTestSupport.qrPayload(
+            nodeId = CollabTestSupport.TEST_NODE_ID,
+            name = "Renamed Node",
+            code = "fresh-one-time",
+            endpoints = listOf(newEndpoint),
+        )
         runOnMain { viewModel.pairWithQr(qr) }
-        CollabTestSupport.waitFor("same-node origin update applied") {
+        CollabTestSupport.waitFor("same-node endpoint update applied") {
             val state = viewModel.uiState.value
-            !state.pairing && state.pairedNode?.origin == newOrigin &&
-                state.pairedNode?.nodeName == "Renamed Node" && state.pairingError == null
+            val node = state.pairedNodes.firstOrNull { it.nodeId == CollabTestSupport.TEST_NODE_ID }
+            !state.pairing && node?.endpoints?.contains(newEndpoint) == true &&
+                node.nodeName == "Renamed Node" && state.pairingError == null
         }
-        val paired = viewModel.uiState.value.pairedNode!!
+        val paired = viewModel.uiState.value.pairedNodes.first { it.nodeId == CollabTestSupport.TEST_NODE_ID }
         assertEquals(CollabTestSupport.TEST_DEVICE_ID, paired.deviceId)
         assertEquals(CollabTestSupport.TEST_TOKEN, paired.token)
         assertTrue(
@@ -297,7 +302,9 @@ class NodeConfigUiTest {
         )
         assertTrue(
             "same nodeId+deviceId keeps read-only caches",
-            runBlocking { app.container.stores!!.cache.getProjects().isNotEmpty() },
+            runBlocking {
+                app.container.stores!!.cache.catalog.projects(CollabTestSupport.TEST_NODE_ID).isNotEmpty()
+            },
         )
         assertNotNull(runBlocking { app.container.stores!!.database.timelineDao().getById("keep-rescan-chat") })
     }
@@ -307,12 +314,12 @@ class NodeConfigUiTest {
         val gateway = configuredGateway()
         assertTrue(runBlocking { app.container.resetForTests(gateway, FakeUiKimiGateway()) })
         val viewModel = launch()
-        val legacyQr = """{"v":1,"origin":"${CollabTestSupport.TEST_ORIGIN}","code":"old","name":"Test Node"}"""
+        val legacyQr = """{"v":1,"nodeId":"${CollabTestSupport.TEST_NODE_ID}","origin":"http://10.0.2.2:7443","code":"old","name":"Test Node"}"""
         runOnMain { viewModel.pairWithQr(legacyQr) }
         CollabTestSupport.waitFor("legacy QR rejected") {
             viewModel.uiState.value.pairingError != null && !viewModel.uiState.value.pairing
         }
-        assertNull(viewModel.uiState.value.pairedNode)
+        assertTrue(viewModel.uiState.value.pairedNodes.isEmpty())
         assertTrue(gateway.calls.isEmpty())
         assertTrue(
             "invalid QR is rejected before network",
@@ -320,18 +327,20 @@ class NodeConfigUiTest {
                 .fetchSemanticsNodes().isEmpty(),
         )
 
-        val qr = """{"v":1,"nodeId":"${CollabTestSupport.TEST_NODE_ID}","origin":"${CollabTestSupport.TEST_ORIGIN}",""" +
-            """"code":"fresh-one-time","name":"Test Node"}"""
+        val qr = CollabTestSupport.qrPayload()
         runOnMain { viewModel.pairWithQr(qr) }
         CollabTestSupport.waitFor("pairing completed") {
-            viewModel.uiState.value.pairedNode != null && !viewModel.uiState.value.pairing
+            viewModel.uiState.value.pairedNodes.isNotEmpty() && !viewModel.uiState.value.pairing
         }
-        assertEquals(CollabTestSupport.TEST_NODE_ID, viewModel.uiState.value.pairedNode?.nodeId)
-        assertEquals(CollabTestSupport.TEST_DEVICE_ID, viewModel.uiState.value.pairedNode?.deviceId)
+        val paired = viewModel.uiState.value.pairedNodes.first()
+        assertEquals(CollabTestSupport.TEST_NODE_ID, paired.nodeId)
+        assertEquals(CollabTestSupport.TEST_DEVICE_ID, paired.deviceId)
         assertTrue(gateway.calls.any { it.startsWith("pair:${CollabTestSupport.TEST_NODE_ID}:") })
         assertEquals(
             CollabTestSupport.TEST_NODE_ID,
-            runBlocking { app.container.stores!!.cache.getPaired()?.nodeId },
+            runBlocking {
+                app.container.stores!!.cache.getPaired(CollabTestSupport.TEST_NODE_ID)?.nodeId
+            },
         )
     }
 
