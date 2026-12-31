@@ -125,6 +125,7 @@ func (s *Store) Config() config.NodeConfig {
 		relay := *s.cfg.Relay
 		out.Relay = &relay
 	}
+	out.MCP = config.CopyMCPConfig(s.cfg.MCP)
 	return out
 }
 

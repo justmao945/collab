@@ -25,6 +25,7 @@ type workerSetup struct {
 	spec     provider.Spec
 	registry *tools.Registry
 	toolDefs []provider.Tool
+	mcpTools map[string]mcpBinding
 }
 
 func (s *workerSetup) Close() {
@@ -108,12 +109,30 @@ func (a *workerRuntime) runFresh() error {
 	if err != nil {
 		return err
 	}
+	skillSnaps, skillCatalog, err := discoverWorkerSkills(setup.root, a.sup.st.CanonicalDataDir())
+	if err != nil {
+		return err
+	}
+	systemContext := projectInstructions
+	if skillCatalog != "" {
+		if systemContext != "" {
+			systemContext += "\n\n"
+		}
+		systemContext += skillCatalog
+	}
+	mcpSnapshot, err := a.prepareWorkerMCP(a.ctx, setup, false, nil)
+	if err != nil {
+		return err
+	}
+	applyWorkerSkills(setup, skillSnaps)
 	a.mu.Lock()
 	if a.finalized || a.aborting || a.shuttingDown || a.rec.Status != "queued" {
 		a.mu.Unlock()
 		return errStopped
 	}
-	initial := initialWorkerMessages(a.rec.ProfilePrompt, a.rec.Brief, projectInstructions)
+	a.rec.Skills = skillSnaps
+	a.rec.MCP = mcpSnapshot
+	initial := initialWorkerMessages(a.rec.ProfilePrompt, a.rec.Brief, systemContext)
 	a.rec.CurrentActivity = "Thinking"
 	a.rec.Turn = 1
 	a.rec.Error = ""
@@ -164,6 +183,13 @@ func (a *workerRuntime) runResume() error {
 	if err := store.ValidateWorkerContext(rec, wc); err != nil {
 		return interrupted(model.WorkerContextInconsistentError)
 	}
+	if _, err := a.prepareWorkerMCP(a.ctx, setup, true, rec.MCP); err != nil {
+		if errors.Is(err, errMCPChanged) {
+			return interrupted(err.Error())
+		}
+		return err
+	}
+	applyWorkerSkills(setup, rec.Skills)
 	if _, err := a.setActivity("Resuming"); err != nil {
 		return err
 	}
@@ -196,10 +222,27 @@ func (a *workerRuntime) setupRuntime() (*workerSetup, error) {
 	}
 	a.mu.Unlock()
 	settings := a.sup.settings()
-	registry, err := tools.New(root, toolLimitsFromConfig(settings.Limits))
+	webCfg := settings.Web
+	if webCfg == nil {
+		webCfg = a.sup.st.Config().Web
+	}
+	var webOpts *tools.WebOptions
+	if webCfg != nil {
+		webOpts = &tools.WebOptions{FetchEnabled: webCfg.FetchEnabled()}
+		if webCfg.Search != nil {
+			webOpts.SearchProvider = webCfg.Search.Provider
+			webOpts.SearchAPIKey = webCfg.Search.ResolveAPIKey()
+			webOpts.SearchEndpoint = webCfg.Search.Endpoint
+		}
+	}
+	registry, err := tools.NewWithOptions(root, toolLimitsFromConfig(settings.Limits), tools.Options{
+		Vision: spec.Vision,
+		Web:    webOpts,
+	})
 	if err != nil {
 		return nil, err
 	}
+	registry.SetObserver(a.handleToolEvent)
 	if a.sup.testRegistryHook != nil {
 		a.sup.testRegistryHook(registry)
 	}
@@ -207,7 +250,7 @@ func (a *workerRuntime) setupRuntime() (*workerSetup, error) {
 		root:     root,
 		spec:     spec,
 		registry: registry,
-		toolDefs: tools.Definitions(),
+		toolDefs: registry.Definitions(),
 	}, nil
 }
 
@@ -220,7 +263,7 @@ func (a *workerRuntime) drive(setup *workerSetup, mc *modelContext, wc model.Wor
 			if a.testCrash("before_provider_request") {
 				return errSimulatedCrash
 			}
-			result, err := a.requestRound(setup.spec, mc, setup.toolDefs)
+			result, err := a.requestRound(setup, mc)
 			if err != nil {
 				return err
 			}

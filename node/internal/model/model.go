@@ -2,9 +2,12 @@ package model
 
 import (
 	"encoding/json"
+	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	"collab/node/internal/provider"
 	"collab/node/internal/redact"
 )
 
@@ -19,14 +22,47 @@ type ProjectDetail struct {
 // WorkerUsageState is the node-only measured accumulator behind the public
 // summary usage metrics.
 type WorkerUsageState struct {
-	Input          int   `json:"input"`
-	Output         int   `json:"output"`
-	Cache          int   `json:"cache"`
-	UsageRounds    int   `json:"usageRounds"`
-	ReportedRounds int   `json:"reportedRounds"`
-	Context        int   `json:"context,omitempty"`
-	MeasuredTokens int   `json:"measuredTokens,omitempty"`
-	GenerationMs   int64 `json:"generationMs,omitempty"`
+	Input          int     `json:"input"`
+	Output         int     `json:"output"`
+	Cache          int     `json:"cache"`
+	UsageRounds    int     `json:"usageRounds"`
+	ReportedRounds int     `json:"reportedRounds"`
+	Context        int     `json:"context,omitempty"`
+	MeasuredTokens int     `json:"measuredTokens,omitempty"`
+	GenerationMs   int64   `json:"generationMs,omitempty"`
+	Retries        int     `json:"retries,omitempty"`
+	FailureClass   string  `json:"failureClass,omitempty"`
+	ImagesDropped  bool    `json:"imagesDropped,omitempty"`
+	ToolLatencyMs  []int64 `json:"toolLatencyMs,omitempty"`
+}
+
+// MaxToolLatencySamples bounds retained per-Worker tool latency samples used
+// for the public p50/max stats.
+const MaxToolLatencySamples = 256
+
+// RecordToolLatency appends one measured tool latency sample, keeping the most
+// recent bounded window.
+func (s *WorkerUsageState) RecordToolLatency(ms int64) {
+	if ms < 0 {
+		ms = 0
+	}
+	s.ToolLatencyMs = append(s.ToolLatencyMs, ms)
+	if len(s.ToolLatencyMs) > MaxToolLatencySamples {
+		s.ToolLatencyMs = append([]int64{}, s.ToolLatencyMs[len(s.ToolLatencyMs)-MaxToolLatencySamples:]...)
+	}
+}
+
+// ToolLatencySummary returns p50 and max in milliseconds for the retained
+// samples, or zero values when none were recorded.
+func (s WorkerUsageState) ToolLatencySummary() (p50, max int64) {
+	if len(s.ToolLatencyMs) == 0 {
+		return 0, 0
+	}
+	sorted := append([]int64(nil), s.ToolLatencyMs...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
+	max = sorted[len(sorted)-1]
+	p50 = sorted[(len(sorted)-1)*50/100]
+	return p50, max
 }
 
 // RecordRound counts every successful provider round in UsageRounds. Token,
@@ -62,28 +98,37 @@ func (s *WorkerUsageState) RecordRound(promptTokens, completionTokens, cacheHitT
 // only WorkerSummary is public. Fields such as Brief/Result/paths/evidence stay
 // inside Node task files for recovery and desktop inspection.
 type Worker struct {
-	ID              string      `json:"id"`
-	ProjectID       string      `json:"projectId"`
-	ProfileID       string      `json:"profileId"`
-	ProfileRevision int         `json:"profileRevision"`
-	Name            string      `json:"name"`
-	ModelAlias      string      `json:"modelAlias"`
-	ModelName       string      `json:"modelName"`
-	Effort          string      `json:"effort"`
-	Brief           string      `json:"brief"`
-	Status          string      `json:"status"`
-	CurrentActivity string      `json:"currentActivity"`
-	Turn            int         `json:"turn"`
-	CreatedAt       string      `json:"createdAt"`
-	UpdatedAt       string      `json:"updatedAt"`
-	StartedAt       string      `json:"startedAt,omitempty"`
-	FinishedAt      string      `json:"finishedAt,omitempty"`
-	ContextWindow   int         `json:"contextWindow,omitempty"`
-	Usage           WorkerUsage `json:"usage"`
-	Result          string      `json:"result"`
-	Error           string      `json:"error"`
-	ChangedPaths    []string    `json:"changedPaths"`
-	TestEvidence    []string    `json:"testEvidence"`
+	ID              string       `json:"id"`
+	ProjectID       string       `json:"projectId"`
+	ProfileID       string       `json:"profileId"`
+	ProfileRevision int          `json:"profileRevision"`
+	Name            string       `json:"name"`
+	ModelAlias      string       `json:"modelAlias"`
+	ModelName       string       `json:"modelName"`
+	Effort          string       `json:"effort"`
+	Brief           string       `json:"brief"`
+	Status          string       `json:"status"`
+	CurrentActivity string       `json:"currentActivity"`
+	Turn            int          `json:"turn"`
+	CreatedAt       string       `json:"createdAt"`
+	UpdatedAt       string       `json:"updatedAt"`
+	StartedAt       string       `json:"startedAt,omitempty"`
+	FinishedAt      string       `json:"finishedAt,omitempty"`
+	ContextWindow   int          `json:"contextWindow,omitempty"`
+	Usage           WorkerUsage  `json:"usage"`
+	Result          string       `json:"result"`
+	Error           string       `json:"error"`
+	ChangedPaths    []string     `json:"changedPaths"`
+	TestEvidence    []string     `json:"testEvidence"`
+	Todos           []WorkerTodo `json:"todos,omitempty"`
+}
+
+// WorkerTodo is one item of a Worker's self-maintained plan written by the
+// todo_write tool. It is persisted on the Worker record and never exposed
+// verbatim except via bounded summary counts/current item.
+type WorkerTodo struct {
+	Content string `json:"content"`
+	Status  string `json:"status"`
 }
 
 // WorkerRecord is the node-only persisted record. Frozen names/root let
@@ -100,6 +145,25 @@ type WorkerRecord struct {
 	ModelID          string           `json:"modelId,omitempty"`
 	OmpResolvedModel bool             `json:"ompResolvedModel,omitempty"`
 	UsageState       WorkerUsageState `json:"usageState"`
+	Skills           []SkillSnapshot  `json:"skills,omitempty"`
+	MCP              *MCPSnapshot     `json:"mcp,omitempty"`
+}
+
+// SkillSnapshot is the internal frozen skill catalog entry persisted with a
+// native Worker. It is never exposed through public APIs.
+type SkillSnapshot struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Source      string `json:"source"`
+	Dir         string `json:"dir"`
+	SHA256      string `json:"sha256"`
+}
+
+// MCPSnapshot is the internal frozen MCP configuration/tool digest persisted
+// with a native Worker so resume can detect config or tool changes.
+type MCPSnapshot struct {
+	ConfigHash string `json:"configHash"`
+	ToolsHash  string `json:"toolsHash"`
 }
 
 func (r *WorkerRecord) SyncUsage() {
@@ -160,31 +224,51 @@ type WorkerSummaryCounts struct {
 	TestEvidence int `json:"testEvidence"`
 }
 
+// WorkerSummaryTodoCounts are real todo state counts.
+type WorkerSummaryTodoCounts struct {
+	Pending    int `json:"pending"`
+	InProgress int `json:"inProgress"`
+	Completed  int `json:"completed"`
+}
+
+// WorkerSummaryToolLatency is p50/max tool call latency in milliseconds.
+type WorkerSummaryToolLatency struct {
+	P50 int64 `json:"p50"`
+	Max int64 `json:"max"`
+}
+
 // WorkerSummary is the only public Worker DTO (list, detail, create, steer,
 // abort). It never includes prompt/result/brief/messages/tool output/paths or
 // evidence arrays.
 type WorkerSummary struct {
-	ID              string              `json:"id"`
-	Name            string              `json:"name"`
-	ProjectID       string              `json:"projectId"`
-	ProjectName     string              `json:"projectName"`
-	ProfileID       string              `json:"profileId"`
-	ProfileName     string              `json:"profileName"`
-	ProfileRevision int                 `json:"profileRevision"`
-	ModelAlias      string              `json:"modelAlias"`
-	ModelName       string              `json:"modelName"`
-	Effort          string              `json:"effort"`
-	Status          string              `json:"status"`
-	CreatedAt       string              `json:"createdAt"`
-	UpdatedAt       string              `json:"updatedAt"`
-	StartedAt       string              `json:"startedAt,omitempty"`
-	FinishedAt      string              `json:"finishedAt,omitempty"`
-	ElapsedMs       int64               `json:"elapsedMs"`
-	Turn            int                 `json:"turn"`
-	CurrentActivity string              `json:"currentActivity,omitempty"`
-	Error           string              `json:"error"`
-	Usage           WorkerSummaryUsage  `json:"usage"`
-	Counts          WorkerSummaryCounts `json:"counts"`
+	ID              string                   `json:"id"`
+	Name            string                   `json:"name"`
+	ProjectID       string                   `json:"projectId"`
+	ProjectName     string                   `json:"projectName"`
+	ProfileID       string                   `json:"profileId"`
+	ProfileName     string                   `json:"profileName"`
+	ProfileRevision int                      `json:"profileRevision"`
+	ModelAlias      string                   `json:"modelAlias"`
+	ModelName       string                   `json:"modelName"`
+	Effort          string                   `json:"effort"`
+	Status          string                   `json:"status"`
+	CreatedAt       string                   `json:"createdAt"`
+	UpdatedAt       string                   `json:"updatedAt"`
+	StartedAt       string                   `json:"startedAt,omitempty"`
+	FinishedAt      string                   `json:"finishedAt,omitempty"`
+	ElapsedMs       int64                    `json:"elapsedMs"`
+	Turn            int                      `json:"turn"`
+	CurrentActivity string                   `json:"currentActivity,omitempty"`
+	Error           string                   `json:"error"`
+	Usage           WorkerSummaryUsage       `json:"usage"`
+	Counts          WorkerSummaryCounts      `json:"counts"`
+	ToolLatencyMs   WorkerSummaryToolLatency `json:"toolLatencyMs"`
+	Retries         int                      `json:"retries"`
+	FailureClass    string                   `json:"failureClass"`
+	ImagesDropped   bool                     `json:"imagesDropped"`
+	CostUsd         float64                  `json:"costUsd"`
+	TodoCounts      WorkerSummaryTodoCounts  `json:"todoCounts"`
+	CurrentTodo     string                   `json:"currentTodo"`
 }
 
 func parseTime(v string) (time.Time, bool) {
@@ -210,6 +294,13 @@ func (r WorkerRecord) Summary(now time.Time) WorkerSummary {
 		Counts: WorkerSummaryCounts{ChangedFiles: len(r.ChangedPaths), TestEvidence: len(r.TestEvidence)},
 		Usage:  r.summaryUsage(),
 	}
+	p50, maxLatency := r.UsageState.ToolLatencySummary()
+	s.ToolLatencyMs = WorkerSummaryToolLatency{P50: p50, Max: maxLatency}
+	s.Retries = r.UsageState.Retries
+	s.FailureClass = r.UsageState.FailureClass
+	s.ImagesDropped = r.UsageState.ImagesDropped
+	s.CostUsd = provider.CostUSD(r.Provider, r.ModelID, r.UsageState.Input, r.UsageState.Output, r.UsageState.Cache)
+	s.TodoCounts, s.CurrentTodo = summarizeTodos(r.Todos)
 	if statusActive {
 		s.CurrentActivity = r.CurrentActivity
 	}
@@ -227,6 +318,39 @@ func (r WorkerRecord) Summary(now time.Time) WorkerSummary {
 		}
 	}
 	return s
+}
+
+// summarizeTodos returns real per-status counts and the current item (first
+// in-progress item, else first pending), bounded to 120 characters.
+func summarizeTodos(todos []WorkerTodo) (WorkerSummaryTodoCounts, string) {
+	var counts WorkerSummaryTodoCounts
+	current := ""
+	for _, item := range todos {
+		switch item.Status {
+		case "pending":
+			counts.Pending++
+			if current == "" {
+				current = item.Content
+			}
+		case "in_progress":
+			counts.InProgress++
+		case "completed":
+			counts.Completed++
+		}
+	}
+	// Prefer the first in-progress item over any pending item.
+	for _, item := range todos {
+		if item.Status == "in_progress" {
+			current = item.Content
+			break
+		}
+	}
+	current = strings.TrimSpace(current)
+	if utf8.RuneCountInString(current) > 120 {
+		runes := []rune(current)
+		current = string(runes[:120])
+	}
+	return counts, current
 }
 
 func (r WorkerRecord) summaryUsage() WorkerSummaryUsage {

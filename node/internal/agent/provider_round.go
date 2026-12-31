@@ -1,15 +1,33 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"collab/node/internal/provider"
 )
 
-func (a *workerRuntime) requestRound(spec provider.Spec, mc *modelContext, toolDefs []provider.Tool) (provider.Result, error) {
+func (a *workerRuntime) requestRound(setup *workerSetup, mc *modelContext) (provider.Result, error) {
+	spec := setup.spec
+	toolDefs := setup.toolDefs
+	retryAllowed := !mc.HasAssistantState()
+	skipImages := a.imagesDisabled()
+	a.snapshotDigestState(mc)
+
+	// Old oversized tool results are stubbed before insertion (and before
+	// compaction), keeping the live context bounded.
+	if mc.ShrinkOldToolResults() {
+		if err := a.persistContext(mc); err != nil {
+			return provider.Result{}, err
+		}
+		if a.testCrash("context_compacted") {
+			return provider.Result{}, errSimulatedCrash
+		}
+	}
 	if mc.MaybeCompact(toolDefs, spec) {
 		if err := a.persistContext(mc); err != nil {
 			return provider.Result{}, err
@@ -18,49 +36,90 @@ func (a *workerRuntime) requestRound(spec provider.Spec, mc *modelContext, toolD
 			return provider.Result{}, errSimulatedCrash
 		}
 	}
-	result, err := a.streamOnce(spec, mc, toolDefs)
-	if err != nil {
+
+	overflowRetried := false
+	imageRetried := false
+	workerRetries := 0
+	attempt := 0
+	started := time.Now()
+	for {
+		if err := a.checkStop(); err != nil {
+			return provider.Result{}, err
+		}
+		attempt++
+		result, hadImages, err := a.streamOnce(setup, mc, retryAllowed, skipImages)
+		if err == nil {
+			if result.FinishReason == "length" {
+				a.recordRoundStats(workerRetries+result.Retries, "", true, false)
+				if !mc.Compact(true) {
+					return provider.Result{}, errors.New("model response was truncated (length) and no earlier context could be compacted")
+				}
+				if err := a.persistContext(mc); err != nil {
+					return provider.Result{}, err
+				}
+				if a.testCrash("context_compacted") {
+					return provider.Result{}, errSimulatedCrash
+				}
+				retried, _, rerr := a.streamOnce(setup, mc, retryAllowed, skipImages)
+				if rerr != nil {
+					return provider.Result{}, rerr
+				}
+				if retried.FinishReason == "length" {
+					return provider.Result{}, errors.New("model response was truncated after context recovery")
+				}
+				a.recordRoundStats(retried.Retries, "", true, false)
+				return a.validateFinish(retried)
+			}
+			a.recordRoundStats(workerRetries+result.Retries, "", true, false)
+			return a.validateFinish(result)
+		}
 		if a.ctx.Err() != nil {
 			return provider.Result{}, err
 		}
-		if isContextOverflow(err) && mc.Compact(true) {
+		totalRetries := workerRetries + provider.RetriesFromError(err)
+		if isContextOverflow(err) && !overflowRetried && mc.Compact(true) {
+			overflowRetried = true
 			if perr := a.persistContext(mc); perr != nil {
 				return provider.Result{}, perr
 			}
 			if a.testCrash("context_compacted") {
 				return provider.Result{}, errSimulatedCrash
 			}
-			retried, retryErr := a.streamOnce(spec, mc, toolDefs)
-			if retryErr != nil {
-				return provider.Result{}, retryErr
-			}
-			if retried.FinishReason == "length" {
-				return provider.Result{}, errors.New("model response was truncated after context recovery")
-			}
-			return a.validateFinish(retried)
+			continue
 		}
+		if hadImages && !imageRetried && isImageRejection(err) {
+			imageRetried = true
+			skipImages = true
+			a.recordRoundStats(1, "", false, true)
+			continue
+		}
+		if retryAllowed && provider.IsRetryable(err) && !provider.IsExhausted(err) && attempt < provider.MaxRetryAttempts {
+			delay := provider.RetryDelayForError(attempt, err)
+			if time.Since(started)+delay <= provider.RetryMaxTotal {
+				workerRetries++
+				if !waitRetryDelay(a.ctx, delay) {
+					return provider.Result{}, a.ctx.Err()
+				}
+				continue
+			}
+		}
+		a.recordRoundStats(totalRetries, provider.FailureClass(err), false, false)
 		return provider.Result{}, err
 	}
-	if result.FinishReason == "length" {
-		if !mc.Compact(true) {
-			return provider.Result{}, errors.New("model response was truncated (length) and no earlier context could be compacted")
-		}
-		if err := a.persistContext(mc); err != nil {
-			return provider.Result{}, err
-		}
-		if a.testCrash("context_compacted") {
-			return provider.Result{}, errSimulatedCrash
-		}
-		retried, err := a.streamOnce(spec, mc, toolDefs)
-		if err != nil {
-			return provider.Result{}, err
-		}
-		if retried.FinishReason == "length" {
-			return provider.Result{}, errors.New("model response was truncated after context recovery")
-		}
-		return a.validateFinish(retried)
+}
+
+func waitRetryDelay(ctx context.Context, delay time.Duration) bool {
+	if delay <= 0 {
+		return ctx.Err() == nil
 	}
-	return a.validateFinish(result)
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
 }
 
 func (a *workerRuntime) validateFinish(result provider.Result) (provider.Result, error) {
@@ -74,14 +133,17 @@ func (a *workerRuntime) validateFinish(result provider.Result) (provider.Result,
 	}
 }
 
-func (a *workerRuntime) streamOnce(spec provider.Spec, mc *modelContext, toolDefs []provider.Tool) (provider.Result, error) {
+func (a *workerRuntime) streamOnce(setup *workerSetup, mc *modelContext, retryAllowed, skipImages bool) (provider.Result, bool, error) {
+	messages, hadImages := a.buildRequestMessages(mc, setup, skipImages)
+	mc.lastPromptChars = mc.requestChars(setup.toolDefs)
 	req := provider.Request{
-		Provider:  a.rec.Provider,
-		ModelID:   a.rec.ModelID,
-		Effort:    a.rec.Effort,
-		SessionID: a.rec.SessionID,
-		Messages:  append([]provider.Message(nil), mc.Messages...),
-		Tools:     toolDefs,
+		Provider:     a.rec.Provider,
+		ModelID:      a.rec.ModelID,
+		Effort:       a.rec.Effort,
+		SessionID:    a.rec.SessionID,
+		Messages:     messages,
+		Tools:        setup.toolDefs,
+		DisableRetry: !retryAllowed,
 	}
 	output := make(chan struct{}, 1)
 	streamDone := make(chan struct{})
@@ -109,11 +171,11 @@ func (a *workerRuntime) streamOnce(spec provider.Spec, mc *modelContext, toolDef
 	<-activityDone
 	if err != nil {
 		if a.ctx.Err() != nil {
-			return provider.Result{}, a.ctx.Err()
+			return provider.Result{}, hadImages, a.ctx.Err()
 		}
-		return provider.Result{}, err
+		return provider.Result{}, hadImages, err
 	}
-	return result, nil
+	return result, hadImages, nil
 }
 
 // normalizeResultToolCalls validates provider tool calls and canonicalizes

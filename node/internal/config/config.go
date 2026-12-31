@@ -65,6 +65,8 @@ type NodeConfig struct {
 	Agents       *AgentsConfig     `json:"agents,omitempty"`
 	Omp          *OmpConfig        `json:"omp,omitempty"`
 	Relay        *RelayConfig      `json:"relay,omitempty"`
+	MCP          *MCPConfig        `json:"mcp,omitempty"`
+	Web          *WebConfig        `json:"web,omitempty"`
 }
 
 // Settings holds the immutable runtime values needed by the Worker runtime.
@@ -73,6 +75,7 @@ type Settings struct {
 	Limits LimitsConfig
 	Agents *AgentsConfig
 	Omp    *OmpConfig
+	Web    *WebConfig
 }
 
 // LimitsConfig is a fixed internal default set. It is not user-editable.
@@ -240,13 +243,19 @@ func ValidateNodeConfig(c *NodeConfig, dataDir string) error {
 		keys[id] = key
 	}
 	c.ProviderKeys = keys
-	if err := validateAgentsConfig(c.Agents); err != nil {
+	if err := validateMCPConfig(c.MCP); err != nil {
+		return err
+	}
+	if err := validateAgentsConfig(c.Agents, c.MCP); err != nil {
 		return err
 	}
 	if err := validateOmpConfig(c.Omp); err != nil {
 		return err
 	}
 	if err := validateRelayConfig(c.Relay); err != nil {
+		return err
+	}
+	if err := validateWebConfig(c.Web); err != nil {
 		return err
 	}
 	return nil

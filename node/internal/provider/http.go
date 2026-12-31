@@ -99,7 +99,7 @@ func (b *idleBody) Read(p []byte) (int, error) {
 func (b *idleBody) Close() error { return b.rc.Close() }
 
 func sanitizeProviderKey(message, key string) string {
-	if key == "" {
+	if key == "" || len(key) == 0 {
 		return message
 	}
 	return strings.ReplaceAll(message, key, "[redacted]")
@@ -115,6 +115,22 @@ func errorMessageFromBody(body []byte) string {
 		return strings.TrimSpace(payload.Error.Message)
 	}
 	return ""
+}
+
+var errRetryStopped = errors.New("retry wait canceled")
+
+func sleepContext(ctx context.Context, delay time.Duration) bool {
+	if delay <= 0 {
+		return ctx.Err() == nil
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
 }
 
 func (c *Client) doStream(ctx context.Context, req Request, spec Spec, effort string, onOutput func()) (Result, error) {
@@ -133,7 +149,66 @@ func (c *Client) doStream(ctx context.Context, req Request, spec Spec, effort st
 	if err != nil {
 		return Result{}, fmt.Errorf("encode model request: %w", err)
 	}
+	maxAttempts := MaxRetryAttempts
+	if req.DisableRetry {
+		maxAttempts = 1
+	}
+	started := time.Now()
+	retries := 0
+	var lastErr error
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		var produced atomic.Bool
+		var wrapped func()
+		if onOutput != nil {
+			wrapped = func() {
+				produced.Store(true)
+				onOutput()
+			}
+		}
+		result, err := c.doOnce(ctx, req, spec, key, rawBody, wrapped)
+		if err == nil {
+			result.Retries = retries
+			return result, nil
+		}
+		if ctx.Err() != nil {
+			return Result{}, ctx.Err()
+		}
+		lastErr = err
+		var perr *Error
+		if errors.As(err, &perr) {
+			perr.Retries = retries
+		}
+		// A retry is allowed only before any output fragment was produced and
+		// only when the error class is transient. Once anything was emitted
+		// (or the Worker checkpoint already holds assistant output) the error
+		// is final.
+		retryable := IsRetryable(err) && !produced.Load() && !req.DisableRetry
+		if !retryable || attempt == maxAttempts {
+			var finalErr *Error
+			if errors.As(lastErr, &finalErr) {
+				finalErr.Exhausted = true
+				lastErr = finalErr
+			}
+			return Result{}, lastErr
+		}
+		delay := RetryDelayForError(attempt, err)
+		if time.Since(started)+delay > retryTotalCap {
+			var finalErr *Error
+			if errors.As(lastErr, &finalErr) {
+				finalErr.Exhausted = true
+				lastErr = finalErr
+			}
+			return Result{}, lastErr
+		}
+		if !sleepContext(ctx, delay) {
+			return Result{}, ctx.Err()
+		}
+		retries++
+	}
+	return Result{}, lastErr
+}
 
+func (c *Client) doOnce(ctx context.Context, req Request, spec Spec, key string, rawBody []byte, onOutput func()) (Result, error) {
 	reqCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var stalled atomic.Bool
@@ -165,9 +240,10 @@ func (c *Client) doStream(ctx context.Context, req Request, spec Spec, effort st
 			return Result{}, ctx.Err()
 		}
 		if stalled.Load() {
-			return Result{}, &Error{Message: "model request timed out before response headers"}
+			return Result{}, &Error{Message: "model request timed out before response headers", Class: ClassNetwork}
 		}
-		return Result{}, fmt.Errorf("model request failed: %w", err)
+		message := sanitizeProviderKey("model request failed: "+err.Error(), key)
+		return Result{}, &Error{Message: message, Class: ClassNetwork}
 	}
 	defer response.Body.Close()
 	timer.Reset(c.stall)
@@ -180,12 +256,20 @@ func (c *Client) doStream(ctx context.Context, req Request, spec Spec, effort st
 		} else if message == "" {
 			message = "provider rejected the request"
 		}
-		return Result{}, &Error{Status: response.StatusCode, Message: sanitizeProviderKey(message, key)}
+		class, _ := classifyStatus(response.StatusCode)
+		retryAfterRaw := strings.TrimSpace(response.Header.Get("Retry-After"))
+		return Result{}, &Error{
+			Status:        response.StatusCode,
+			Message:       sanitizeProviderKey(message, key),
+			Class:         class,
+			RetryAfter:    ParseRetryAfter(retryAfterRaw, time.Now()),
+			RetryAfterSet: retryAfterRaw != "",
+		}
 	}
 	if contentType := strings.ToLower(response.Header.Get("Content-Type")); contentType != "" &&
 		!strings.Contains(contentType, "text/event-stream") &&
 		!strings.Contains(contentType, "application/json") {
-		return Result{}, fmt.Errorf("model response has unsupported content type %q", contentType)
+		return Result{}, &Error{Message: fmt.Sprintf("model response has unsupported content type %q", contentType), Class: ClassProtocol}
 	}
 
 	body := &idleBody{rc: response.Body, timer: timer, stall: c.stall}
@@ -195,12 +279,19 @@ func (c *Client) doStream(ctx context.Context, req Request, spec Spec, effort st
 			return Result{}, ctx.Err()
 		}
 		if stalled.Load() {
-			return Result{}, &Error{Message: "model stream stalled"}
+			return Result{}, &Error{Message: "model stream stalled", Class: ClassNetwork}
 		}
 		if strings.Contains(err.Error(), key) {
-			return Result{}, errors.New(sanitizeProviderKey(err.Error(), key))
+			return Result{}, &Error{Message: sanitizeProviderKey(err.Error(), key), Class: ClassProtocol}
 		}
-		return Result{}, err
+		var perr *Error
+		if errors.As(err, &perr) {
+			if perr.Class == "" {
+				perr.Class = ClassProtocol
+			}
+			return Result{}, perr
+		}
+		return Result{}, &Error{Message: err.Error(), Class: ClassProtocol}
 	}
 	return result, nil
 }

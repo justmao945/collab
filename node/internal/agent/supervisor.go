@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"collab/node/internal/config"
+	"collab/node/internal/mcp"
 	"collab/node/internal/model"
 	"collab/node/internal/provider"
 	"collab/node/internal/store"
@@ -29,6 +30,7 @@ type Supervisor struct {
 	mu       sync.Mutex
 	workers  map[string]*workerRuntime
 	shutting bool
+	mcpMgr   *mcp.Manager
 
 	// beforeStartHook is a test-only barrier invoked at the top of the Worker
 	// goroutine before the queued->running transition.
@@ -44,6 +46,19 @@ type Supervisor struct {
 	testToolHook func(ctx context.Context, phase, callID, toolName string)
 	// testRegistryHook is a test-only seam applied to each Worker's tool registry.
 	testRegistryHook func(*tools.Registry)
+}
+
+// SetMCPManager installs the shared MCP manager before Workers start.
+func (s *Supervisor) SetMCPManager(m *mcp.Manager) {
+	s.mu.Lock()
+	s.mcpMgr = m
+	s.mu.Unlock()
+}
+
+func (s *Supervisor) getMCPManager() *mcp.Manager {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.mcpMgr
 }
 
 // NewSupervisor constructs the native runtime supervisor.

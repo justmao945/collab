@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"collab/node/internal/config"
@@ -170,7 +171,7 @@ func terminalDiagnostics(st *taskState, status string) []model.WorkerToolCall {
 	out := append([]model.WorkerToolCall{}, st.diagnostics...)
 	if st.context != nil && status == "interrupted" {
 		for _, row := range st.context.ToolCalls {
-			if row.State == model.ToolCallUnknown || (row.State == model.ToolCallRunning && !model.IsReadOnlyTool(row.ToolName)) {
+			if row.State == model.ToolCallUnknown || (row.State == model.ToolCallRunning && !model.IsReplayableTool(row.ToolName)) {
 				row.State = model.ToolCallUnknown
 				out = appendUniqueDiag(out, row)
 			}
@@ -215,6 +216,13 @@ func (s *Store) StartWorker(rec *model.WorkerRecord, initial []model.ContextMess
 	}
 	if rec.CurrentActivity != "" {
 		candidate.CurrentActivity = rec.CurrentActivity
+	}
+	if len(rec.Skills) > 0 {
+		candidate.Skills = append([]model.SkillSnapshot{}, rec.Skills...)
+	}
+	if rec.MCP != nil {
+		mcpSnap := *rec.MCP
+		candidate.MCP = &mcpSnap
 	}
 	now := nowUTC()
 	started := candidate.StartedAt
@@ -390,7 +398,14 @@ func (s *Store) PlanWorkerRecovery(t time.Time) ([]model.Worker, error) {
 					preserveUnknown = true
 					break
 				}
-				if row.State == model.ToolCallRunning && !model.IsReadOnlyTool(row.ToolName) {
+				if row.State == model.ToolCallPending && strings.HasPrefix(row.ToolName, "mcp__") {
+					reason = model.UnknownToolError(row.ToolName)
+					row.State = model.ToolCallUnknown
+					row.Error = reason
+					preserveUnknown = true
+					break
+				}
+				if row.State == model.ToolCallRunning && !model.IsReplayableTool(row.ToolName) {
 					reason = model.UnknownToolError(row.ToolName)
 					row.State = model.ToolCallUnknown
 					row.Error = reason

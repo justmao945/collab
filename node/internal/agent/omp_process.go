@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"collab/node/internal/config"
+	"collab/node/internal/mcp"
 	"collab/node/internal/model"
 )
 
@@ -22,46 +23,10 @@ const (
 	maxOmpLogBytes    = 1000
 )
 
-const defaultChildPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-
 // ompChildEnvironment returns the allowlisted child environment. Provider keys
 // and other Node internals never enter an omp subprocess.
 func ompChildEnvironment() []string {
-	allowed := map[string]bool{
-		"HOME": true, "USER": true, "LOGNAME": true, "PATH": true, "SHELL": true,
-		"LANG": true, "TMPDIR": true,
-		"HTTP_PROXY": true, "HTTPS_PROXY": true, "NO_PROXY": true,
-	}
-	for name := range map[string]bool{
-		"home": true, "user": true, "logname": true, "path": true, "shell": true,
-		"lang": true, "tmpdir": true, "http_proxy": true, "https_proxy": true, "no_proxy": true,
-	} {
-		allowed[name] = true
-	}
-	out := make([]string, 0, 24)
-	hasPath := false
-	for _, kv := range os.Environ() {
-		name, _, ok := strings.Cut(kv, "=")
-		if !ok || name == "TERM" || name == "term" {
-			continue
-		}
-		lower := strings.ToLower(name)
-		ok = allowed[name] || allowed[lower] ||
-			strings.HasPrefix(name, "LC_") || strings.HasPrefix(lower, "lc_") ||
-			strings.HasPrefix(name, "XDG_") || strings.HasPrefix(lower, "xdg_")
-		if !ok {
-			continue
-		}
-		if name == "PATH" || name == "path" {
-			hasPath = true
-		}
-		out = append(out, kv)
-	}
-	if !hasPath {
-		out = append(out, "PATH="+defaultChildPath)
-	}
-	out = append(out, "TERM=dumb")
-	return out
+	return mcp.BaseChildEnvironment()
 }
 
 // tailBuffer keeps only the last limit bytes written to it.

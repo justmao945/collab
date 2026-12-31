@@ -8,8 +8,9 @@ import (
 // BuiltinTierConfig is one optional native tier override. Empty values use the
 // tier's default model and effort.
 type BuiltinTierConfig struct {
-	Model  string `json:"model,omitempty"`
-	Effort string `json:"effort,omitempty"`
+	Model  string   `json:"model,omitempty"`
+	Effort string   `json:"effort,omitempty"`
+	MCP    []string `json:"mcp,omitempty"`
 }
 
 // OmpTierConfig is one optional omp tier override. Empty values fall back to
@@ -59,7 +60,7 @@ func findTierSpec(tier string) (tierSpec, bool) {
 	return tierSpec{}, false
 }
 
-func validateBuiltinTier(path string, tier *BuiltinTierConfig, spec tierSpec) error {
+func validateBuiltinTier(path string, tier *BuiltinTierConfig, spec tierSpec, mcpDefined map[string]bool) error {
 	model, err := validateAgentField(path+".model", tier.Model)
 	if err != nil {
 		return err
@@ -84,6 +85,12 @@ func validateBuiltinTier(path string, tier *BuiltinTierConfig, spec tierSpec) er
 	if !containsString(def.Efforts, effectiveEffort) {
 		return fmt.Errorf("%s.effort must be one of %s for model %q", path, strings.Join(def.Efforts, ", "), def.Alias)
 	}
+	if err := ValidateMCPTierAllowlist(path+".mcp", tier.MCP, mcpDefined); err != nil {
+		return err
+	}
+	if len(tier.MCP) == 0 {
+		tier.MCP = nil
+	}
 	return nil
 }
 
@@ -103,10 +110,11 @@ func validateOmpTier(path string, tier *OmpTierConfig) error {
 	return nil
 }
 
-func validateAgentsConfig(c *AgentsConfig) error {
+func validateAgentsConfig(c *AgentsConfig, mcpCfg *MCPConfig) error {
 	if c == nil {
 		return nil
 	}
+	mcpDefined := MCPDefinedIDs(mcpCfg)
 	if c.Builtin != nil {
 		tiers := []struct {
 			name string
@@ -118,7 +126,7 @@ func validateAgentsConfig(c *AgentsConfig) error {
 		}
 		for _, tier := range tiers {
 			spec, _ := findTierSpec(tier.name)
-			if err := validateBuiltinTier("agents.builtin."+tier.name, tier.cfg, spec); err != nil {
+			if err := validateBuiltinTier("agents.builtin."+tier.name, tier.cfg, spec, mcpDefined); err != nil {
 				return err
 			}
 		}
@@ -149,6 +157,9 @@ func CopyAgentsConfig(c *AgentsConfig) *AgentsConfig {
 	out := *c
 	if c.Builtin != nil {
 		b := *c.Builtin
+		b.Small.MCP = append([]string(nil), c.Builtin.Small.MCP...)
+		b.Good.MCP = append([]string(nil), c.Builtin.Good.MCP...)
+		b.Slow.MCP = append([]string(nil), c.Builtin.Slow.MCP...)
 		out.Builtin = &b
 	}
 	if c.Omp != nil {

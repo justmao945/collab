@@ -71,6 +71,17 @@ type ToolCallFunction struct {
 	Arguments string `json:"arguments"`
 }
 
+// ImagePart is one optional image attached to a model message. Data is
+// standard base64 of a bounded image payload; Path/SHA256 are local metadata
+// used only to rehydrate a persisted image reference and are never sent.
+type ImagePart struct {
+	Type     string `json:"type"`
+	MimeType string `json:"mimeType"`
+	Data     string `json:"data"`
+	Path     string `json:"path,omitempty"`
+	SHA256   string `json:"sha256,omitempty"`
+}
+
 // Message is one logical Chat Completions message in Worker context.
 type Message struct {
 	Role             string
@@ -79,6 +90,7 @@ type Message struct {
 	ReasoningPresent bool
 	ToolCalls        []ToolCall
 	ToolCallID       string
+	Images           []ImagePart
 }
 
 // Usage is token accounting reported by one completion. Reported is false when
@@ -99,6 +111,9 @@ type Request struct {
 	SessionID string
 	Messages  []Message
 	Tools     []Tool
+	// DisableRetry is set by the Worker once any assistant content or tool
+	// call has been persisted in its checkpoint, keeping retries idempotent.
+	DisableRetry bool
 }
 
 // Result is one fully accumulated assistant completion.
@@ -110,6 +125,8 @@ type Result struct {
 	// milliseconds. It is 0 when the interval is not measurable.
 	GenerationMs int64
 	FinishReason string
+	// Retries counts provider-level retries performed before this result.
+	Retries int
 }
 
 // Streamer is the single-round model boundary. Implementations must honor ctx
@@ -137,6 +154,9 @@ type Spec struct {
 	Compat        Compat
 	SessionHeader string
 	UserAgent     string
+	// Vision reports whether the provider/model accepts image content parts.
+	// Unknown models stay false (conservative).
+	Vision bool
 }
 
 var stringDot = "."
@@ -156,6 +176,7 @@ var specs = []Spec{
 		},
 		SessionHeader: "x-opencode-session",
 		UserAgent:     "KaiwuCraft/0.1",
+		Vision:        false,
 	},
 	{
 		Provider:      "kimi-code",
@@ -170,6 +191,7 @@ var specs = []Spec{
 			EmptyToolContent:   nil,
 		},
 		UserAgent: "KaiwuCraft/0.1",
+		Vision:    true,
 	},
 	{
 		Provider:      "kimi-code",
@@ -184,6 +206,7 @@ var specs = []Spec{
 			EmptyToolContent:   nil,
 		},
 		UserAgent: "KaiwuCraft/0.1",
+		Vision:    false,
 	},
 }
 

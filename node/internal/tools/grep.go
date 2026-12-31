@@ -23,10 +23,11 @@ type grepMatch struct {
 
 func (r *Registry) runGrep(ctx context.Context, raw json.RawMessage) Outcome {
 	var args struct {
-		Pattern string `json:"pattern"`
-		Path    string `json:"path"`
-		Glob    string `json:"glob"`
-		Limit   int    `json:"limit"`
+		Pattern          string `json:"pattern"`
+		Path             string `json:"path"`
+		Glob             string `json:"glob"`
+		Limit            int    `json:"limit"`
+		RespectGitignore *bool  `json:"respectGitignore"`
 	}
 	if err := decodeArgs(raw, &args); err != nil {
 		return failure(err)
@@ -60,11 +61,20 @@ func (r *Registry) runGrep(ctx context.Context, raw json.RawMessage) Outcome {
 	if err != nil {
 		return failure(err)
 	}
+	respect := args.RespectGitignore == nil || *args.RespectGitignore
+	var ignore *gitignoreMatcher
+	if respect {
+		ignore = newGitignoreMatcher()
+		ignore.AddAncestors(r.root, filepath.ToSlash(base))
+	}
 	if !info.IsDir() {
 		if !info.Mode().IsRegular() {
 			return failure(errors.New("search path is not a regular file or directory"))
 		}
 		rel := filepath.ToSlash(base)
+		if respect && ignore.Ignored(rel, false) {
+			return success(map[string]any{"matches": []grepMatch{}, "truncated": false, "files": 0}, Outcome{})
+		}
 		if globPattern != "" && !matchGlob(globPattern, path.Base(rel)) && !matchGlob(globPattern, rel) {
 			return success(map[string]any{"matches": []grepMatch{}, "truncated": false, "files": 0}, Outcome{})
 		}
@@ -95,9 +105,18 @@ func (r *Registry) runGrep(ctx context.Context, raw json.RawMessage) Outcome {
 			return nil
 		}
 		if d.Type()&os.ModeSymlink != 0 || d.IsDir() {
+			if d.IsDir() && respect && p != filepath.ToSlash(base) {
+				if ignore.Ignored(p, true) {
+					return fs.SkipDir
+				}
+				ignore.AddDir(r.root, p)
+			}
 			return nil
 		}
 		if !d.Type().IsRegular() {
+			return nil
+		}
+		if respect && ignore.Ignored(p, false) {
 			return nil
 		}
 		if globPattern != "" && !matchGlob(globPattern, p) && !matchGlob(globPattern, path.Base(p)) {

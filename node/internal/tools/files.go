@@ -26,6 +26,9 @@ func (r *Registry) runRead(ctx context.Context, raw json.RawMessage) Outcome {
 	if err := r.hasContext(ctx); err != nil {
 		return failure(err)
 	}
+	if isSkillPath(args.Path) {
+		return r.runReadSkill(ctx, args.Path, args.Offset, args.Limit)
+	}
 	name, err := cleanRelative(args.Path, false)
 	if err != nil {
 		return failure(err)
@@ -40,6 +43,16 @@ func (r *Registry) runRead(ctx context.Context, raw json.RawMessage) Outcome {
 	limit := args.Limit
 	if limit == 0 || limit > r.limits.MaxReadLines {
 		limit = r.limits.MaxReadLines
+	}
+	if isImagePath(name) {
+		info, err := r.root.Stat(name)
+		if err != nil {
+			return failure(err)
+		}
+		if !info.Mode().IsRegular() {
+			return failure(errors.New("only regular files can be read"))
+		}
+		return r.readImageOutcome(ctx, name, info.Size())
 	}
 	data, err := r.readFileLimited(ctx, name, r.limits.MaxReadFileBytes)
 	if err != nil {
@@ -100,6 +113,9 @@ func (r *Registry) runList(ctx context.Context, raw json.RawMessage) Outcome {
 	if err := r.hasContext(ctx); err != nil {
 		return failure(err)
 	}
+	if isSkillPath(args.Path) {
+		return r.runListSkill(ctx, args.Path)
+	}
 	name, err := cleanRelative(args.Path, true)
 	if err != nil {
 		return failure(err)
@@ -142,19 +158,26 @@ func (r *Registry) runList(ctx context.Context, raw json.RawMessage) Outcome {
 
 func (r *Registry) runEdit(ctx context.Context, raw json.RawMessage) Outcome {
 	var args struct {
-		Path       string `json:"path"`
-		OldString  string `json:"old_string"`
-		NewString  string `json:"new_string"`
-		ReplaceAll bool   `json:"replace_all"`
+		Path       string     `json:"path"`
+		OldString  string     `json:"old_string"`
+		NewString  string     `json:"new_string"`
+		ReplaceAll bool       `json:"replace_all"`
+		Edits      []editSpec `json:"edits"`
 	}
 	if err := decodeArgs(raw, &args); err != nil {
 		return failure(err)
 	}
-	if args.OldString == "" {
-		return failure(errors.New("old_string must not be empty"))
-	}
-	if len(args.OldString) > r.limits.MaxWriteBytes || len(args.NewString) > r.limits.MaxWriteBytes {
-		return failure(errors.New("edit arguments exceed the content limit"))
+	if args.Edits != nil {
+		if args.OldString != "" || args.NewString != "" || args.ReplaceAll {
+			return failure(errors.New("provide either old_string/new_string or edits, not both"))
+		}
+	} else {
+		if args.OldString == "" {
+			return failure(errors.New("old_string must not be empty"))
+		}
+		if len(args.OldString) > r.limits.MaxWriteBytes || len(args.NewString) > r.limits.MaxWriteBytes {
+			return failure(errors.New("edit arguments exceed the content limit"))
+		}
 	}
 	if err := r.hasContext(ctx); err != nil {
 		return failure(err)
@@ -174,19 +197,29 @@ func (r *Registry) runEdit(ctx context.Context, raw json.RawMessage) Outcome {
 		return failure(err)
 	}
 	content := string(data)
-	count := strings.Count(content, args.OldString)
-	if count == 0 {
-		return failure(errors.New("old_string was not found"))
-	}
-	if count > 1 && !args.ReplaceAll {
-		return failure(fmt.Errorf("old_string matches %d locations; add surrounding context or set replace_all", count))
-	}
-	next := strings.Replace(content, args.OldString, args.NewString, 1)
-	if args.ReplaceAll {
-		next = strings.ReplaceAll(content, args.OldString, args.NewString)
-	}
-	if len(next) > r.limits.MaxWriteBytes {
-		return failure(errors.New("resulting file exceeds the write limit"))
+	var next string
+	count := 0
+	if args.Edits != nil {
+		next, err = applyMultiEdit(content, args.Edits, r.limits.MaxWriteBytes)
+		if err != nil {
+			return failure(err)
+		}
+		count = len(args.Edits)
+	} else {
+		count = strings.Count(content, args.OldString)
+		if count == 0 {
+			return failure(errors.New("old_string was not found"))
+		}
+		if count > 1 && !args.ReplaceAll {
+			return failure(fmt.Errorf("old_string matches %d locations; add surrounding context or set replace_all", count))
+		}
+		next = strings.Replace(content, args.OldString, args.NewString, 1)
+		if args.ReplaceAll {
+			next = strings.ReplaceAll(content, args.OldString, args.NewString)
+		}
+		if len(next) > r.limits.MaxWriteBytes {
+			return failure(errors.New("resulting file exceeds the write limit"))
+		}
 	}
 	if err := r.hasContext(ctx); err != nil {
 		return failure(err)
@@ -326,8 +359,9 @@ func matchGlob(pattern, name string) bool {
 
 func (r *Registry) runGlob(ctx context.Context, raw json.RawMessage) Outcome {
 	var args struct {
-		Pattern string `json:"pattern"`
-		Limit   int    `json:"limit"`
+		Pattern          string `json:"pattern"`
+		Limit            int    `json:"limit"`
+		RespectGitignore *bool  `json:"respectGitignore"`
 	}
 	if err := decodeArgs(raw, &args); err != nil {
 		return failure(err)
@@ -346,6 +380,12 @@ func (r *Registry) runGlob(ctx context.Context, raw json.RawMessage) Outcome {
 	matches := make([]string, 0)
 	truncated := false
 	visited := 0
+	respect := args.RespectGitignore == nil || *args.RespectGitignore
+	var ignore *gitignoreMatcher
+	if respect {
+		ignore = newGitignoreMatcher()
+		ignore.AddDir(r.root, ".")
+	}
 	err = fs.WalkDir(r.root.FS(), ".", func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -369,6 +409,15 @@ func (r *Registry) runGlob(ctx context.Context, raw json.RawMessage) Outcome {
 		}
 		if d.Type()&os.ModeSymlink != 0 {
 			return nil
+		}
+		if respect && ignore.Ignored(p, d.IsDir()) {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			ignore.AddDir(r.root, p)
 		}
 		if matchGlob(pattern, p) {
 			if len(matches) >= limit {

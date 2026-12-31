@@ -101,7 +101,7 @@ func (s *Store) MarkToolRunning(workerID string, assistantOrdinal, callIndex int
 		return model.WorkerRecord{}, fmt.Errorf("%w: tool ledger row not found", ErrContextState)
 	}
 	row := &ledger[idx]
-	allowed := row.State == model.ToolCallPending || (row.State == model.ToolCallRunning && model.IsReadOnlyTool(row.ToolName))
+	allowed := row.State == model.ToolCallPending || (row.State == model.ToolCallRunning && model.IsReplayableTool(row.ToolName))
 	if !allowed {
 		return model.WorkerRecord{}, fmt.Errorf("%w: tool %s state %s cannot run", ErrContextState, row.ToolName, row.State)
 	}

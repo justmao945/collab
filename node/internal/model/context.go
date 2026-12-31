@@ -65,11 +65,24 @@ type WorkerContext struct {
 // execution because they do not modify the workspace or host side effects.
 func IsReadOnlyTool(name string) bool {
 	switch name {
-	case "read", "list", "glob", "grep":
+	case "read", "list", "glob", "grep", "web_fetch", "web_search":
 		return true
 	default:
 		return false
 	}
+}
+
+// IsIdempotentBarrierTool reports mutating tools that are nevertheless safe to
+// replay after an interrupted run because they only replace deterministic
+// Worker-owned state. They remain sequential barriers, not read-only calls.
+func IsIdempotentBarrierTool(name string) bool {
+	return name == "todo_write"
+}
+
+// IsReplayableTool reports tools whose running state may be replayed after a
+// crash: read-only calls and idempotent barriers.
+func IsReplayableTool(name string) bool {
+	return IsReadOnlyTool(name) || IsIdempotentBarrierTool(name)
 }
 
 const WorkerContextInconsistentError = "worker recovery state is inconsistent; start a new worker"

@@ -204,8 +204,11 @@ func (a *workerRuntime) runSingleTool(setup *workerSetup, mc *modelContext, rows
 		return interrupted(model.UnknownToolError(row.ToolName))
 	case model.ToolCallRunning:
 		// Any running non-read-only call reaching execution has an unknown
-		// side-effect outcome and is never replayed.
-		return interrupted(model.UnknownToolError(row.ToolName))
+		// side-effect outcome and is never replayed, except idempotent
+		// barriers whose work only replaces deterministic Worker-owned state.
+		if !model.IsIdempotentBarrierTool(row.ToolName) {
+			return interrupted(model.UnknownToolError(row.ToolName))
+		}
 	case model.ToolCallPending:
 	default:
 		return interrupted(model.WorkerContextInconsistentError)
@@ -273,6 +276,9 @@ func (a *workerRuntime) runTool(ctx context.Context, setup *workerSetup, call pr
 	if hook := a.sup.testToolHook; hook != nil {
 		hook(ctx, "start", call.ID, call.Function.Name)
 		defer hook(ctx, "done", call.ID, call.Function.Name)
+	}
+	if _, ok := setup.mcpTools[call.Function.Name]; ok {
+		return a.runMCPTool(ctx, setup, call, raw)
 	}
 	return setup.registry.Run(ctx, call.Function.Name, raw)
 }

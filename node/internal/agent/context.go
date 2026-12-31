@@ -2,19 +2,28 @@ package agent
 
 import (
 	"encoding/json"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"collab/node/internal/config"
+	"collab/node/internal/model"
 	"collab/node/internal/provider"
 )
 
 const (
 	recentCharLimit    = 20_000
 	minCompactionChars = 20_000
-	maxDigestChars     = 12_000
+	maxDigestChars     = 16_000
+
+	seedCharsPerToken   = 3.0
+	minCharsPerToken    = 2.0
+	maxCharsPerToken    = 6.0
+	oldToolResultBytes  = 16 << 10
+	oldToolResultStub   = 2 << 10
+	oldToolResultRounds = 3
 )
 
 const baseSystemPrompt = `You are a coding Worker running on a managed project on a Collab Agent Node.
@@ -28,6 +37,17 @@ Do not expose credentials or private data. Do not commit or push unless the user
 type modelContext struct {
 	Messages         []provider.Message
 	LastPromptTokens int
+
+	// CharsPerToken is the calibrated estimate ratio (seed 3.0, clamped to
+	// [2,6] after each provider response reports prompt tokens).
+	CharsPerToken float64
+	// lastPromptChars is the measured character size of the most recent
+	// provider request, used for calibration when usage is reported.
+	lastPromptChars int
+	// ChangedPaths/Todos mirror Worker state at compaction time so the
+	// structured digest preserves them.
+	ChangedPaths []string
+	Todos        []model.WorkerTodo
 }
 
 func newModelContext(profilePrompt, brief, projectInstructions string) *modelContext {
@@ -44,7 +64,42 @@ func newModelContext(profilePrompt, brief, projectInstructions string) *modelCon
 	}}
 }
 
+func (c *modelContext) ratio() float64 {
+	if c.CharsPerToken < minCharsPerToken || c.CharsPerToken > maxCharsPerToken {
+		return seedCharsPerToken
+	}
+	return c.CharsPerToken
+}
+
+// Calibrate updates the chars-per-token ratio from a reported prompt token
+// count, clamped to [2.0, 6.0] chars/token. Invalid inputs are ignored.
+func (c *modelContext) Calibrate(promptChars, promptTokens int) {
+	if promptChars <= 0 || promptTokens <= 0 {
+		return
+	}
+	ratio := float64(promptChars) / float64(promptTokens)
+	if ratio < minCharsPerToken {
+		ratio = minCharsPerToken
+	}
+	if ratio > maxCharsPerToken {
+		ratio = maxCharsPerToken
+	}
+	c.CharsPerToken = ratio
+}
+
+func (c *modelContext) calibrateFromResult(result provider.Result) {
+	if !result.Usage.Reported || result.Usage.PromptTokens <= 0 {
+		return
+	}
+	chars := c.lastPromptChars
+	if chars <= 0 {
+		chars = contextChars(c.Messages)
+	}
+	c.Calibrate(chars, result.Usage.PromptTokens)
+}
+
 func (c *modelContext) addAssistant(result provider.Result) {
+	c.calibrateFromResult(result)
 	c.Messages = append(c.Messages, result.Message)
 	if result.Usage.Reported {
 		c.LastPromptTokens = result.Usage.PromptTokens
@@ -63,6 +118,17 @@ func (c *modelContext) addUser(content string) {
 	c.Messages = append(c.Messages, provider.Message{Role: "user", Content: content})
 }
 
+// HasAssistantState reports whether any assistant content or tool call has
+// been persisted in this context. Provider retries are disabled once true.
+func (c *modelContext) HasAssistantState() bool {
+	for _, m := range c.Messages {
+		if m.Role == "assistant" && (m.Content != "" || m.ReasoningContent != "" || len(m.ToolCalls) > 0) {
+			return true
+		}
+	}
+	return false
+}
+
 func approxTokensChars(chars int) int {
 	if chars <= 0 {
 		return 0
@@ -70,22 +136,28 @@ func approxTokensChars(chars int) int {
 	return (chars + 2) / 3
 }
 
-// EstimateTokens is a deliberately conservative size estimate when no usage
-// block has been reported yet. Reported prompt usage is used when larger.
-func (c *modelContext) EstimateTokens(tools []provider.Tool) int {
+func (c *modelContext) requestChars(tools []provider.Tool) int {
 	chars := 0
 	for _, m := range c.Messages {
-		chars += len(m.Role) + len(m.Content) + len(m.ReasoningContent) + len(m.ToolCallID) + 32
-		for _, call := range m.ToolCalls {
-			chars += len(call.ID) + len(call.Function.Name) + len(call.Function.Arguments) + 16
-		}
+		chars += messageChars(m)
 	}
 	for _, tool := range tools {
 		if raw, err := json.Marshal(tool); err == nil {
 			chars += len(raw)
 		}
 	}
-	est := approxTokensChars(chars)
+	return chars
+}
+
+// EstimateTokens uses the calibrated chars-per-token ratio. Reported prompt
+// usage is used when larger.
+func (c *modelContext) EstimateTokens(tools []provider.Tool) int {
+	chars := c.requestChars(tools)
+	c.lastPromptChars = chars
+	est := 0
+	if chars > 0 {
+		est = int(math.Ceil(float64(chars) / c.ratio()))
+	}
 	if c.LastPromptTokens > est {
 		return c.LastPromptTokens
 	}
@@ -96,6 +168,9 @@ func messageChars(m provider.Message) int {
 	chars := len(m.Role) + len(m.Content) + len(m.ReasoningContent) + len(m.ToolCallID) + 32
 	for _, call := range m.ToolCalls {
 		chars += len(call.ID) + len(call.Function.Name) + len(call.Function.Arguments) + 16
+	}
+	for _, img := range m.Images {
+		chars += len(img.MimeType) + len(img.Data)
 	}
 	return chars
 }
@@ -124,44 +199,6 @@ func priorDigest(message string) string {
 		return ""
 	}
 	return message[start+len(digestOpen) : end]
-}
-
-func dialogueDigest(messages []provider.Message) string {
-	blocks := make([]string, 0)
-	for _, m := range messages {
-		switch m.Role {
-		case "user":
-			if strings.HasPrefix(strings.TrimSpace(m.Content), compactionNote) {
-				if d := strings.TrimSpace(priorDigest(m.Content)); d != "" {
-					blocks = append(blocks, d)
-				}
-				continue
-			}
-			if strings.TrimSpace(m.Content) != "" {
-				blocks = append(blocks, "[user]\n"+m.Content)
-			}
-		case "assistant":
-			if strings.TrimSpace(m.Content) != "" {
-				blocks = append(blocks, "[assistant]\n"+m.Content)
-			}
-		}
-	}
-	digest := strings.Join(blocks, "\n\n")
-	if len(digest) <= maxDigestChars {
-		return digest
-	}
-	head := maxDigestChars / 3
-	tail := maxDigestChars - head
-	cutHead := head
-	for cutHead > 0 && !utf8.RuneStart(digest[cutHead]) {
-		cutHead--
-	}
-	cutTail := len(digest) - tail
-	for cutTail < len(digest) && !utf8.RuneStart(digest[cutTail]) {
-		cutTail++
-	}
-	elided := cutTail - cutHead
-	return digest[:cutHead] + "\n\n[… " + strconv.Itoa(elided) + " digest chars elided …]\n\n" + digest[cutTail:]
 }
 
 func compactionMessage(digest string) string {
@@ -193,8 +230,8 @@ func findCompactionCut(messages []provider.Message) int {
 	return cut
 }
 
-// Compact replaces an earlier slice of context with a deterministic local
-// digest. It returns true only when it actually archived something.
+// Compact replaces an earlier slice of context with a deterministic structured
+// local digest. It returns true only when it actually archived something.
 func (c *modelContext) Compact(force bool) bool {
 	if len(c.Messages) <= 2 {
 		return false
@@ -214,13 +251,14 @@ func (c *modelContext) Compact(force bool) bool {
 	if !force && contextChars(earlier) < minCompactionChars {
 		return false
 	}
-	digest := dialogueDigest(earlier)
+	digest := c.structuredDigest(earlier)
 	note := provider.Message{Role: "user", Content: compactionMessage(digest)}
 	next := make([]provider.Message, 0, len(messages)-len(earlier))
 	next = append(next, messages[0], note)
 	next = append(next, messages[cut:]...)
 	c.Messages = next
 	c.LastPromptTokens = 0
+	c.lastPromptChars = 0
 	return true
 }
 
@@ -294,4 +332,36 @@ func isContextOverflow(err error) bool {
 		return false
 	}
 	return contextOverflowPattern.MatchString(err.Error())
+}
+
+func truncateUTF8String(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	if max <= 0 {
+		return ""
+	}
+	cut := max
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
+func elideDigest(digest string, max int) string {
+	if len(digest) <= max {
+		return digest
+	}
+	head := max / 3
+	tail := max - head
+	cutHead := head
+	for cutHead > 0 && !utf8.RuneStart(digest[cutHead]) {
+		cutHead--
+	}
+	cutTail := len(digest) - tail
+	for cutTail < len(digest) && !utf8.RuneStart(digest[cutTail]) {
+		cutTail++
+	}
+	elided := cutTail - cutHead
+	return digest[:cutHead] + "\n\n[… " + strconv.Itoa(elided) + " digest chars elided …]\n\n" + digest[cutTail:]
 }

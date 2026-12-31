@@ -14,6 +14,7 @@ import (
 
 	"collab/node/internal/agent"
 	"collab/node/internal/config"
+	"collab/node/internal/mcp"
 	"collab/node/internal/model"
 	"collab/node/internal/provider"
 	"collab/node/internal/redact"
@@ -37,6 +38,7 @@ type Node struct {
 	supervisor *agent.Supervisor
 	createMu   sync.Mutex
 	ompRoles   *ompRoleCache
+	mcpMgr     *mcp.Manager
 }
 
 func New(runtime Runtime, st *store.Store, settings config.Settings) *Node {
@@ -66,6 +68,8 @@ func New(runtime Runtime, st *store.Store, settings config.Settings) *Node {
 		n.ompRoles = newOmpRoleCache(agent.ExecOmpRoleResolver{Binary: path}, ompRoleCacheTTL, ompRoleResolveTimeout)
 	}
 	n.supervisor = agent.NewSupervisor(st, streamer, n.currentSettings, n.log)
+	n.mcpMgr = mcp.New(cfg.MCP, st.CanonicalDataDir(), n.log)
+	n.supervisor.SetMCPManager(n.mcpMgr)
 	return n
 }
 
@@ -82,7 +86,12 @@ func (s *Node) maxRequestBytes() int64 {
 
 func (s *Node) RecoverWorkers() error { return s.supervisor.Recover() }
 
-func (s *Node) Shutdown() { s.supervisor.Shutdown() }
+func (s *Node) Shutdown() {
+	s.supervisor.Shutdown()
+	if s.mcpMgr != nil {
+		s.mcpMgr.Shutdown()
+	}
+}
 
 // Log records a redacted, bounded diagnostic line via the shared daily file.
 func (s *Node) Log(level, source, message string) {
@@ -229,6 +238,12 @@ func (s *Node) routeDevice(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.handleProjectRead(w, r)
+	case "/v1/project/search":
+		if r.Method != http.MethodPost {
+			writeError(w, 405, "method_not_allowed", "method not allowed")
+			return
+		}
+		s.handleProjectSearch(w, r)
 	case "/v1/agents":
 		if r.Method != http.MethodGet {
 			writeError(w, 405, "method_not_allowed", "method not allowed")
@@ -278,6 +293,14 @@ func (s *Node) routeDevice(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				s.handleGetWorker(w, r, parts[0])
+				return
+			}
+			if parts[1] == "result" {
+				if r.Method != http.MethodGet {
+					writeError(w, 405, "method_not_allowed", "method not allowed")
+					return
+				}
+				s.handleWorkerResult(w, r, parts[0])
 				return
 			}
 			if r.Method != http.MethodPost {

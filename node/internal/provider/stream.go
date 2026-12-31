@@ -17,13 +17,30 @@ import (
 type Error struct {
 	Status  int
 	Message string
+	// Class is the bounded failure class (rate_limited, server_error,
+	// network, ...). RetryAfter and Retries record provider retry metadata.
+	Class         string
+	RetryAfter    time.Duration
+	RetryAfterSet bool
+	Retries       int
+	Exhausted     bool
 }
 
 func (e *Error) Error() string {
+	base := e.Message
 	if e.Status > 0 {
-		return fmt.Sprintf("model request failed (%d): %s", e.Status, e.Message)
+		base = fmt.Sprintf("model request failed (%d): %s", e.Status, e.Message)
 	}
-	return e.Message
+	class := e.Class
+	if class == "" && e.Status > 0 {
+		if inferred, _ := classifyStatus(e.Status); inferred != "" {
+			class = inferred
+		}
+	}
+	if class != "" {
+		return base + " [" + class + "]"
+	}
+	return base
 }
 
 type streamUsage struct {

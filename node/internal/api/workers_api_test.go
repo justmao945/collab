@@ -19,6 +19,8 @@ var allowedSummaryKeys = map[string]bool{
 	"createdAt": true, "updatedAt": true, "startedAt": true, "finishedAt": true,
 	"elapsedMs": true, "turn": true, "currentActivity": true, "error": true,
 	"usage": true, "counts": true,
+	"toolLatencyMs": true, "retries": true, "failureClass": true,
+	"imagesDropped": true, "costUsd": true, "todoCounts": true, "currentTodo": true,
 }
 
 func assertSummaryBoundary(t *testing.T, raw []byte) map[string]any {

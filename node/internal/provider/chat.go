@@ -5,6 +5,25 @@ import (
 	"strings"
 )
 
+func wireContent(m Message) any {
+	if len(m.Images) == 0 {
+		return m.Content
+	}
+	parts := make([]map[string]any, 0, len(m.Images)+1)
+	if m.Content != "" {
+		parts = append(parts, map[string]any{"type": "text", "text": m.Content})
+	}
+	for _, img := range m.Images {
+		parts = append(parts, map[string]any{
+			"type": "image_url",
+			"image_url": map[string]any{
+				"url": "data:" + img.MimeType + ";base64," + img.Data,
+			},
+		})
+	}
+	return parts
+}
+
 // wireMessages converts logical context to the provider's Chat Completions
 // message list. Local context metadata is never sent.
 func wireMessages(messages []Message, compat Compat) ([]map[string]any, error) {
@@ -18,7 +37,7 @@ func wireMessages(messages []Message, compat Compat) ([]map[string]any, error) {
 	for _, m := range messages {
 		switch m.Role {
 		case "system", "user":
-			out = append(out, map[string]any{"role": m.Role, "content": m.Content})
+			out = append(out, map[string]any{"role": m.Role, "content": wireContent(m)})
 		case "assistant":
 			wire := map[string]any{"role": "assistant"}
 			content := m.Content
@@ -60,7 +79,7 @@ func wireMessages(messages []Message, compat Compat) ([]map[string]any, error) {
 			out = append(out, map[string]any{
 				"role":         "tool",
 				"tool_call_id": m.ToolCallID,
-				"content":      m.Content,
+				"content":      wireContent(m),
 			})
 		default:
 			return nil, fmt.Errorf("unsupported model message role %q", m.Role)

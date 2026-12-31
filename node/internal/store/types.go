@@ -103,6 +103,13 @@ func copyWorkerRecord(in model.WorkerRecord) model.WorkerRecord {
 	out := in
 	out.ChangedPaths = append([]string{}, in.ChangedPaths...)
 	out.TestEvidence = append([]string{}, in.TestEvidence...)
+	if in.Skills != nil {
+		out.Skills = append([]model.SkillSnapshot{}, in.Skills...)
+	}
+	if in.MCP != nil {
+		mcpSnap := *in.MCP
+		out.MCP = &mcpSnap
+	}
 	return out
 }
 
