@@ -50,6 +50,17 @@ class ModelCatalogTest {
     }
 
     @Test
+    fun ompProviderResolvesForReadOnlyChildAgentSummary() {
+        val omp = ProviderCatalog.require(ProviderCatalog.OMP)
+        assertEquals("omp", omp.id)
+        assertEquals("omp", omp.name)
+        assertEquals(omp, ProviderCatalog.find(ProviderCatalog.OMP))
+        assertEquals(omp, ProviderCatalog.resolve(ProviderCatalog.OMP))
+        // Display-only: never part of the local Director provider or key-presence lists.
+        assertTrue(ProviderCatalog.providers.none { it.id == ProviderCatalog.OMP })
+    }
+
+    @Test
     fun switchingFromK31ProMaxToK32FlashLandsOnHigh() {
         val pro = ModelCatalog.require(ProviderCatalog.KIMI_CODE, ProviderCatalog.KIMI_MODEL)
         val flash = ModelCatalog.require(ProviderCatalog.KIMI_CODE, ProviderCatalog.KIMI_FLASH_MODEL)

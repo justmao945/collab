@@ -60,7 +60,7 @@ class DirectorMutationCatchupTest {
         nodeData.catalog.replace(
             "node-1",
             listOf(ProjectInfo("p1", "Project", "/work", 0)),
-            listOf(NodeAgent(id = "prof-1", name = "Builder")),
+            app.collab.fakeNodeAgents(),
         )
         val keyGen = KeyGenerator.getInstance("AES").apply { init(256) }
         settingsStore = SettingsStore(
@@ -140,7 +140,7 @@ class DirectorMutationCatchupTest {
             ModelToolCall(
                 "rep_1",
                 "task",
-                """{"projectId":"p1","profileId":"prof-1","brief":"Build it"}""",
+                """{"projectId":"p1","tier":"small","brief":"Build it"}""",
             ),
             "assistant:1",
         )

@@ -284,19 +284,7 @@ class DirectorToolsTest {
     @Test
     fun nodeToolsValidateArgumentsAndDelegateTaskReusesPersistentRequestId() = runTest {
         nodeGateway.projects = listOf(ProjectInfo("p1", "App", "/work", 2))
-        nodeGateway.agents = listOf(
-            NodeAgent(
-                id = "prof-1",
-                name = "Builder",
-                description = "Writes code",
-                provider = "kimi",
-                modelAlias = "kimi",
-                modelName = "Kimi",
-                modelId = "k3",
-                effort = "high",
-                revision = 4,
-            ),
-        )
+        nodeGateway.agents = app.collab.fakeNodeAgents()
         val idleWorker = WorkerSummary(
             id = "w1",
             name = "Builder",
@@ -341,34 +329,42 @@ class DirectorToolsTest {
         assertEquals("readProject:p1:README.md:5:2000", nodeGateway.calls.last())
 
         val profiles = tools.execute(ModelToolCall("p3", "agent_list", "{}"), "assistant:1")
-        val profileJson = parseObject(profiles)["agents"]!!.jsonArray.single().jsonObject
-        assertEquals("Builder", profileJson["name"]!!.jsonPrimitive.content)
-        assertEquals("k3", profileJson["modelId"]!!.jsonPrimitive.content)
-        assertEquals("prof-1", nodeData.agents.single().id)
+        val profileRows = parseObject(profiles)["agents"]!!.jsonArray.map { it.jsonObject }
+        assertEquals(listOf("small", "good", "slow"), profileRows.map { it["tier"]!!.jsonPrimitive.content })
+        assertEquals(listOf("builtin", "builtin", "builtin"), profileRows.map { it["executor"]!!.jsonPrimitive.content })
+        val profileJson = profileRows.first()
+        assertEquals("Small Worker", profileJson["profileName"]!!.jsonPrimitive.content)
+        assertEquals("small", profileJson["profileId"]!!.jsonPrimitive.content)
+        assertEquals("DeepSeek V4.1 Flash", profileJson["modelName"]!!.jsonPrimitive.content)
+        assertEquals("opencode-go", profileJson["provider"]!!.jsonPrimitive.content)
+        assertEquals("low", profileJson["effort"]!!.jsonPrimitive.content)
+        assertEquals("", profileJson["role"]!!.jsonPrimitive.content)
+        assertTrue(profileJson["configured"]!!.jsonPrimitive.booleanOrNull == true)
+        assertTrue(nodeData.agents.any { it.id == "small" })
 
         val delegateCall = ModelToolCall(
             "call_delegate",
             "task",
-            """{"projectId":"p1","profileId":"prof-1","brief":"Build the app"}""",
+            """{"projectId":"p1","tier":"small","brief":"Build the app"}""",
         )
         val missingProject = tools.execute(
             ModelToolCall(
                 "call_missing_project",
                 "task",
-                """{"profileId":"prof-1","brief":"Build the app"}""",
+                """{"tier":"small","brief":"Build the app"}""",
             ),
             "assistant:prompt-1:1",
         )
         assertEquals("invalid_arguments", errorCode(missingProject))
-        val missingProfile = tools.execute(
+        val missingTier = tools.execute(
             ModelToolCall(
-                "call_missing_profile",
+                "call_missing_tier",
                 "task",
                 """{"projectId":"p1","brief":"Build the app"}""",
             ),
             "assistant:prompt-1:1",
         )
-        assertEquals("invalid_arguments", errorCode(missingProfile))
+        assertEquals("invalid_arguments", errorCode(missingTier))
 
         val first = tools.execute(delegateCall, "assistant:prompt-1:1")
         val second = tools.execute(delegateCall, "assistant:prompt-1:1")
@@ -381,7 +377,7 @@ class DirectorToolsTest {
         val requestIdFromSecondCall = createCalls[1].split(":")[1]
         assertEquals("Retrying the same tool call must reuse the persisted requestId", requestIdFromCall, requestIdFromSecondCall)
         val createRequest = nodeGateway.workerCreateRequests.last()
-        assertEquals(WorkerCreateRequest(requestIdFromCall, "p1", "prof-1", "Build the app"), createRequest)
+        assertEquals(WorkerCreateRequest(requestIdFromCall, "p1", "small", "Build the app"), createRequest)
         val delegated = workers.get(firstWorker["id"]!!.jsonPrimitive.content)
         assertNotNull(delegated)
         assertTrue(
@@ -469,7 +465,7 @@ class DirectorToolsTest {
             tools.execute(ModelToolCall("1", "project_list", "{}"), "assistant:1"),
             tools.execute(ModelToolCall("2", "agent_list", "{}"), "assistant:1"),
             tools.execute(
-                ModelToolCall("3", "task", """{"projectId":"p","profileId":"x","brief":"b"}"""),
+                ModelToolCall("3", "task", """{"projectId":"p","tier":"small","brief":"b"}"""),
                 "assistant:1",
             ),
             tools.execute(ModelToolCall("4", "task_status", """{"workerId":"w"}"""), "assistant:1"),

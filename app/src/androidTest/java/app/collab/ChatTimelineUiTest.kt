@@ -1,5 +1,6 @@
 package app.collab
 
+import android.graphics.Bitmap
 import android.os.SystemClock
 import android.text.method.LinkMovementMethod
 import android.view.View
@@ -9,6 +10,7 @@ import android.widget.TextView
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -20,17 +22,21 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import app.collab.db.TimelineMessageEntity
 import app.collab.model.ModelCompletion
 import app.collab.model.ModelDelta
 import app.collab.model.ModelToolCall
 import app.collab.model.ToolSpec
 import app.collab.net.DirectorGateway
+import java.io.File
+import java.io.FileOutputStream
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
@@ -183,6 +189,68 @@ class ChatTimelineUiTest {
             ),
         )
         waitForText("history item 9")
+    }
+
+    @Test
+    fun smallUpwardDragReleasesFollowUntilDraggedBackToBottom() {
+        reset()
+        seedTimeline((0 until 8).map { index ->
+            TimelineMessageEntity(
+                id = "history-$index", role = "user",
+                content = "history item $index\n" + filler(),
+                createdAt = (index + 1).toLong(), status = "complete",
+            )
+        })
+        launchAndWait()
+        waitForText("history item 7")
+        val before = lastTimelineRowBounds()
+        // Small finger drag downward pulls content down within 48 dp to reveal older messages.
+        composeRule.onNodeWithTag("timeline_list").performTouchInput {
+            swipe(center, Offset(center.x, center.y + 30f), 300)
+        }
+        composeRule.waitForIdle()
+        SystemClock.sleep(500)
+        composeRule.waitForIdle()
+        val after = lastTimelineRowBounds()
+        captureTimeline("timeline-small-drag.png", "before=$before after=$after")
+        assertTrue("list rests above end: before=$before after=$after", after.top > before.top + 10f)
+
+        // Streaming/new rows must not pull a released list back to the bottom.
+        val row7Top = rowTextTop("history item 7")
+        appendRow(TimelineMessageEntity("history-8", "user", "history item 8", 9, "complete"))
+        SystemClock.sleep(500)
+        composeRule.waitForIdle()
+        assertEquals(
+            "released list must not be pulled back by a new row",
+            row7Top,
+            rowTextTop("history item 7"),
+            1f,
+        )
+        // Dragging back toward the bottom re-latches follow for later rows.
+        composeRule.onNodeWithTag("timeline_list").performTouchInput { swipeUp() }
+        composeRule.waitForIdle()
+        appendRow(TimelineMessageEntity("history-9", "user", "history item 9", 10, "complete"))
+        waitForText("history item 9")
+    }
+
+    private fun lastTimelineRowBounds() =
+        composeRule.onAllNodesWithTag("timeline_user", useUnmergedTree = true)
+            .fetchSemanticsNodes().maxByOrNull { it.boundsInRoot.top }!!.boundsInRoot
+
+    private fun rowTextTop(text: String): Float =
+        composeRule.onAllNodesWithText(text, substring = true, useUnmergedTree = true)
+            .fetchSemanticsNodes().minByOrNull { it.boundsInRoot.top }!!.boundsInRoot.top
+
+    private fun captureTimeline(name: String, note: String) {
+        composeRule.waitForIdle()
+        SystemClock.sleep(350)
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+        val bitmap = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, "screenshots")
+        dir.mkdirs()
+        FileOutputStream(File(dir, name)).use { it -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        File(dir, "timeline-small-drag.txt").writeText(note + "\n")
     }
 
     @Test

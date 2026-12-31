@@ -84,7 +84,7 @@ class ChannelNodeClientTest {
 
     private fun summaryJson(id: String = "w1", status: String = "running"): String =
         """{"id":"$id","name":"Builder","projectId":"fixture","projectName":"Fixture", """ +
-            """"profileId":"task","profileName":"Task","profileRevision":2,"modelAlias":"fixture", """ +
+            """"profileId":"small","profileName":"Small Worker","profileRevision":2,"modelAlias":"fixture", """ +
             """"modelName":"Fixture Model","effort":"high","status":"$status", """ +
             """"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:05Z", """ +
             """"startedAt":"2026-01-01T00:00:01Z","finishedAt":"2026-01-01T00:00:04Z", """ +
@@ -164,13 +164,20 @@ class ChannelNodeClientTest {
                 request.path == "/v1/projects" ->
                     """{"projects":[{"id":"fixture","name":"Fixture","root":"/work","activeWorkers":2}]}"""
                 request.path == "/v1/agents" ->
-                    """{"agents":[{"id":"task","name":"Task","description":"Builds","provider":"kimi",""" +
-                        """"modelAlias":"k3","modelName":"Kimi","modelId":"k3.1-pro","effort":"high","revision":3}]}"""
-                request.path == "/v1/agents/task" ->
-                    """{"id":"task","name":"Task","description":"Builds","provider":"kimi",""" +
-                        """"modelAlias":"k3","modelName":"Kimi","modelId":"k3.1-pro","effort":"high",""" +
-                        """"revision":3,"contextWindow":1000000,"contextThresholdPercent":50,""" +
+                    """{"agents":[{"id":"small","name":"Small Worker","description":"Builds","provider":"opencode-go","modelAlias":"deepseek-v4.1-flash",""" +
+                        """"modelName":"DeepSeek V4.1 Flash","modelId":"deepseek-v4.1-flash","effort":"low","revision":3,"tier":"small",""" +
+                        """"executor":"builtin","role":"","configured":true},{"id":"omp-small","name":"omp Small","description":"Runs via omp",""" +
+                        """"provider":"omp","modelAlias":"omp","modelName":"omp default","modelId":"","effort":"","revision":3,"tier":"small",""" +
+                        """"executor":"omp","role":"smol","configured":false}]}"""
+                request.path == "/v1/agents/small" ->
+                    """{"id":"small","name":"Small Worker","description":"Builds","provider":"opencode-go","modelAlias":"deepseek-v4.1-flash",""" +
+                        """"modelName":"DeepSeek V4.1 Flash","modelId":"deepseek-v4.1-flash","effort":"low","revision":3,"tier":"small",""" +
+                        """"executor":"builtin","role":"","configured":true,"contextWindow":1000000,"contextThresholdPercent":50,""" +
                         """"prompt":"Read-only prompt","tools":[{"name":"read","description":"Read files"}]}"""
+                request.path == "/v1/agents/omp-small" ->
+                    """{"id":"omp-small","name":"omp Small","description":"Runs via omp","provider":"omp","modelAlias":"omp",""" +
+                        """"modelName":"omp default","modelId":"","effort":"","revision":3,"tier":"small","executor":"omp",""" +
+                        """"role":"smol","configured":false,"tools":[]}"""
                 request.path == "/v1/providers" ->
                     """{"providers":[{"id":"kimi-code","name":"Kimi Code","configured":true}]}"""
                 request.path == "/v1/projects/read" ->
@@ -192,10 +199,20 @@ class ChannelNodeClientTest {
         val info = client.getNode(connection)
         assertEquals(NodeInfo("node-1", "Test Node", "1.2.3", "2026-01-01T00:00:00Z"), info)
         assertEquals(listOf(ProjectInfo("fixture", "Fixture", "/work", 2)), client.getProjects(connection))
-        assertEquals("task", client.getAgents(connection).single().id)
-        val detail = client.getAgent(connection, "task")
+        val agents = client.getAgents(connection)
+        assertEquals(listOf("small", "omp-small"), agents.map { it.id })
+        assertEquals("small" to "builtin", agents[0].tier to agents[0].executor)
+        assertEquals(true, agents[0].configured)
+        assertEquals("omp" to "smol", agents[1].executor to agents[1].role)
+        assertEquals(false, agents[1].configured)
+        val detail = client.getAgent(connection, "small")
         assertEquals("Read-only prompt", detail.prompt)
+        assertEquals("small" to "builtin", detail.tier to detail.executor)
         assertEquals(listOf(NodeAgentTool("read", "Read files")), detail.tools)
+        val ompDetail = client.getAgent(connection, "omp-small")
+        assertEquals("omp" to "omp", ompDetail.provider to ompDetail.executor)
+        assertEquals("smol", ompDetail.role)
+        assertTrue(ompDetail.prompt.isEmpty() && ompDetail.tools.isEmpty() && ompDetail.contextWindow == 0)
         assertEquals("kimi-code", client.getProviders(connection).single().id)
         assertEquals("hello", client.readProject(connection, "fixture", "README.md", 0, 10)["content"]!!.jsonPrimitive.content)
         val page = client.getWorkers(connection, activeOnly = true, after = null, limit = 200)
@@ -206,7 +223,7 @@ class ChannelNodeClientTest {
         assertEquals("w1", client.getWorker(connection, "w1").id)
         val created = client.createWorker(
             connection,
-            WorkerCreateRequest(requestId = "req-1", projectId = "fixture", profileId = "task", brief = "Do it"),
+            WorkerCreateRequest(requestId = "req-1", projectId = "fixture", profileId = "small", brief = "Do it"),
         )
         assertEquals("queued", created.status)
         assertEquals("cancelled", client.steerWorker(connection, "w1", "req-2", "steer").status)
@@ -217,18 +234,18 @@ class ChannelNodeClientTest {
         assertEquals("GET", requests[0].method)
         assertEquals("Bearer device-token", requests[0].headers["Authorization"])
         assertNull(requests[0].body)
-        assertEquals("/v1/workers?limit=200&active=true", requests[6].path)
-        assertEquals("/v1/workers?limit=200&after=cursor-1", requests[7].path)
-        assertEquals("POST", requests[9].method)
-        assertEquals("Bearer device-token", requests[9].headers["Authorization"])
-        assertEquals("application/json; charset=utf-8", requests[9].headers["Content-Type"])
+        assertEquals("/v1/workers?limit=200&active=true", requests[7].path)
+        assertEquals("/v1/workers?limit=200&after=cursor-1", requests[8].path)
+        assertEquals("POST", requests[10].method)
+        assertEquals("Bearer device-token", requests[10].headers["Authorization"])
+        assertEquals("application/json; charset=utf-8", requests[10].headers["Content-Type"])
         val createBody = NodeJson.parseToJsonElement(
-            String(ChannelCrypto.decodeBase64Strict(requests[9].body!!)),
+            String(ChannelCrypto.decodeBase64Strict(requests[10].body!!)),
         ).jsonObject
         assertEquals(setOf("requestId", "projectId", "profileId", "brief"), createBody.keys)
         assertEquals("req-1", createBody["requestId"]!!.jsonPrimitive.content)
-        assertTrue(requests[10].headers.containsKey("Authorization"))
         assertTrue(requests[11].headers.containsKey("Authorization"))
+        assertTrue(requests[12].headers.containsKey("Authorization"))
         client.closeNode("node-1")
     }
 

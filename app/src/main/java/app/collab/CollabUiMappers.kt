@@ -1,5 +1,6 @@
 package app.collab
 
+import app.collab.model.ChildAgentExecutorPrefs
 import app.collab.model.NodeAgent
 import app.collab.model.NodeAgentItem
 import app.collab.model.NodeInfo
@@ -58,6 +59,8 @@ internal fun CollabUiState.clearedAfterReset(customWallpaperAvailable: Boolean):
     workers = emptyList(),
     workerNodeIds = emptyMap(),
     agents = emptyList(),
+    providerQuotas = emptyMap(),
+    childAgentExecutor = ChildAgentExecutorPrefs.default(),
     projects = emptyList(),
     pairedNodes = emptyList(),
     syncStatusByNode = emptyMap(),

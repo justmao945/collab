@@ -33,13 +33,7 @@ fun SettingsRootScreen(
     viewModel: CollabViewModel,
 ) {
     val pairedNodes = state.pairedNodes
-    val agents = if (pairedNodes.isEmpty()) emptyList() else state.agents
     val configuredProviders = ProviderCatalog.providers.count { state.providerKeyPresent[it.id] == true }
-    val agentsSummary = stringResource(
-        R.string.settings_agents_summary,
-        agents.size,
-        state.agentSettings.model.name,
-    )
     val modelsSummary = stringResource(
         R.string.settings_models_summary,
         configuredProviders,
@@ -86,7 +80,7 @@ fun SettingsRootScreen(
                     Column(modifier = Modifier.padding(6.dp)) {
                         SettingsRow(
                             title = stringResource(R.string.settings_agent),
-                            subtitle = agentsSummary,
+                            subtitle = stringResource(R.string.settings_agents_summary),
                             iconRes = R.drawable.ic_agent,
                             onClick = { viewModel.navigate(AppRoute.Agents) },
                             testTag = "settings_agent",

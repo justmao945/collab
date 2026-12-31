@@ -1,5 +1,6 @@
 package app.collab.director
 
+import app.collab.model.ChildAgentTier
 import app.collab.model.ToolSpec
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -73,28 +74,48 @@ internal fun directorToolSpecs(): List<ToolSpec> = listOf(
         ),
         ToolSpec(
             name = "agent_list",
-            description = "List built-in child agents across all paired Agent Nodes. Every agent carries " +
-                "its nodeId and nodeName; a node's agents and projects are fetched first when its " +
-                "catalog is empty or stale.",
+            description = "List what each child-agent tier runs on across all paired Agent Nodes: " +
+                "one entry per node and tier (small, good, slow) for the executor selected by the " +
+                "user on this device (built-in agent, omp, or another executor in the node catalog), " +
+                "with tier, executor, profileId, configured, provider, modelName, effort and role. " +
+                "An entry with configured false and an empty profileId means that node lacks the " +
+                "selected executor. Each entry carries nodeId and nodeName; a node's catalog is " +
+                "fetched first when empty or stale.",
             parameters = objectSchema(buildJsonObject {}, emptyList()),
         ),
         ToolSpec(
             name = "task",
-            description = "Create a child agent worker on an Agent Node for a project and profile. " +
-                "This is the default for substantial implementation and for multi-file or cross-module " +
+            description = "Create a child agent worker on an Agent Node for a project and tier. " +
+                "Choose tier: small for quick mechanical or bounded subtasks, good for implementation " +
+                "and most day-to-day work, slow for deep analysis or hard problems. Each tier runs on " +
+                "the executor the user selected on this device (built-in agent, omp, or another " +
+                "executor shown by agent_list). This is the " +
+                "default for substantial implementation and for multi-file or cross-module " +
                 "exploration, architecture analysis and broad symbol or search work. The brief must be " +
                 "self-contained: objective, starting paths or symbols, constraints, read/write scope, " +
                 "acceptance criteria and required evidence; exploration-only briefs forbid edits. " +
-                "Pass nodeId when the user named a node or the profile/project exists on exactly one " +
-                "node; when several nodes match and none was named, the app asks the user to choose.",
+                "Pass nodeId when the user named a node or the project exists on exactly one node; " +
+                "when several nodes match and none was named, the app asks the user to choose.",
             parameters = objectSchema(
                 properties = buildJsonObject {
                     put("nodeId", stringProp("Optional pairing node id to select when several nodes match."))
                     put("projectId", stringProp("Project id."))
-                    put("profileId", stringProp("Built-in agent profile id."))
+                    put(
+                        "tier",
+                        buildJsonObject {
+                            put("type", "string")
+                            put("description", "Child-agent tier: small, good, or slow.")
+                            put(
+                                "enum",
+                                buildJsonArray {
+                                    ChildAgentTier.ordered.forEach { add(JsonPrimitive(it.id)) }
+                                },
+                            )
+                        },
+                    )
                     put("brief", stringProp("Task brief (max 8000 chars)."))
                 },
-                required = listOf("projectId", "profileId", "brief"),
+                required = listOf("projectId", "tier", "brief"),
             ),
         ),
         ToolSpec(

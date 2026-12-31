@@ -8,6 +8,9 @@ import app.collab.director.PendingNodeSelectionRequest
 import app.collab.director.PendingTaskCancelRequest
 import app.collab.model.ACTIVE_WORKER_STATUSES
 import app.collab.model.AgentSettings
+import app.collab.model.ChildAgentExecutorId
+import app.collab.model.ChildAgentExecutorPrefs
+import app.collab.model.ChildAgentTier
 import app.collab.model.NodeAgent
 import app.collab.model.NodeAgentDetail
 import app.collab.model.NodeAgentItem
@@ -20,6 +23,7 @@ import app.collab.model.STATUS_RUNNING
 import app.collab.model.WorkerSummary
 import app.collab.model.shortNodeId
 import app.collab.net.SyncStatus
+import app.collab.provider.ProviderQuota
 import app.collab.provider.ProviderUsage
 
 sealed interface ProviderUsageState {
@@ -36,6 +40,10 @@ sealed interface AppRoute {
     data object Settings : AppRoute
     data object Agents : AppRoute
     data object ChildAgents : AppRoute
+    data class ChildAgentGroup(
+        val executorId: String,
+        val nodeId: String? = null,
+    ) : AppRoute
     data class ChildAgentDetail(val agentId: String, val nodeId: String? = null) : AppRoute
     data object LargeModels : AppRoute
     data class ProviderDetail(val providerId: String) : AppRoute
@@ -55,6 +63,9 @@ object RouteCodec {
         AppRoute.Settings -> "settings"
         AppRoute.Agents -> "settings:agents"
         AppRoute.ChildAgents -> "settings:agents:children"
+        is AppRoute.ChildAgentGroup -> route.nodeId?.let {
+            "settings:agents:children:group:$it:${route.executorId}"
+        } ?: "settings:agents:children:group:${route.executorId}"
         is AppRoute.ChildAgentDetail -> route.nodeId?.let {
             "settings:agents:children:$it:${route.agentId}"
         } ?: "settings:agents:children:${route.agentId}"
@@ -80,6 +91,14 @@ object RouteCodec {
             raw == "settings" -> AppRoute.Settings
             raw == "settings:agents" -> AppRoute.Agents
             raw == "settings:agents:children" -> AppRoute.ChildAgents
+            raw.startsWith("settings:agents:children:group:") -> {
+                val rest = raw.removePrefix("settings:agents:children:group:")
+                val split = rest.indexOf(':')
+                if (split > 0) AppRoute.ChildAgentGroup(
+                    rest.substring(split + 1),
+                    rest.substring(0, split),
+                ) else AppRoute.ChildAgentGroup(rest)
+            }
             raw.startsWith("settings:agents:children:") -> {
                 val rest = raw.removePrefix("settings:agents:children:")
                 val split = rest.indexOf(':')
@@ -119,6 +138,7 @@ object RouteCodec {
         AppRoute.Settings -> AppRoute.Chat
         AppRoute.Agents -> AppRoute.Settings
         AppRoute.ChildAgents -> AppRoute.Agents
+        is AppRoute.ChildAgentGroup -> AppRoute.ChildAgents
         is AppRoute.ChildAgentDetail -> AppRoute.ChildAgents
         AppRoute.LargeModels -> AppRoute.Settings
         is AppRoute.ProviderDetail -> AppRoute.LargeModels
@@ -133,16 +153,25 @@ object RouteCodec {
     fun childAgentOriginFor(previous: AppRoute, savedOrigin: String?): String = when (previous) {
         is AppRoute.ChildAgentDetail ->
             savedOrigin?.takeIf(::isChildAgentOrigin) ?: encode(AppRoute.ChildAgents)
+        is AppRoute.ChildAgentGroup -> encode(previous)
         AppRoute.Node -> encode(AppRoute.Node)
         else -> encode(AppRoute.ChildAgents)
     }
 
     private fun isChildAgentOrigin(encoded: String): Boolean =
-        encoded == encode(AppRoute.Node) || encoded == encode(AppRoute.ChildAgents)
+        encoded == encode(AppRoute.Node) ||
+            encoded == encode(AppRoute.ChildAgents) ||
+            encoded.startsWith(CHILD_AGENT_GROUP_PREFIX)
+
+    private const val CHILD_AGENT_GROUP_PREFIX = "settings:agents:children:group:"
 
     /** Missing or invalid saved origin restores safely to the child-agents list. */
-    fun childAgentBackParent(savedOrigin: String?): AppRoute =
-        if (savedOrigin == encode(AppRoute.Node)) AppRoute.Node else AppRoute.ChildAgents
+    fun childAgentBackParent(savedOrigin: String?): AppRoute {
+        if (savedOrigin.isNullOrBlank() || !isChildAgentOrigin(savedOrigin)) {
+            return AppRoute.ChildAgents
+        }
+        return decode(savedOrigin)
+    }
 }
 
 data class TimelineItem(
@@ -292,6 +321,7 @@ data class CollabUiState(
     val todo: List<TodoEntity> = emptyList(),
     val workers: List<WorkerSummary> = emptyList(),
     val agents: List<NodeAgentItem> = emptyList(),
+    val childAgentExecutor: ChildAgentExecutorId = ChildAgentExecutorPrefs.default(),
     val projects: List<NodeProjectItem> = emptyList(),
     val pairedNodes: List<PairedNode> = emptyList(),
     val syncStatusByNode: Map<String, SyncStatus> = emptyMap(),
@@ -310,6 +340,7 @@ data class CollabUiState(
     val providerKeyLoaded: Map<String, String> = emptyMap(),
     val providerKeysLoadedReady: Boolean = false,
     val providerUsage: Map<String, ProviderUsageState> = emptyMap(),
+    val providerQuotas: Map<String, ProviderQuota> = emptyMap(),
     val keyTestRunning: String? = null,
     val keyTestStatus: Map<String, UiText> = emptyMap(),
     val pairing: Boolean = false,

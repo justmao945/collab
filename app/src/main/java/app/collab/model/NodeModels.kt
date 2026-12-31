@@ -67,6 +67,10 @@ data class NodeAgentItem(
     val modelId: String get() = agent.modelId
     val effort: String get() = agent.effort
     val revision: Int get() = agent.revision
+    val tier: String get() = agent.tier
+    val executor: String get() = agent.executor
+    val role: String get() = agent.role
+    val configured: Boolean get() = agent.configured
 }
 
 /** UI-facing project row carrying its owning node label. */

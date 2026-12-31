@@ -22,10 +22,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.collab.model.AgentSettings
+import app.collab.model.ChildAgentExecutorIds
+import app.collab.model.ChildAgentTier
 import app.collab.model.DEFAULT_AGENT_PROMPT
-import app.collab.model.NodeAgent
-import app.collab.model.NodeAgentDetail
-import app.collab.model.NodeAgentTool
 import app.collab.model.ProjectInfo
 import app.collab.model.WorkerSummary
 import app.collab.provider.ProviderCatalog
@@ -47,32 +46,8 @@ class SettingsRegressionUiTest {
     private lateinit var viewModel: CollabViewModel
     private var scenario: ActivityScenario<MainActivity>? = null
 
-    private val agent = NodeAgent(
-        id = "p1",
-        name = "Builder",
-        description = "Implementation",
-        provider = "kimi",
-        modelAlias = "kimi",
-        modelName = "Kimi K2",
-        modelId = "k2",
-        effort = "low",
-        revision = 2,
-    )
-    private val agentDetail = NodeAgentDetail(
-        id = "p1",
-        name = "Builder",
-        description = "Implementation",
-        provider = "kimi",
-        modelAlias = "kimi",
-        modelName = "Kimi K2",
-        modelId = "k2",
-        effort = "low",
-        revision = 2,
-        contextWindow = 1_000_000,
-        contextThresholdPercent = 50,
-        prompt = "Read-only child prompt",
-        tools = listOf(NodeAgentTool("read", "Read files")),
-    )
+    private val agent = fakeBuiltinAgent(ChildAgentTier.SMALL)
+    private val agentDetail = fakeAgentDetail(agent)
     private val project = ProjectInfo(id = "proj", name = "Collab App", root = "/work", activeWorkers = 1)
     private val worker = WorkerSummary(
         id = "w1",
@@ -153,12 +128,12 @@ class SettingsRegressionUiTest {
     fun builtInChildAgentsAreReadOnlyFromNode() {
         val gateway = FakeUiNodeGateway().apply {
             projects = listOf(project)
-            agents = listOf(agent)
-            agentDetails = mapOf("p1" to agentDetail)
+            agents = fakeNodeAgents()
+            agentDetails = fakeAgentDetails()
         }
         assertTrue(runBlocking { app.container.resetForTests(gateway, FakeUiKimiGateway()) })
         runBlocking { app.container.stores!!.cache.savePaired(CollabTestSupport.pairedNode()) }
-        launchAndWait { it.agents.any { agent -> agent.id == "p1" } && it.pairedNodes.isNotEmpty() }
+        launchAndWait { it.agents.any { agent -> agent.id == "small" } && it.pairedNodes.isNotEmpty() }
 
         openFunctions()
         composeRule.onNodeWithTag("function_item_settings").performClick()
@@ -168,9 +143,12 @@ class SettingsRegressionUiTest {
         composeRule.onNodeWithTag("agent_row_director").assertIsDisplayed()
         composeRule.onNodeWithTag("agent_row_children").performClick()
         waitForTag("settings_child_agents_screen")
-        waitForTag("child_agent_row_p1")
-        composeRule.onNodeWithText("Builder").assertIsDisplayed()
-        composeRule.onAllNodesWithText("Kimi K2", substring = true).fetchSemanticsNodes().isNotEmpty()
+        waitForTag("child_agent_group_builtin")
+        waitForTag("child_agent_group_omp")
+        composeRule.onNodeWithText("Built-in agent").assertIsDisplayed()
+        composeRule.onNodeWithText("omp agent").assertIsDisplayed()
+        composeRule.onAllNodesWithText("DeepSeek V4.1 Flash", substring = true)
+            .fetchSemanticsNodes().isNotEmpty()
         assertTrue(
             "read-only built-in agents have no create control",
             composeRule.onAllNodesWithTag("child_agents_new").fetchSemanticsNodes().isEmpty(),
@@ -180,21 +158,29 @@ class SettingsRegressionUiTest {
         CollabTestSupport.waitFor("manual refresh fetches agents") {
             gateway.calls.count { it == "getAgents" } > beforeRefresh
         }
-        composeRule.onNodeWithTag("child_agent_row_p1").performClick()
+        composeRule.onNodeWithTag("child_agent_group_builtin").performClick()
+        waitForTag("settings_child_agent_group_screen")
+        waitForTag("child_agent_group_tier_small")
+        waitForTag("child_agent_group_tier_good")
+        waitForTag("child_agent_group_tier_slow")
+        composeRule.onNodeWithText("Small").assertIsDisplayed()
+        composeRule.onNodeWithText("Lightweight").assertIsDisplayed()
+        composeRule.onNodeWithTag("child_agent_group_tier_small").performClick()
         waitForTag("settings_child_agent_detail_screen")
         waitForTag("child_agent_detail_summary")
-        waitForText("Implementation")
+        waitForText("Quick mechanical", substring = true)
         waitForText("Compacts older context at 50%", substring = true)
         waitForText("Fixed by the Node runtime for child agents at 50%", substring = true)
         composeRule.onNodeWithTag("child_agent_status").assertIsDisplayed()
         composeRule.onNodeWithTag("child_agent_effort_value").assertTextEquals("low")
         composeRule.onNodeWithTag("child_agent_threshold_value").assertTextEquals("50%")
         composeRule.onNodeWithTag("child_agent_prompt_toggle").performClick()
-        waitForText("Read-only child prompt")
-        composeRule.onNodeWithTag("child_agent_prompt_text").assertTextContains("Read-only child prompt")
+        waitForText("Built-in read-only child agent prompt.")
+        composeRule.onNodeWithTag("child_agent_prompt_text")
+            .assertTextContains("Built-in read-only child agent prompt.")
         composeRule.onNodeWithTag("child_agent_tools_toggle").performScrollTo().performClick()
         waitForTag("child_agent_tools_list")
-        waitForText("Read files")
+        waitForText("Read a file")
         assertTrue(
             "read-only agent detail never shows edit/archive/autosave/threshold controls",
             listOf(
@@ -207,7 +193,45 @@ class SettingsRegressionUiTest {
                 composeRule.onAllNodesWithText("Edit").fetchSemanticsNodes().isEmpty(),
         )
         composeRule.onNodeWithTag("top_bar_back").performClick()
+        waitForTag("settings_child_agent_group_screen")
+        composeRule.onNodeWithTag("top_bar_back").performClick()
         waitForTag("settings_child_agents_screen")
+
+        // Selecting omp for all tiers persists locally from its agent page; omp detail shows reported config.
+        composeRule.onNodeWithTag("child_agent_group_omp").performClick()
+        waitForTag("settings_child_agent_group_screen")
+        waitForTag("child_agent_group_use")
+        composeRule.onNodeWithTag("child_agent_group_use").performClick()
+        CollabTestSupport.waitFor("executor switched to omp") {
+            viewModel.uiState.value.childAgentExecutor == ChildAgentExecutorIds.OMP
+        }
+        composeRule.waitForIdle()
+        waitForTag("child_agent_group_in_use")
+        waitForText("Role smol")
+        composeRule.onNodeWithTag("child_agent_group_tier_small").performClick()
+        waitForTag("settings_child_agent_detail_screen")
+        waitForTag("child_agent_detail_node_badge")
+        waitForTag("child_agent_role_value")
+        composeRule.onNodeWithTag("child_agent_role_value").assertTextEquals("smol")
+        waitForTag("child_agent_model_value")
+        composeRule.onNodeWithTag("child_agent_model_value")
+            .assertTextEquals("Kimi Code · Kimi K3.2 Flash")
+        waitForTag("child_agent_thinking_value")
+        composeRule.onNodeWithTag("child_agent_thinking_value").assertTextEquals("high")
+        waitForTag("child_agent_context_window_value")
+        composeRule.onNodeWithTag("child_agent_context_window_value").assertTextEquals("1M")
+        assertTrue(
+            "omp detail never shows prompt, tools or threshold",
+            listOf(
+                "child_agent_detail_summary",
+                "child_agent_prompt_toggle",
+                "child_agent_tools_toggle",
+                "child_agent_threshold_value",
+                "child_agent_effort_value",
+            ).all { tag -> composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty() },
+        )
+        composeRule.onNodeWithTag("top_bar_back").performClick()
+        waitForTag("settings_child_agent_group_screen")
         assertTrue("no profile write API calls", gateway.calls.none { it.contains("Profile") })
     }
 
@@ -215,7 +239,7 @@ class SettingsRegressionUiTest {
     fun workerSteerAndAgentEffortSurviveActivityRecreation() {
         val gateway = FakeUiNodeGateway().apply {
             projects = listOf(project)
-            agents = listOf(agent)
+            agents = fakeNodeAgents()
             workers = listOf(worker)
         }
         assertTrue(runBlocking { app.container.resetForTests(gateway, FakeUiKimiGateway()) })
@@ -270,7 +294,7 @@ class SettingsRegressionUiTest {
         composeRule.onNodeWithTag("agent_row_director").assertIsDisplayed()
         composeRule.onNodeWithTag("agent_row_children").performClick()
         waitForTag("settings_child_agents_screen")
-        waitForText("Pair a node in Capabilities to load its built-in child agents.")
+        waitForText("Pair a node in Capabilities to load its child-agent tiers.")
         waitForText("Add an Agent Node by pairing with the QR code shown by collab-node on your computer.", substring = true)
         waitForText("Not paired")
         assertTrue(

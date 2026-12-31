@@ -6,6 +6,7 @@ import app.collab.model.ToolSpec
 import app.collab.provider.ModelCatalog
 import app.collab.provider.ModelSpec
 import app.collab.provider.ProviderCatalog
+import app.collab.provider.ProviderQuotaStore
 import app.collab.provider.ProviderSpec
 import app.collab.provider.ProviderUsage
 import app.collab.provider.ProviderWebBackend
@@ -73,12 +74,15 @@ class HttpDirectorGateway internal constructor(
     }
 
     companion object {
-        fun create(): HttpDirectorGateway {
+        fun create(
+            quotaStore: ProviderQuotaStore = ProviderQuotaStore(),
+        ): HttpDirectorGateway {
             val baseClient = OkHttpClient.Builder().build()
             val providers = ProviderCatalog.providers.associate { spec ->
                 val chat = ChatCompletionsClient(
                     provider = spec,
                     baseClient = baseClient,
+                    onQuota = { quota -> quotaStore.update(spec.id, quota) },
                 )
                 val web: ProviderWebAccess = when (spec.webBackend) {
                     ProviderWebBackend.KIMI_CODE -> KimiWebAccess(

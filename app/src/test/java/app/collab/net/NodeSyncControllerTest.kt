@@ -114,8 +114,8 @@ class NodeSyncControllerTest {
         name = "Worker $id",
         projectId = "p1",
         projectName = "Fixture",
-        profileId = "task",
-        profileName = "Task",
+        profileId = "small",
+        profileName = "Small Worker",
         status = status,
         currentActivity = activity,
         updatedAt = updatedAt,
@@ -154,7 +154,23 @@ class NodeSyncControllerTest {
     fun foregroundPollFetchesProjectsAgentsAndAllWorkerPagesInOrder() = runTest {
         val gateway = FakeNodeGateway()
         gateway.projects = listOf(ProjectInfo("p1", "Fixture", "/work", 1))
-        gateway.agents = listOf(NodeAgent("task", "Task", "Builds", "kimi", "k", "Kimi", "k3", "high", 2))
+        gateway.agents = listOf(
+            NodeAgent(
+                id = "small",
+                name = "Small Worker",
+                description = "Builds",
+                provider = "opencode-go",
+                modelAlias = "deepseek-v4.1-flash",
+                modelName = "DeepSeek V4.1 Flash",
+                modelId = "deepseek-v4.1-flash",
+                effort = "low",
+                revision = 2,
+                tier = "small",
+                executor = "builtin",
+                role = "",
+                configured = true,
+            ),
+        )
         gateway.workerPages = listOf(
             WorkerPage(listOf(worker("w2", "idle")), "next"),
             WorkerPage(listOf(worker("w1", "running", "working")), ""),
@@ -170,7 +186,7 @@ class NodeSyncControllerTest {
         assertEquals(listOf("w2", "w1"), store.snapshot().map { it.id })
         assertEquals(1, cache.replaceCount)
         assertEquals("Fixture", cache.projects.single().name)
-        assertEquals("task", cache.agents.single().id)
+        assertEquals("small", cache.agents.single().id)
         assertEquals("node-1", controller.info()?.nodeId)
         assertTrue(controller.status().connected)
         assertNull(controller.status().lastError)

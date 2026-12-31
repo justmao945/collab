@@ -219,18 +219,17 @@ class MarkdownRenderingIntegrationTest {
     }
 
     @Test
-    fun inlineCodeReplacesCoreSpansWithMonospaceAccentAndReservedPadding() {
+    fun inlineCodeUsesBodyTypefaceWithoutBackgroundAndSmallPadding() {
+        val density = InstrumentationRegistry.getInstrumentation()
+            .targetContext.resources.displayMetrics.density
         for (fontSize in listOf(13f, 18f)) {
             val rendered = render("see `projectId` here\n\nand `collab` now", fontSize)
             val text = rendered.view.text as Spanned
-            val content = text.toString()
-            assertFalse("inline code must not add NBSP padding at ${fontSize}sp: $content", content.contains('\u00A0'))
-            assertEquals(0, text.getSpans(0, text.length, NativeCodeSpan::class.java).size)
-            assertTrue(
-                "inline code must reserve horizontal padding in the layout at ${fontSize}sp",
-                text.getSpans(0, text.length, MarkdownInlineCodePaddingSpan::class.java).size == 4,
+            assertFalse(
+                "inline code must not add NBSP for space-free tokens at ${fontSize}sp",
+                text.toString().contains('\u00A0'),
             )
-
+            assertEquals(0, text.getSpans(0, text.length, NativeCodeSpan::class.java).size)
             val spans = text.getSpans(0, text.length, MarkdownInlineCodeSpan::class.java)
                 .sortedBy { text.getSpanStart(it) }
             assertEquals(2, spans.size)
@@ -238,30 +237,35 @@ class MarkdownRenderingIntegrationTest {
             assertEquals("collab", text.spanText(spans[1]))
 
             val layout = requireNotNull(rendered.view.layout)
-            val inner = rendered.style.inlineHorizontalPadding.toFloat()
-            val outer = rendered.style.inlineOuterGap.toFloat()
+            val padding = rendered.style.inlineCodeHorizontalPadding.toFloat()
+            assertEquals(
+                "inline code horizontal padding must be 2dp: $padding",
+                2f * density,
+                padding,
+                1f,
+            )
             for (span in spans) {
-                val paint = TextPaint().apply { textSize = 32f }
-                span.updateDrawState(paint)
-                assertEquals("inline code must stay monospace", Typeface.MONOSPACE, paint.typeface)
-                assertTrue("inline code must shrink relative to prose", paint.textSize < 32f)
-                assertEquals("custom inline span must keep accent ink", AndroidColor.BLACK, paint.color)
-                assertEquals("custom inline span must clear native bgColor", 0, paint.bgColor)
+                assertTrue(
+                    "inline code must use the body typeface, not monospace",
+                    span.typeface != Typeface.MONOSPACE && span.typeface.isBold == false,
+                )
                 val start = text.getSpanStart(span)
                 val end = text.getSpanEnd(span)
+                val paint = TextPaint(rendered.view.paint).apply { typeface = span.typeface }
                 val glyphWidth = paint.measureText(text, start, end)
                 val bounds = selectionBounds(layout, start, end)
                 assertTrue(
-                    "inline code must reserve inner padding plus outer gap at ${fontSize}sp: " +
-                        "bounds=${bounds.width()} glyph=$glyphWidth inner=$inner outer=$outer",
-                    bounds.width() >= glyphWidth + 2f * (inner + outer) - 1f,
+                    "inline code must reserve ~padding per side at ${fontSize}sp: " +
+                        "bounds=${bounds.width()} glyph=$glyphWidth padding=$padding",
+                    bounds.width() >= glyphWidth + 2f * padding - 1f &&
+                        bounds.width() <= glyphWidth + 2f * padding + 2f,
                 )
             }
         }
     }
 
     @Test
-    fun inlineCodeKeepsTransparentBackgroundAndReservedWhitespace() {
+    fun inlineCodePaintsNoBackgroundAndKeepsGlyphsInsidePadding() {
         val rendered = render("see `projectId` here", 15f)
         val text = rendered.view.text as Spanned
         val layout = requireNotNull(rendered.view.layout)
@@ -270,32 +274,22 @@ class MarkdownRenderingIntegrationTest {
         val end = text.getSpanEnd(span)
         val line = layout.getLineForOffset(start)
         val bounds = selectionBounds(layout, start, end)
-        val inner = rendered.style.inlineHorizontalPadding.toFloat()
-        val outer = rendered.style.inlineOuterGap.toFloat()
+        val padding = rendered.style.inlineCodeHorizontalPadding.toFloat()
         val bitmap = rendered.bitmap
         val midY = (layout.getLineTop(line) + layout.getLineBottom(line)) / 2
 
         assertTrue(
-            "inline code must not paint a box fill at the left outer whitespace",
-            isMagenta(bitmap.getPixel((bounds.left + outer / 2f).toInt(), midY)),
+            "inline code left padding must leave the background untouched",
+            isMagenta(bitmap.getPixel((bounds.left + padding / 2f).toInt(), midY)),
         )
         assertTrue(
-            "inline code must not paint a box fill in the left inner padding",
-            isMagenta(bitmap.getPixel((bounds.left + outer + inner / 2f).toInt(), midY)),
+            "inline code right padding must leave the background untouched",
+            isMagenta(bitmap.getPixel((bounds.right - padding / 2f).toInt(), midY)),
         )
-        assertTrue(
-            "inline code must not paint a box fill at the right outer whitespace",
-            isMagenta(bitmap.getPixel((bounds.right - outer / 2f).toInt(), midY)),
-        )
-        assertTrue(
-            "inline code must not paint a box fill in the right inner padding",
-            isMagenta(bitmap.getPixel((bounds.right - outer - inner / 2f).toInt(), midY)),
-        )
-
         var inkMinX = Int.MAX_VALUE
         var inkMaxX = -1
-        val xStart = floor(bounds.left).toInt().coerceAtLeast(0)
-        val xEnd = ceil(bounds.right).toInt().coerceAtMost(bitmap.width - 1)
+        val xStart = floor(bounds.left + padding).toInt().coerceAtLeast(0)
+        val xEnd = ceil(bounds.right - padding).toInt().coerceAtMost(bitmap.width - 1)
         val yStart = layout.getLineTop(line).coerceAtLeast(0)
         val yEnd = layout.getLineBottom(line).coerceAtMost(bitmap.height - 1)
         for (y in yStart..yEnd) {
@@ -306,14 +300,11 @@ class MarkdownRenderingIntegrationTest {
                 }
             }
         }
-        assertTrue("inline code glyphs must render inside the reserved area", inkMaxX >= inkMinX)
+        assertTrue("inline code glyphs must render", inkMaxX >= inkMinX)
         assertTrue(
-            "inline code ink must stay clear of the left padding: ink=$inkMinX limit=${bounds.left + outer + inner}",
-            inkMinX >= bounds.left + outer + inner - 2f,
-        )
-        assertTrue(
-            "inline code ink must stay clear of the right padding: ink=$inkMaxX limit=${bounds.right - outer - inner}",
-            inkMaxX <= bounds.right - outer - inner + 2f,
+            "inline code ink must stay clear of horizontal padding: " +
+                "ink=${inkMinX - bounds.left}..${inkMaxX - bounds.left} pad=$padding",
+            inkMinX >= bounds.left + padding - 2f && inkMaxX <= bounds.right - padding + 2f,
         )
     }
 

@@ -5,9 +5,13 @@ import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.text.Layout
 import android.text.Spanned
 import android.text.TextPaint
+import android.text.style.ForegroundColorSpan
+import android.text.style.MetricAffectingSpan
+import android.text.style.RelativeSizeSpan
 import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
@@ -80,10 +84,10 @@ class MarkdownTableStyleIntegrationTest {
 
     @Test
     fun t3InlineCodeCellsStaySingleLineAt10dpPadding() {
-        val markdown = "| 字段 | 类型 | 必填 | 默认值 |\n| --- | --- | --- | --- |\n" +
-            "| requestId | string | 是 | — |\n" +
-            "| effort | string | 否 | max |\n" +
-            "| `profileId` | string | 是 | — |"
+        val markdown = "| 字段 | 类型 | 默认值 |\n| --- | --- | --- |\n" +
+            "| requestId | string | — |\n" +
+            "| effort | string | max |\n" +
+            "| `profileId` | string | — |"
         val rendered = render(markdown, 15f)
         val text = rendered.view.text as Spanned
         val layout = requireNotNull(rendered.view.layout)
@@ -91,13 +95,143 @@ class MarkdownTableStyleIntegrationTest {
         val density = InstrumentationRegistry.getInstrumentation()
             .targetContext.resources.displayMetrics.density
         assertEquals((10f * density).toInt(), rendered.style.tableCellPadding)
-        assertEquals("T3 must have four columns", 4, table.columnWidths().size)
+        assertEquals("T3 must have three columns", 3, table.columnWidths().size)
         assertEquals("columns must fill the available width", layout.width, table.columnWidths().sum())
+        assertTrue("T3 keeps the grid layout", !table.isStacked())
         val requestCell = requireNotNull(table.cellLayout(1, 0))
         val profileCell = requireNotNull(table.cellLayout(3, 0))
         assertEquals("requestId must stay on one line", 1, requestCell.lineCount)
         assertEquals("profileId must stay on one line", 1, profileCell.lineCount)
         assertEquals("profileId", profileCell.text.toString())
+    }
+
+    @Test
+    fun sixColumnTableRendersAsStackedBlocks() {
+        val markdown = "| Tier | Profile ID | 名称 | 执行器 | 模型 | 推理强度 |\n" +
+            "| --- | --- | --- | --- | --- | --- |\n" +
+            "| small | omp-small-dev | 快速任务 | omp | DeepSeek V4.1 Flash 1214 | low |\n" +
+            "| good | omp-good-dev | 日常实现 | omp | Kimi K3.2 Flash Preview 2026-01-15 | high |"
+        val rendered = render(markdown, 15f)
+        val text = rendered.view.text as Spanned
+        val layout = requireNotNull(rendered.view.layout)
+        val table = text.getSpans(0, text.length, MarkdownTableSpan::class.java).single()
+        val density = InstrumentationRegistry.getInstrumentation()
+            .targetContext.resources.displayMetrics.density
+        assertTrue("6-column table must render stacked", table.isStacked())
+        assertEquals("no grid columns remain", 0, table.columnWidths().size)
+        assertEquals("no grid rows remain", 0, table.rowCount())
+        assertEquals("one stacked block per body row", 2, table.stackedBlockCount())
+        val stackPadding = rendered.style.tableStackPadding
+        assertEquals("stacked card padding is 12dp", (12f * density).toInt(), stackPadding)
+        val innerWidth = layout.width - 2 * stackPadding
+        for (block in 0 until table.stackedBlockCount()) {
+            val blockLayout = requireNotNull(table.stackedBlockLayout(block))
+            assertTrue(
+                "block width must be >= 96dp - 24dp: ${blockLayout.width}",
+                blockLayout.width >= 96f * density - 2 * stackPadding,
+            )
+            assertTrue("block spans the card's inner width", blockLayout.width == innerWidth)
+            assertTrue("block has height", table.stackedBlockHeight(block) > 0)
+        }
+        assertEquals("first block starts after the top padding", stackPadding, table.stackedBlockTop(0))
+        val lastBlock = table.stackedBlockCount() - 1
+        assertEquals(
+            "frame bottom wraps the last block plus 12dp padding",
+            table.cardHeight(),
+            table.stackedBlockTop(lastBlock) + table.stackedBlockHeight(lastBlock) + stackPadding,
+        )
+        val tableLine = layout.getLineForOffset(text.getSpanStart(table))
+        val tableTop = layout.getLineTop(tableLine)
+        val cardHeight = table.cardHeight()
+        val border = rendered.style.borderWidth
+        val midX = layout.width / 2
+        val borderX = (border / 2).toInt().coerceAtLeast(0)
+        val topFrameY = tableTop + stackPadding + 4
+        val bottomFrameY = tableTop + cardHeight - stackPadding - 4
+        assertTrue(
+            "outer frame must wrap the top padding",
+            isYellow(rendered.bitmap.getPixel(borderX, topFrameY)),
+        )
+        assertTrue(
+            "outer frame must wrap the bottom padding",
+            isYellow(rendered.bitmap.getPixel(borderX, bottomFrameY)),
+        )
+        assertTrue(
+            "frame right edge must render",
+            isYellow(rendered.bitmap.getPixel(layout.width - 1 - borderX, topFrameY)),
+        )
+        assertTrue(
+            "stacked card background stays transparent",
+            isMagenta(rendered.bitmap.getPixel(midX, tableTop + stackPadding / 2)),
+        )
+        assertTrue(
+            "stacked card corners stay rounded and transparent",
+            isMagenta(rendered.bitmap.getPixel(1, tableTop + 1)),
+        )
+        val dividerY = tableTop + table.stackedBlockTop(0) + table.stackedBlockHeight(0) +
+            rendered.style.tableBlockGap / 2
+        assertTrue(
+            "divider between blocks spans the inner width",
+            isYellow(rendered.bitmap.getPixel(stackPadding + 2, dividerY)),
+        )
+        assertTrue(
+            "divider stays inside the card padding",
+            isMagenta(rendered.bitmap.getPixel(stackPadding / 2, dividerY)),
+        )
+        val firstBlock = requireNotNull(table.stackedBlockLayout(0))
+        val first = firstBlock.text.toString()
+        assertTrue("header label is shown inline", first.contains("Tier: small"))
+        assertTrue("second header label is shown inline", first.contains("Profile ID: omp-small-dev"))
+        assertTrue("last header label is shown inline", first.contains("推理强度: low"))
+        val stackedText = firstBlock.text as Spanned
+        val labelEnd = first.indexOf(':')
+        assertTrue("label end must exist", labelEnd > 0)
+        val labelSpans = stackedText.getSpans(0, labelEnd, Any::class.java)
+            .filter { stackedText.getSpanStart(it) == 0 && stackedText.getSpanEnd(it) == labelEnd }
+        assertEquals(
+            "stacked label must use the label colour",
+            rendered.style.tableLabelColor,
+            labelSpans.filterIsInstance<ForegroundColorSpan>().single().foregroundColor,
+        )
+        assertEquals(
+            "stacked label must use the 0.92x size ratio",
+            MARKDOWN_STACKED_LABEL_SIZE_RATIO,
+            labelSpans.filterIsInstance<RelativeSizeSpan>().single().sizeChange,
+            0.001f,
+        )
+        val labelPaint = TextPaint(rendered.view.paint)
+        for (span in labelSpans) {
+            if (span is MetricAffectingSpan) span.updateMeasureState(labelPaint)
+        }
+        assertTrue(
+            "stacked label must use the body typeface, not monospace",
+            labelPaint.typeface != Typeface.MONOSPACE,
+        )
+        assertEquals("stacked label must use the medium body typeface", markdownBodyMediumTypeface(), labelPaint.typeface)
+        assertTrue(
+            "stacked header labels must not be inline-code spans",
+            stackedText.getSpans(0, labelEnd, MarkdownInlineCodeSpan::class.java).isEmpty(),
+        )
+    }
+
+    @Test
+    fun twoColumnTableStillRendersAsGrid() {
+        val markdown = "| 参数 | 说明 |\n| --- | --- |\n| listen | 监听地址 |\n| dataDir | 数据目录 |"
+        val rendered = render(markdown, 15f)
+        val text = rendered.view.text as Spanned
+        val layout = requireNotNull(rendered.view.layout)
+        val table = text.getSpans(0, text.length, MarkdownTableSpan::class.java).single()
+        val density = InstrumentationRegistry.getInstrumentation()
+            .targetContext.resources.displayMetrics.density
+        assertTrue("2-column table must keep the grid", !table.isStacked())
+        assertEquals(2, table.columnWidths().size)
+        assertEquals(layout.width, table.columnWidths().sum())
+        assertTrue(
+            "grid columns must not be narrower than 96dp: ${table.columnWidths().toList()}",
+            table.columnWidths().all { it >= 96f * density },
+        )
+        assertEquals("header plus two body rows", 3, table.rowCount())
+        assertEquals(0, table.stackedBlockCount())
     }
 
     @Test
@@ -163,7 +297,7 @@ class MarkdownTableStyleIntegrationTest {
     }
 
     @Test
-    fun inlineCodePaddingIsTransparentInTableCell() {
+    fun inlineCodeInTableCellHasNoBackgroundAndSmallPadding() {
         val rendered = render("| a | b |\n| --- | --- |\n| `code` | d |", 15f)
         val text = rendered.view.text as Spanned
         val layout = requireNotNull(rendered.view.layout)
@@ -176,6 +310,7 @@ class MarkdownTableStyleIntegrationTest {
             cellText.length,
             MarkdownInlineCodeSpan::class.java,
         ).single()
+        assertTrue("table cell inline code must use body typeface", codeSpan.typeface != Typeface.MONOSPACE)
         val tableLine = layout.getLineForOffset(text.getSpanStart(table))
         val originX = table.columnLeft(0) + rendered.style.tableCellPadding
         val originY = layout.getLineTop(tableLine) + table.rowTop(1) +
@@ -188,26 +323,36 @@ class MarkdownTableStyleIntegrationTest {
             selectionPath,
         )
         selectionPath.computeBounds(selection, true)
-        val inner = rendered.style.inlineHorizontalPadding.toFloat()
-        val outer = rendered.style.inlineOuterGap.toFloat()
+        val padding = rendered.style.inlineCodeHorizontalPadding.toFloat()
+        val density = InstrumentationRegistry.getInstrumentation()
+            .targetContext.resources.displayMetrics.density
+        assertEquals("cell inline code padding must be 2dp", 2f * density, padding, 1f)
+        val glyphPaint = TextPaint(rendered.view.paint).apply { typeface = codeSpan.typeface }
+        val glyphWidth = glyphPaint.measureText(
+            cellText,
+            cellText.getSpanStart(codeSpan),
+            cellText.getSpanEnd(codeSpan),
+        )
+        assertTrue(
+            "inline code in cells must reserve only ~padding per side: " +
+                "selection=${selection.width()} glyph=$glyphWidth padding=$padding",
+            selection.width() >= glyphWidth + 2f * padding - 1f &&
+                selection.width() <= glyphWidth + 2f * padding + 2f,
+        )
         val boxLeft = originX + selection.left
         val boxRight = originX + selection.right
         val midY = originY + (cellLayout.getLineTop(0) + cellLayout.getLineBottom(0)) / 2
         assertTrue(
-            "inline-code left inner padding must stay transparent in cells",
-            isMagenta(bitmap.getPixel((boxLeft + outer + inner / 2f).toInt(), midY)),
+            "inline-code left padding must leave the background untouched in cells",
+            isMagenta(bitmap.getPixel((boxLeft + padding / 2f).toInt(), midY)),
         )
         assertTrue(
-            "inline-code right inner padding must stay transparent in cells",
-            isMagenta(bitmap.getPixel((boxRight - outer - inner / 2f).toInt(), midY)),
-        )
-        assertTrue(
-            "inline-code outer gap must stay transparent in cells",
-            isMagenta(bitmap.getPixel((boxLeft + outer / 2f).toInt(), midY)),
+            "inline-code right padding must leave the background untouched in cells",
+            isMagenta(bitmap.getPixel((boxRight - padding / 2f).toInt(), midY)),
         )
         var inkFound = false
-        val xStart = ceil(boxLeft + outer + inner).toInt().coerceAtLeast(0)
-        val xEnd = floor(boxRight - outer - inner).toInt().coerceAtMost(bitmap.width - 1)
+        val xStart = ceil(boxLeft + padding).toInt().coerceAtLeast(0)
+        val xEnd = floor(boxRight - padding).toInt().coerceAtMost(bitmap.width - 1)
         val yStart = (originY + cellLayout.getLineTop(0)).coerceAtLeast(0)
         val yEnd = (originY + cellLayout.getLineBottom(0)).coerceAtMost(bitmap.height - 1)
         for (y in yStart..yEnd) {

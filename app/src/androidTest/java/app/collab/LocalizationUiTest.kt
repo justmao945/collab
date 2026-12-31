@@ -3,17 +3,21 @@ package app.collab
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.collab.provider.ProviderUsage
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertTrue
@@ -45,6 +49,11 @@ class LocalizationUiTest {
             CollabTestSupport.shell(
                 "cmd locale set-app-locales ${CollabTestSupport.PACKAGE_NAME} --locales en-US",
             )
+            CollabTestSupport.waitFor("app locale reset to en-US") {
+                CollabTestSupport.shell(
+                    "cmd locale get-app-locales ${CollabTestSupport.PACKAGE_NAME}",
+                ).contains("en-US")
+            }
         }
         runBlocking { app.container.closeForTests() }
     }
@@ -52,7 +61,10 @@ class LocalizationUiTest {
     @Test
     fun simplifiedChineseResourcesCoverChatFunctionSheetAndReadOnlyAgents() {
         enableChinese()
-        assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), FakeUiKimiGateway()) })
+        val kimi = FakeUiKimiGateway().apply {
+            providerUsageResponder = { _, _ -> ProviderUsage(emptyList()) }
+        }
+        assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), kimi) })
 
         val launched = ActivityScenario.launch(MainActivity::class.java)
         scenario = launched
@@ -65,6 +77,21 @@ class LocalizationUiTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("一个 Collab，一条时间线。").assertIsDisplayed()
+        composeRule.onNodeWithTag("composer_action_button").performTouchInput { longClick() }
+        waitForTag("context_detail_panel")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Kimi Code · Kimi K3.1 Pro").assertIsDisplayed()
+        composeRule.onNodeWithText("发送一条消息后显示用量").assertIsDisplayed()
+        composeRule.onNodeWithTag("context_detail_usage_caption")
+            .assertTextEquals("发送一条消息后显示用量")
+        composeRule.onNodeWithTag("context_detail_percent").assertTextEquals("—")
+        assertTrue(
+            "quota eyebrow row is removed",
+            composeRule.onAllNodesWithTag("context_detail_limits", useUnmergedTree = true)
+                .fetchSemanticsNodes().isEmpty(),
+        )
+        composeRule.onNodeWithTag("context_detail_scrim").performClick()
+        waitForTagGone("context_detail_panel")
         composeRule.onNodeWithTag("composer_functions_button")
             .assertContentDescriptionEquals("打开功能")
         composeRule.onNodeWithTag("composer_functions_button").performClick()
@@ -80,14 +107,15 @@ class LocalizationUiTest {
         composeRule.onNodeWithText("壁纸").assertIsDisplayed()
 
         // Settings -> Agents holds the Chat card and the read-only built-in child agent card.
+        composeRule.onNodeWithText("聊天 + 子智能体").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_agent").performClick()
         waitForTag("settings_agents_screen")
         composeRule.onNodeWithText("聊天").assertIsDisplayed()
         composeRule.onNodeWithText("日常对话、任务协调与子智能体调度").assertIsDisplayed()
-        composeRule.onNodeWithText("只读子智能体").assertIsDisplayed()
+        composeRule.onNodeWithText("统一选择一个智能体").assertIsDisplayed()
         composeRule.onNodeWithTag("agent_row_children").performClick()
         waitForTag("settings_child_agents_screen")
-        composeRule.onNodeWithText("请在「能力」中配对节点以加载其内置子智能体。").assertIsDisplayed()
+        composeRule.onNodeWithText("请在「能力」中配对节点以加载其子智能体档位。").assertIsDisplayed()
         composeRule.onNodeWithTag("top_bar_back").performClick()
         waitForTag("settings_agents_screen")
         composeRule.onNodeWithTag("top_bar_back").performClick()
@@ -141,11 +169,16 @@ class LocalizationUiTest {
             .fetchSemanticsNodes().isNotEmpty()
         assertTrue(
             "Capabilities must not display child-agent catalog/count content",
-            listOf("child_agent_row_task", "capabilities_agents_empty").all { tag ->
+            listOf(
+                "child_agent_group_builtin",
+                "child_agent_group_omp",
+                "child_agent_group_tier_small",
+                "capabilities_agents_empty",
+            ).all { tag ->
                 composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty()
             } &&
                 composeRule.onAllNodesWithText("个子智能体", substring = true).fetchSemanticsNodes().isEmpty() &&
-                composeRule.onAllNodesWithText("General Worker").fetchSemanticsNodes().isEmpty(),
+                composeRule.onAllNodesWithText("Small Worker").fetchSemanticsNodes().isEmpty(),
         )
         assertTrue(
             "Visible old Agent Node wording must be gone",
@@ -179,6 +212,13 @@ class LocalizationUiTest {
     private fun waitForTag(tag: String) {
         composeRule.waitUntil(10_000) {
             composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.waitForIdle()
+    }
+
+    private fun waitForTagGone(tag: String) {
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty()
         }
         composeRule.waitForIdle()
     }

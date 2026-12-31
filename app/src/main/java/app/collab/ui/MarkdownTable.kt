@@ -27,6 +27,8 @@ internal data class MarkdownTableCell(
  * itself. [MarkdownTextView.onMeasure] prepares the cached layouts with the real measured width
  * before StaticLayout asks [getSize], so the reserved line height always matches the table.
  */
+private const val MAX_GRID_COLUMNS = 3
+
 internal class MarkdownTableSpan(
     private val spanStart: Int,
     private val rows: List<List<MarkdownTableCell>>,
@@ -37,6 +39,11 @@ internal class MarkdownTableSpan(
     private val radius: Float,
     private val cellHorizontalPadding: Int,
     private val cellVerticalPadding: Int,
+    private val labelColor: Int,
+    private val dividerColor: Int,
+    private val minColumnWidth: Int,
+    private val blockGap: Int,
+    private val stackPadding: Int,
 ) : ReplacementSpan() {
     private data class LayoutKey(
         val width: Int,
@@ -55,6 +62,8 @@ internal class MarkdownTableSpan(
     private var cachedWidth = 0
     private var columnWidths: IntArray = IntArray(0)
     private var rowLayouts: List<RowLayout> = emptyList()
+    private var stacked = false
+    private var stackedBlocks: List<MarkdownStackedBlock> = emptyList()
     private var tableHeight = 0
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rect = RectF()
@@ -89,6 +98,17 @@ internal class MarkdownTableSpan(
 
     internal fun cellText(row: Int, column: Int): Spanned? =
         rows.getOrNull(row)?.getOrNull(column)?.text
+
+    internal fun isStacked(): Boolean = stacked
+
+    internal fun stackedBlockCount(): Int = stackedBlocks.size
+
+    internal fun stackedBlockTop(index: Int): Int = stackedBlocks.getOrNull(index)?.top ?: 0
+
+    internal fun stackedBlockHeight(index: Int): Int = stackedBlocks.getOrNull(index)?.height ?: 0
+
+    internal fun stackedBlockLayout(index: Int): StaticLayout? =
+        stackedBlocks.getOrNull(index)?.layout
 
     override fun getSize(
         paint: Paint,
@@ -136,7 +156,12 @@ internal class MarkdownTableSpan(
     ) {
         if (start != spanStart) return
         val width = cachedWidth
-        if (width <= 0 || tableHeight <= 0 || columnWidths.isEmpty()) return
+        if (width <= 0 || tableHeight <= 0) return
+        if (stacked) {
+            drawStacked(canvas, x, top)
+            return
+        }
+        if (columnWidths.isEmpty()) return
 
         val cardLeft = x
         val cardTop = top.toFloat()
@@ -181,6 +206,25 @@ internal class MarkdownTableSpan(
         }
     }
 
+    private fun drawStacked(canvas: Canvas, x: Float, top: Int) {
+        drawStackedTable(
+            canvas = canvas,
+            x = x,
+            top = top,
+            width = cachedWidth,
+            height = tableHeight,
+            blocks = stackedBlocks,
+            borderColor = borderColor,
+            borderWidth = borderWidth,
+            radius = radius,
+            dividerColor = dividerColor,
+            blockGap = blockGap,
+            stackPadding = stackPadding,
+            paint = borderPaint,
+            rect = rect,
+        )
+    }
+
     private fun lineMultiplier(text: CharSequence, end: Int): Float =
         if (end >= text.length) 1f else MARKDOWN_LINE_SPACING_MULTIPLIER
 
@@ -205,6 +249,8 @@ internal class MarkdownTableSpan(
 
     private fun buildLayouts(width: Int, basePaint: TextPaint, textColor: Int) {
         val columns = rows.maxOfOrNull { it.size } ?: 0
+        stacked = false
+        stackedBlocks = emptyList()
         if (columns == 0) {
             columnWidths = IntArray(0)
             rowLayouts = emptyList()
@@ -227,12 +273,23 @@ internal class MarkdownTableSpan(
             maxWidths[column] = maxWidth
             minWidths[column] = minWidth
         }
-        columnWidths = computeColumnWidths(
+        val candidateWidths = computeColumnWidths(
             totalWidth = width,
             maxWidths = maxWidths,
             minWidths = minWidths,
             padding = cellHorizontalPadding * 2,
         )
+        val squeezed = candidateWidths.indices.any { col ->
+            candidateWidths[col] < minColumnWidth && ceil(maxWidths[col] + cellHorizontalPadding * 2).toInt() > candidateWidths[col]
+        }
+        if (columns > MAX_GRID_COLUMNS || squeezed) {
+            stacked = true
+            columnWidths = IntArray(0)
+            rowLayouts = emptyList()
+            buildStackedLayouts(width, measurePaint, textColor)
+            return
+        }
+        columnWidths = candidateWidths
         val layouts = ArrayList<RowLayout>(rows.size)
         var y = 0
         for (rowIndex in rows.indices) {
@@ -247,6 +304,7 @@ internal class MarkdownTableSpan(
                 cellPaint.color = textColor
                 if (rowIndex < headerRows) cellPaint.isFakeBoldText = true
                 val cellWidth = (columnWidths[column] - 2 * cellHorizontalPadding).coerceAtLeast(0)
+                prepareInlineCodeSpans(source, cellWidth)
                 val layout = StaticLayout.Builder.obtain(source, 0, source.length, cellPaint, cellWidth)
                     .setAlignment(cell?.alignment ?: Layout.Alignment.ALIGN_NORMAL)
                     .setLineSpacing(0f, MARKDOWN_LINE_SPACING_MULTIPLIER)
@@ -263,6 +321,20 @@ internal class MarkdownTableSpan(
         tableHeight = y
     }
 
+    private fun buildStackedLayouts(width: Int, basePaint: TextPaint, textColor: Int) {
+        val stackedTable = buildStackedTable(
+            rows = rows,
+            headerRows = headerRows,
+            width = width,
+            basePaint = basePaint,
+            textColor = textColor,
+            labelColor = labelColor,
+            blockGap = blockGap,
+            stackPadding = stackPadding,
+        )
+        stackedBlocks = stackedTable.blocks
+        tableHeight = stackedTable.height
+    }
     private fun widestUnbreakableSegment(text: Spanned, paint: TextPaint): Float {
         var maxWidth = 0f
         var start = -1

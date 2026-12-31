@@ -28,6 +28,7 @@ internal class MarkdownTextView(context: Context) : TextView(context) {
         val width = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
         val spanned = text as? Spanned
         if (width > 0 && spanned != null) {
+            prepareInlineCodeSpans(spanned, width)
             for (table in spanned.getSpans(0, spanned.length, MarkdownTableSpan::class.java)) {
                 table.prepare(width, paint, currentTextColor)
             }
@@ -63,9 +64,11 @@ fun MarkdownText(
     val resolvedColor = if (color == Color.Unspecified) scheme.onSurface else color
     val palette = MarkdownPalette(
         accent = scheme.primary,
-        codeInk = scheme.onPrimaryContainer,
+        codeInk = scheme.onSurface,
         preInk = scheme.onSurface,
         border = scheme.outline,
+        label = scheme.onSurfaceVariant,
+        divider = scheme.outlineVariant,
     )
     val style = remember(context, palette) {
         MarkdownStyle.create(context, palette)
@@ -82,6 +85,8 @@ fun MarkdownText(
             palette.codeInk.toArgb(),
             palette.preInk.toArgb(),
             palette.border.toArgb(),
+            palette.label.toArgb(),
+            palette.divider.toArgb(),
         ),
     )
     AndroidView(

@@ -79,10 +79,10 @@ class UiStateLogicTest {
     @Test
     fun builtInAgentsKeepNodeOrderAndBlankIdsAreHidden() {
         val agents = listOf(
-            NodeAgent(id = "task", name = "Task"),
+            NodeAgent(id = "small", name = "Small Worker", tier = "small", executor = "builtin"),
             NodeAgent(id = "", name = "Invalid"),
         )
-        assertEquals(listOf("task"), UiLogic.visibleAgents(agents).map { it.id })
+        assertEquals(listOf("small"), UiLogic.visibleAgents(agents).map { it.id })
     }
 
     @Test
@@ -94,7 +94,9 @@ class UiStateLogicTest {
             AppRoute.Settings,
             AppRoute.Agents,
             AppRoute.ChildAgents,
-            AppRoute.ChildAgentDetail("task"),
+            AppRoute.ChildAgentGroup("builtin"),
+            AppRoute.ChildAgentGroup("omp", "node-2"),
+            AppRoute.ChildAgentDetail("small"),
             AppRoute.LargeModels,
             AppRoute.ProviderDetail("kimi-code"),
             AppRoute.ProviderDetail("opencode-go"),
@@ -111,7 +113,8 @@ class UiStateLogicTest {
         assertEquals(AppRoute.Chat, RouteCodec.parent(AppRoute.Settings))
         assertEquals(AppRoute.Settings, RouteCodec.parent(AppRoute.Agents))
         assertEquals(AppRoute.Agents, RouteCodec.parent(AppRoute.ChildAgents))
-        assertEquals(AppRoute.ChildAgents, RouteCodec.parent(AppRoute.ChildAgentDetail("task")))
+        assertEquals(AppRoute.ChildAgents, RouteCodec.parent(AppRoute.ChildAgentGroup("builtin")))
+        assertEquals(AppRoute.ChildAgents, RouteCodec.parent(AppRoute.ChildAgentDetail("small")))
         assertEquals(AppRoute.Settings, RouteCodec.parent(AppRoute.LargeModels))
         assertEquals(AppRoute.LargeModels, RouteCodec.parent(AppRoute.ProviderDetail("kimi-code")))
         assertEquals(AppRoute.Agents, RouteCodec.parent(AppRoute.Agent))
@@ -124,7 +127,15 @@ class UiStateLogicTest {
         assertEquals(AppRoute.Agents, RouteCodec.decode("settings:agent-edit:custom"))
         assertEquals(AppRoute.Agents, RouteCodec.decode("settings:agents"))
         assertEquals(AppRoute.ChildAgents, RouteCodec.decode("settings:agents:children"))
-        assertEquals(AppRoute.ChildAgentDetail("task"), RouteCodec.decode("settings:agents:children:task"))
+        assertEquals(
+            AppRoute.ChildAgentGroup("builtin"),
+            RouteCodec.decode("settings:agents:children:group:builtin"),
+        )
+        assertEquals(
+            AppRoute.ChildAgentGroup("omp", "node-2"),
+            RouteCodec.decode("settings:agents:children:group:node-2:omp"),
+        )
+        assertEquals(AppRoute.ChildAgentDetail("small"), RouteCodec.decode("settings:agents:children:small"))
         assertEquals(AppRoute.Wallpaper, RouteCodec.decode("settings:wallpaper"))
         assertEquals(AppRoute.Node, RouteCodec.decode("settings:node-config"))
         assertEquals(AppRoute.Node, RouteCodec.decode("settings:node-projects"))
@@ -139,29 +150,52 @@ class UiStateLogicTest {
         assertEquals("settings:node", RouteCodec.childAgentOriginFor(AppRoute.Node, null))
         assertEquals(
             "settings:node",
-            RouteCodec.childAgentOriginFor(AppRoute.ChildAgentDetail("task"), "settings:node"),
+            RouteCodec.childAgentOriginFor(AppRoute.ChildAgentDetail("small"), "settings:node"),
         )
         assertEquals(
             "settings:agents:children",
             RouteCodec.childAgentOriginFor(AppRoute.ChildAgents, "settings:node"),
         )
         assertEquals(
-            "settings:agents:children",
-            RouteCodec.childAgentOriginFor(AppRoute.ChildAgentDetail("task"), null),
+            "settings:agents:children:group:node-2:omp",
+            RouteCodec.childAgentOriginFor(AppRoute.ChildAgentGroup("omp", "node-2"), "settings:node"),
+        )
+        assertEquals(
+            "settings:agents:children:group:builtin",
+            RouteCodec.childAgentOriginFor(
+                AppRoute.ChildAgentDetail("small"),
+                "settings:agents:children:group:builtin",
+            ),
         )
         assertEquals(
             "settings:agents:children",
-            RouteCodec.childAgentOriginFor(AppRoute.ChildAgentDetail("task"), "chat"),
+            RouteCodec.childAgentOriginFor(AppRoute.ChildAgentDetail("small"), null),
+        )
+        assertEquals(
+            "settings:agents:children",
+            RouteCodec.childAgentOriginFor(AppRoute.ChildAgentDetail("small"), "chat"),
         )
         assertEquals(AppRoute.Node, RouteCodec.childAgentBackParent("settings:node"))
         assertEquals(AppRoute.ChildAgents, RouteCodec.childAgentBackParent("settings:agents:children"))
+        assertEquals(
+            AppRoute.ChildAgentGroup("omp", "node-2"),
+            RouteCodec.childAgentBackParent("settings:agents:children:group:node-2:omp"),
+        )
         // Missing or invalid saved origin restores safely to the child-agents list.
         assertEquals(AppRoute.ChildAgents, RouteCodec.childAgentBackParent(null))
         assertEquals(AppRoute.ChildAgents, RouteCodec.childAgentBackParent("chat"))
         // Existing route-codec wire strings remain unchanged.
-        assertEquals("settings:agents:children:task", RouteCodec.encode(AppRoute.ChildAgentDetail("task")))
+        assertEquals("settings:agents:children:small", RouteCodec.encode(AppRoute.ChildAgentDetail("small")))
+        assertEquals(
+            "settings:agents:children:group:builtin",
+            RouteCodec.encode(AppRoute.ChildAgentGroup("builtin")),
+        )
+        assertEquals(
+            "settings:agents:children:group:node-2:omp",
+            RouteCodec.encode(AppRoute.ChildAgentGroup("omp", "node-2")),
+        )
         assertEquals("settings:node", RouteCodec.encode(AppRoute.Node))
-        assertEquals(AppRoute.ChildAgentDetail("task"), RouteCodec.decode("settings:agents:children:task"))
+        assertEquals(AppRoute.ChildAgentDetail("small"), RouteCodec.decode("settings:agents:children:small"))
         assertEquals(AppRoute.Node, RouteCodec.decode("settings:node"))
     }
 
@@ -287,17 +321,22 @@ class UiStateLogicTest {
     @Test
     fun nodeAwareRoutesRoundTripAndKeepLegacyDecode() {
         val workerRoute = AppRoute.WorkerDetail("w1", "node-2")
-        val detailRoute = AppRoute.ChildAgentDetail("task", "node-2")
+        val groupRoute = AppRoute.ChildAgentGroup("omp", "node-2")
+        val detailRoute = AppRoute.ChildAgentDetail("small", "node-2")
         assertEquals("worker:node-2:w1", RouteCodec.encode(workerRoute))
-        assertEquals("settings:agents:children:node-2:task", RouteCodec.encode(detailRoute))
+        assertEquals("settings:agents:children:node-2:small", RouteCodec.encode(detailRoute))
+        assertEquals("settings:agents:children:group:node-2:omp", RouteCodec.encode(groupRoute))
         assertEquals(workerRoute, RouteCodec.decode(RouteCodec.encode(workerRoute)))
+        assertEquals(groupRoute, RouteCodec.decode(RouteCodec.encode(groupRoute)))
         assertEquals(detailRoute, RouteCodec.decode(RouteCodec.encode(detailRoute)))
         assertEquals(AppRoute.WorkerDetail("w1"), RouteCodec.decode("worker:w1"))
-        assertEquals(AppRoute.ChildAgentDetail("task"), RouteCodec.decode("settings:agents:children:task"))
+        assertEquals(AppRoute.ChildAgentDetail("small"), RouteCodec.decode("settings:agents:children:small"))
         assertEquals(AppRoute.Tasks, RouteCodec.parent(workerRoute))
+        assertEquals(AppRoute.ChildAgents, RouteCodec.parent(groupRoute))
         assertEquals(AppRoute.ChildAgents, RouteCodec.parent(detailRoute))
         assertEquals("settings:agents:children", RouteCodec.childAgentOriginFor(detailRoute, null))
         assertEquals("settings:node", RouteCodec.childAgentOriginFor(detailRoute, "settings:node"))
+        assertEquals("settings:agents:children:group:node-2:omp", RouteCodec.childAgentOriginFor(groupRoute, null))
     }
 
     @Test
@@ -315,8 +354,8 @@ class UiStateLogicTest {
         val (agents, projects) = buildNodeItems(
             pairedNodes = listOf(first, second),
             agentsByNode = mapOf(
-                "node-2" to listOf(NodeAgent(id = "omp", name = "omp Worker")),
-                "node-1" to listOf(NodeAgent(id = "task", name = "Task")),
+                "node-2" to listOf(NodeAgent(id = "omp-small", name = "omp Small", tier = "small", executor = "omp")),
+                "node-1" to listOf(NodeAgent(id = "small", name = "Small Worker", tier = "small", executor = "builtin")),
                 "ghost" to listOf(NodeAgent(id = "ghost", name = "Ghost")),
             ),
             projectsByNode = mapOf(
@@ -324,9 +363,9 @@ class UiStateLogicTest {
                 "node-2" to listOf(ProjectInfo("p2", "Other")),
             ),
         )
-        assertEquals(listOf("node-1:task", "node-2:omp"), agents.map { "${it.nodeId}:${it.agent.id}" })
+        assertEquals(listOf("node-1:small", "node-2:omp-small"), agents.map { "${it.nodeId}:${it.agent.id}" })
         assertEquals(listOf("Studio", "Laptop"), agents.map { it.nodeName })
-        assertEquals("task", agents[0].id)
+        assertEquals("small", agents[0].id)
         assertEquals(listOf("Studio", "Laptop"), projects.map { it.nodeName })
         assertEquals("p1", projects[0].id)
 
@@ -345,7 +384,7 @@ class UiStateLogicTest {
         assertEquals("Laptop", state.nodeName("node-2"))
         assertEquals("Laptop", state.nodeLabel("node-2"))
         assertEquals("node-9", state.nodeLabel("node-9")?.takeIf { it.length <= 8 })
-        assertEquals(listOf("task", "omp"), UiLogic.visibleNodeAgents(state.agents).map { it.id })
+        assertEquals(listOf("small", "omp-small"), UiLogic.visibleNodeAgents(state.agents).map { it.id })
     }
 
     @Test

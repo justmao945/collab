@@ -6,8 +6,8 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.text.Layout
 import android.text.Spanned
+import android.text.StaticLayout
 import android.text.TextPaint
-import android.text.style.CharacterStyle
 import android.text.style.LeadingMarginSpan
 import android.text.style.LineBackgroundSpan
 import android.text.style.LineHeightSpan
@@ -24,37 +24,67 @@ internal data class MarkdownSpanRange<T>(
     val end: Int,
 )
 
-/**
- * Inline code keeps its real text for selection/copy and its monospace accent styling, but has
- * no painted background; [MarkdownInlineCodePaddingSpan] reserves the transparent whitespace.
- */
-internal class MarkdownInlineCodeSpan(
-    private val textColor: Int,
-    private val textSizeRatio: Float,
-) : MetricAffectingSpan() {
-    override fun updateMeasureState(paint: TextPaint) = apply(paint)
+internal const val MARKDOWN_MEDIUM_FAMILY = "sans-serif-medium"
 
-    override fun updateDrawState(paint: TextPaint) = apply(paint)
+internal fun markdownBodyMediumTypeface(): Typeface =
+    Typeface.create(MARKDOWN_MEDIUM_FAMILY, Typeface.NORMAL)
 
-    private fun apply(paint: TextPaint) {
-        paint.typeface = Typeface.MONOSPACE
-        paint.textSize = paint.textSize * textSizeRatio
-        paint.color = textColor
-        paint.bgColor = 0
+internal fun prepareInlineCodeSpans(text: CharSequence, availableWidth: Int) {
+    val spanned = text as? Spanned ?: return
+    if (availableWidth <= 0) return
+    for (span in spanned.getSpans(0, spanned.length, MarkdownInlineCodeSpan::class.java)) {
+        span.prepare(availableWidth)
     }
 }
 
 /**
- * Reserves inner padding plus the unpainted outer gap inside the layout for the first and last
- * grapheme cluster of an inline code span while drawing the real character with the already-styled
- * code paint. Because only edge clusters use a [ReplacementSpan], long inline code still wraps
- * between characters and copy/selection continues to see the original text.
+ * Whole-token replacement span for inline code. Keeping the token a single replacement unit
+ * prevents the line breaker from splitting it at hyphens, span edges or between characters, while
+ * the text keeps its real characters (spaces are turned into NBSP by the visitor) for copy and
+ * selection. The body typeface and 2dp horizontal padding are painted here with no background;
+ * an over-wide token decomposes into an internal wrapped layout as a last resort.
  */
-internal class MarkdownInlineCodePaddingSpan(
-    private val leftPadding: Float,
-    private val rightPadding: Float,
+internal class MarkdownInlineCodeSpan(
+    private val textColor: Int,
+    private val horizontalPadding: Float,
 ) : ReplacementSpan() {
-    private val drawPaint = TextPaint()
+    internal val typeface: Typeface = markdownBodyMediumTypeface()
+    private var maxWidth = Int.MAX_VALUE
+    private var wrappedLayout: StaticLayout? = null
+    private var wrappedHeight = 0
+    private var wrappedInnerWidth = 0
+
+    fun prepare(availableWidth: Int) {
+        maxWidth = availableWidth
+    }
+
+    private fun styledPaint(paint: Paint): TextPaint =
+        TextPaint(paint).apply {
+            typeface = this@MarkdownInlineCodeSpan.typeface
+            color = textColor
+            bgColor = 0
+        }
+
+    private fun wrapLayout(
+        paint: TextPaint,
+        text: CharSequence,
+        start: Int,
+        end: Int,
+    ): StaticLayout {
+        val innerWidth = (maxWidth - 2f * horizontalPadding).toInt().coerceAtLeast(1)
+        val key = innerWidth * 31 + paint.textSize.toInt()
+        val cached = wrappedLayout
+        if (cached != null && wrappedInnerWidth == key) return cached
+        val token = text.subSequence(start, end).toString()
+        val layout = StaticLayout.Builder.obtain(token, 0, token.length, paint, innerWidth)
+            .setIncludePad(false)
+            .setLineSpacing(0f, 1f)
+            .build()
+        wrappedLayout = layout
+        wrappedInnerWidth = key
+        wrappedHeight = layout.height
+        return layout
+    }
 
     override fun getSize(
         paint: Paint,
@@ -63,9 +93,22 @@ internal class MarkdownInlineCodePaddingSpan(
         end: Int,
         fm: Paint.FontMetricsInt?,
     ): Int {
-        if (fm != null) paint.getFontMetricsInt(fm)
-        val width = paint.measureText(text, start, end) + leftPadding + rightPadding
-        return ceil(width).toInt()
+        val styled = styledPaint(paint)
+        val total = ceil(styled.measureText(text, start, end) + 2f * horizontalPadding).toInt()
+        if (maxWidth > 0 && total > maxWidth) {
+            wrapLayout(styled, text, start, end)
+            fm?.let {
+                it.ascent = -wrappedHeight
+                it.top = -wrappedHeight
+                it.descent = 0
+                it.bottom = 0
+            }
+            return maxWidth
+        }
+        wrappedLayout = null
+        wrappedHeight = 0
+        fm?.let { styled.getFontMetricsInt(it) }
+        return total
     }
 
     override fun draw(
@@ -79,22 +122,16 @@ internal class MarkdownInlineCodePaddingSpan(
         bottom: Int,
         paint: Paint,
     ) {
-        drawPaint.set(paint)
-        if (text is Spanned) {
-            val styles = text.getSpans(start, end, CharacterStyle::class.java)
-            for (style in styles) {
-                if (style !is MetricAffectingSpan) style.updateDrawState(drawPaint)
-            }
+        val styled = styledPaint(paint)
+        val layout = wrappedLayout
+        if (layout != null && maxWidth > 0) {
+            canvas.save()
+            canvas.translate(x + horizontalPadding, top.toFloat())
+            layout.draw(canvas)
+            canvas.restore()
+            return
         }
-        val baselineShift = (paint as? TextPaint)?.baselineShift ?: 0
-        canvas.drawText(
-            text,
-            start,
-            end,
-            x + leftPadding,
-            (y + baselineShift).toFloat(),
-            drawPaint,
-        )
+        canvas.drawText(text, start, end, x + horizontalPadding, y.toFloat(), styled)
     }
 }
 

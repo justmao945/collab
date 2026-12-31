@@ -88,13 +88,19 @@ object CollabTestSupport {
         return requireNotNull(ref.get())
     }
 
-    fun pairedNode(): PairedNode = PairedNode(
-        nodeId = TEST_NODE_ID,
-        nodeName = "Test Node",
+    fun pairedNode(
+        nodeId: String = TEST_NODE_ID,
+        nodeName: String = "Test Node",
+        deviceId: String = TEST_DEVICE_ID,
+        token: String = TEST_TOKEN,
+        endpoints: List<NodeEndpoint> = listOf(TEST_ENDPOINT),
+    ): PairedNode = PairedNode(
+        nodeId = nodeId,
+        nodeName = nodeName,
         key = TEST_KEY,
-        endpoints = listOf(TEST_ENDPOINT),
-        deviceId = TEST_DEVICE_ID,
-        token = TEST_TOKEN,
+        endpoints = endpoints,
+        deviceId = deviceId,
+        token = token,
         pairedAt = 100L,
     )
 
@@ -234,6 +240,19 @@ class FakeUiNodeGateway : NodeGateway {
         startedAt = "2026-01-01T00:00:00Z",
     )
 
+    /** Optional per-node overrides keyed by connection nodeId for multi-node tests. */
+    @Volatile
+    var nodeInfosByNode: Map<String, NodeInfo> = emptyMap()
+
+    @Volatile
+    var projectsByNode: Map<String, List<ProjectInfo>> = emptyMap()
+
+    @Volatile
+    var agentsByNode: Map<String, List<NodeAgent>> = emptyMap()
+
+    @Volatile
+    var agentDetailsByNode: Map<String, Map<String, NodeAgentDetail>> = emptyMap()
+
     @Volatile
     var getNodeFailure: Throwable? = null
 
@@ -259,22 +278,24 @@ class FakeUiNodeGateway : NodeGateway {
     override suspend fun getNode(connection: NodeConnection): NodeInfo {
         calls += "getNode:${connection.nodeId}"
         getNodeFailure?.let { throw it }
+        nodeInfosByNode[connection.nodeId]?.let { return it }
         return getNodeOverride?.invoke(connection) ?: nodeInfo
     }
 
     override suspend fun getProjects(connection: NodeConnection): List<ProjectInfo> {
         calls += "getProjects"
-        return projects
+        return projectsByNode[connection.nodeId] ?: projects
     }
 
     override suspend fun getAgents(connection: NodeConnection): List<NodeAgent> {
         calls += "getAgents"
-        return agents
+        return agentsByNode[connection.nodeId] ?: agents
     }
 
     override suspend fun getAgent(connection: NodeConnection, id: String): NodeAgentDetail {
         calls += "getAgent:$id"
-        return agentDetails[id]
+        return agentDetailsByNode[connection.nodeId]?.get(id)
+            ?: agentDetails[id]
             ?: throw NodeException(404, "not_found", "Unknown child agent: $id")
     }
 

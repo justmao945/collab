@@ -124,6 +124,12 @@ fun CollabApp(viewModel: CollabViewModel) {
                         AppRoute.Settings -> SettingsRootScreen(state = state, viewModel = viewModel)
                         AppRoute.Agents -> AgentsSettingsScreen(state = state, viewModel = viewModel)
                         AppRoute.ChildAgents -> ChildAgentsScreen(state = state, viewModel = viewModel)
+                        is AppRoute.ChildAgentGroup -> ChildAgentGroupScreen(
+                            executorId = route.executorId,
+                            nodeId = route.nodeId,
+                            state = state,
+                            viewModel = viewModel,
+                        )
                         is AppRoute.ChildAgentDetail -> ChildAgentDetailScreen(
                             agentId = route.agentId,
                             nodeId = route.nodeId,

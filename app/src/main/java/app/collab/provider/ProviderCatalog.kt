@@ -48,6 +48,9 @@ object ProviderCatalog {
     const val KIMI_CODE = "kimi-code"
     const val OPENCODE_GO = "opencode-go"
 
+    /** Read-only child-agent executor provider on the Node; never a local Director provider. */
+    const val OMP = "omp"
+
     const val KIMI_CHAT_ENDPOINT = "https://api.kimi.com/coding/v1/chat/completions"
     const val KIMI_SEARCH_ENDPOINT = "https://api.kimi.com/coding/v1/search"
     const val KIMI_FETCH_ENDPOINT = "https://api.kimi.com/coding/v1/fetch"
@@ -96,10 +99,28 @@ object ProviderCatalog {
         ),
     )
 
+    /** Display-only spec for Node child agents executed by omp; never in the local providers list. */
+    val ompProvider: ProviderSpec = ProviderSpec(
+        id = OMP,
+        name = "omp",
+        chatEndpoint = "",
+        usageEndpoint = null,
+        keyUrl = "",
+        supportsToolChoice = false,
+        emptyToolCallContent = null,
+        replayReasoning = true,
+        sessionHeader = null,
+        userAgent = USER_AGENT,
+        webBackend = ProviderWebBackend.PUBLIC,
+    )
+
     private val providersById: Map<String, ProviderSpec> = providers.associateBy { it.id }
     val default: ProviderSpec = providersById.getValue(KIMI_CODE)
 
-    fun find(id: String?): ProviderSpec? = id?.let { providersById[it.trim()] }
+    fun find(id: String?): ProviderSpec? {
+        val normalized = id?.trim() ?: return null
+        return providersById[normalized] ?: if (normalized == OMP) ompProvider else null
+    }
 
     /** Safe lookup used for stored settings; unknown or absent ids fall back to Kimi Code. */
     fun resolve(id: String?): ProviderSpec = find(id) ?: default

@@ -35,6 +35,43 @@ object TimelineFollow {
     }
 
     /**
+     * Follow latch after a scroll settles. Layout/content growth (no user scroll) keeps the
+     * previous latch. A user drag only latches when it ends exactly at the end, or within the
+     * threshold while moving toward the bottom net of the drag start; a small drag away from the
+     * bottom releases even when still inside the threshold.
+     */
+    fun followingAfterSettle(
+        following: Boolean,
+        userScrolled: Boolean,
+        dragStartBottomGapPx: Int?,
+        lastVisibleIndex: Int?,
+        lastItemIndex: Int,
+        bottomGapPx: Int,
+        canScrollForward: Boolean,
+        thresholdPx: Int,
+    ): Boolean {
+        if (!userScrolled) return following
+        if (lastItemIndex < 0) return true
+        if (!canScrollForward) return true
+        if (!isNearBottom(
+                lastVisibleIndex = lastVisibleIndex,
+                lastItemIndex = lastItemIndex,
+                bottomGapPx = bottomGapPx,
+                canScrollForward = canScrollForward,
+                thresholdPx = thresholdPx,
+            )
+        ) {
+            return false
+        }
+        val startGap = dragStartBottomGapPx ?: return false
+        return when {
+            bottomGapPx > startGap -> true
+            bottomGapPx < startGap -> false
+            else -> following
+        }
+    }
+
+    /**
      * Pixels to scroll forward so the end of the last item and its trailing content padding are
      * visible again, or 0 when they already are. Returns null when the last item is not on screen
      * at all, in which case the caller jumps to the last index first.

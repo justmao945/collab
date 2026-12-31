@@ -1,16 +1,16 @@
 package app.collab.director
 
 import app.collab.db.TodoEntity
+import app.collab.model.ChildAgentExecutorId
+import app.collab.model.ChildAgentTier
 import app.collab.model.NodeAgent
 import app.collab.model.PairedNode
 import app.collab.model.ProjectInfo
 import app.collab.model.WorkerSummary
-import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
 
 internal fun todoJson(todo: TodoEntity): JsonObject = buildJsonObject {
@@ -30,18 +30,26 @@ internal fun projectJson(node: PairedNode, project: ProjectInfo): JsonObject = b
     put("activeWorkers", project.activeWorkers)
 }
 
-internal fun agentJson(agent: NodeAgent, json: Json): JsonObject {
-    @Suppress("UNCHECKED_CAST")
-    val serializer = NodeAgent.serializer() as KSerializer<NodeAgent>
-    return json.encodeToJsonElement(serializer, agent) as JsonObject
+/** One entry per (node, tier) for the executor currently selected by the user. */
+internal fun tierAgentJson(
+    node: PairedNode,
+    tier: ChildAgentTier,
+    executor: ChildAgentExecutorId,
+    profileId: String,
+    agent: NodeAgent?,
+): JsonObject = buildJsonObject {
+    put("nodeId", node.nodeId)
+    put("nodeName", node.nodeName)
+    put("tier", tier.id)
+    put("executor", executor)
+    put("profileId", profileId)
+    put("profileName", agent?.name?.takeIf { it.isNotBlank() } ?: profileId)
+    put("configured", agent?.configured ?: false)
+    put("provider", agent?.provider.orEmpty())
+    put("modelName", agent?.modelName.orEmpty())
+    put("effort", agent?.effort.orEmpty())
+    put("role", agent?.role.orEmpty())
 }
-
-internal fun agentWithNodeJson(node: PairedNode, agent: NodeAgent, json: Json): JsonObject =
-    buildJsonObject {
-        put("nodeId", node.nodeId)
-        put("nodeName", node.nodeName)
-        agentJson(agent, json).forEach { (key, value) -> put(key, value) }
-    }
 
 internal fun workerJson(worker: WorkerSummary, json: Json): String =
     json.encodeToString(WorkerSummary.serializer(), worker)

@@ -12,9 +12,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.collab.db.TimelineMessageEntity
-import app.collab.model.NodeAgent
-import app.collab.model.NodeAgentDetail
-import app.collab.model.NodeAgentTool
+import app.collab.model.ChildAgentTier
 import app.collab.model.NodeEndpoint
 import app.collab.model.NodeInfo
 import app.collab.model.ProjectInfo
@@ -38,28 +36,18 @@ class NodeConfigUiTest {
     private lateinit var app: CollabApplication
     private var scenario: ActivityScenario<MainActivity>? = null
 
-    private val agent = NodeAgent(
-        id = "task",
-        name = "Task",
-        description = "Implementation",
-        provider = "kimi-code",
-        modelAlias = "k3.1-pro",
-        modelName = "Kimi K3.1 Pro",
-        modelId = "k3.1-pro",
-        effort = "high",
-        revision = 2,
-    )
+    private val agent = fakeBuiltinAgent(ChildAgentTier.SMALL)
     private val project = ProjectInfo(id = "fixture", name = "Fixture", root = "/work", activeWorkers = 0)
     private val worker = WorkerSummary(
         id = "w1",
-        name = "Builder",
+        name = "Small Worker",
         projectId = "fixture",
         projectName = "Fixture",
-        profileId = "task",
-        profileName = "Task",
-        modelAlias = "k3.1-pro",
-        modelName = "Kimi K3.1 Pro",
-        effort = "high",
+        profileId = "small",
+        profileName = "Small Worker",
+        modelAlias = "deepseek-v4.1-flash",
+        modelName = "DeepSeek V4.1 Flash",
+        effort = "low",
         status = "idle",
         elapsedMs = 1000,
     )
@@ -114,12 +102,15 @@ class NodeConfigUiTest {
         )
         assertTrue(
             "Capabilities must not display a child-agent catalog, count, or detail entry",
-            listOf("child_agent_row_task", "capabilities_agents_empty").all { tag ->
+            listOf(
+                "child_agent_group_builtin",
+                "child_agent_group_omp",
+                "child_agent_group_tier_small",
+                "capabilities_agents_empty",
+            ).all { tag ->
                 composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty()
             } &&
-                composeRule.onAllNodesWithText("General Worker").fetchSemanticsNodes().isEmpty() &&
-                composeRule.onAllNodesWithText("Task").fetchSemanticsNodes().isEmpty() &&
-                composeRule.onAllNodesWithText("child agents", substring = true).fetchSemanticsNodes().isEmpty(),
+                composeRule.onAllNodesWithText("Small Worker").fetchSemanticsNodes().isEmpty(),
         )
         composeRule.onNodeWithTag("node_rescan_${CollabTestSupport.TEST_NODE_ID}").assertIsDisplayed()
         composeRule.onNodeWithTag("node_unpair_${CollabTestSupport.TEST_NODE_ID}").performScrollTo().assertIsDisplayed()
@@ -183,11 +174,14 @@ class NodeConfigUiTest {
         )
         assertTrue(
             "The Add Agent Node pairing action must not render a child-agent catalog or count",
-            listOf("child_agent_row_task", "capabilities_agents_empty").all { tag ->
+            listOf(
+                "child_agent_group_builtin",
+                "child_agent_group_tier_small",
+                "capabilities_agents_empty",
+            ).all { tag ->
                 composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty()
             } &&
-                composeRule.onAllNodesWithText("General Worker").fetchSemanticsNodes().isEmpty() &&
-                composeRule.onAllNodesWithText("Task").fetchSemanticsNodes().isEmpty(),
+                composeRule.onAllNodesWithText("Small Worker").fetchSemanticsNodes().isEmpty(),
         )
         assertTrue(
             "No Agent Node config editors may be introduced",
@@ -214,16 +208,17 @@ class NodeConfigUiTest {
         waitForTag("settings_node_screen")
         assertTrue(
             "Capabilities has no child-agent detail entry",
-            composeRule.onAllNodesWithTag("child_agent_row_task").fetchSemanticsNodes().isEmpty(),
+            composeRule.onAllNodesWithTag("child_agent_group_builtin")
+                .fetchSemanticsNodes().isEmpty(),
         )
         // Generic saved-origin handling still restores an already-open detail to Node.
-        runOnMain { viewModel.navigate(AppRoute.ChildAgentDetail("task", CollabTestSupport.TEST_NODE_ID)) }
+        runOnMain { viewModel.navigate(AppRoute.ChildAgentDetail("small", CollabTestSupport.TEST_NODE_ID)) }
         waitForTag("settings_child_agent_detail_screen")
 
         // Opening another detail from detail must preserve the original Capabilities origin.
-        runOnMain { viewModel.navigate(AppRoute.ChildAgentDetail("second", CollabTestSupport.TEST_NODE_ID)) }
+        runOnMain { viewModel.navigate(AppRoute.ChildAgentDetail("slow", CollabTestSupport.TEST_NODE_ID)) }
         CollabTestSupport.waitFor("second detail route active") {
-            viewModel.uiState.value.route == AppRoute.ChildAgentDetail("second", CollabTestSupport.TEST_NODE_ID)
+            viewModel.uiState.value.route == AppRoute.ChildAgentDetail("slow", CollabTestSupport.TEST_NODE_ID)
         }
         runOnMain { viewModel.back() }
         CollabTestSupport.waitFor("detail back returns to Capabilities") {
@@ -233,11 +228,11 @@ class NodeConfigUiTest {
 
         runOnMain { viewModel.navigate(AppRoute.ChildAgents) }
         waitForTag("settings_child_agents_screen")
-        runOnMain { viewModel.navigate(AppRoute.ChildAgentDetail("task", CollabTestSupport.TEST_NODE_ID)) }
+        runOnMain { viewModel.navigate(AppRoute.ChildAgentDetail("small", CollabTestSupport.TEST_NODE_ID)) }
         waitForTag("settings_child_agent_detail_screen")
-        runOnMain { viewModel.navigate(AppRoute.ChildAgentDetail("second", CollabTestSupport.TEST_NODE_ID)) }
+        runOnMain { viewModel.navigate(AppRoute.ChildAgentDetail("slow", CollabTestSupport.TEST_NODE_ID)) }
         CollabTestSupport.waitFor("second detail route active from child list") {
-            viewModel.uiState.value.route == AppRoute.ChildAgentDetail("second", CollabTestSupport.TEST_NODE_ID)
+            viewModel.uiState.value.route == AppRoute.ChildAgentDetail("slow", CollabTestSupport.TEST_NODE_ID)
         }
         runOnMain { viewModel.back() }
         CollabTestSupport.waitFor("detail back returns to child agents list") {
@@ -346,24 +341,8 @@ class NodeConfigUiTest {
 
     private fun configuredGateway() = FakeUiNodeGateway().apply {
         projects = listOf(project)
-        agents = listOf(agent)
-        agentDetails = mapOf(
-            "task" to NodeAgentDetail(
-                id = "task",
-                name = "Task",
-                description = "Implementation",
-                provider = "kimi-code",
-                modelAlias = "k3.1-pro",
-                modelName = "Kimi K3.1 Pro",
-                modelId = "k3.1-pro",
-                effort = "high",
-                revision = 2,
-                contextWindow = 1_000_000,
-                contextThresholdPercent = 50,
-                prompt = "Read-only child prompt",
-                tools = listOf(NodeAgentTool("read", "Read files")),
-            ),
-        )
+        agents = fakeNodeAgents()
+        agentDetails = fakeAgentDetails()
         workers = listOf(worker)
         nodeInfo = NodeInfo(
             nodeId = CollabTestSupport.TEST_NODE_ID,

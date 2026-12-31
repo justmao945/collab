@@ -213,13 +213,14 @@ fun QuietCard(
     modifier: Modifier = Modifier,
     shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(22.dp),
     color: Color = MaterialTheme.colorScheme.surface,
+    border: BorderStroke? = null,
     content: @Composable () -> Unit,
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = shape,
         color = color,
-        border = BorderStroke(1.dp, LocalCollabColors.current.cardBorder),
+        border = border ?: BorderStroke(1.dp, LocalCollabColors.current.cardBorder),
         tonalElevation = 0.dp,
         shadowElevation = 1.dp,
         content = content,

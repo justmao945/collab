@@ -1,7 +1,5 @@
 package app.collab.ui
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,9 +20,13 @@ import app.collab.CollabUiState
 import app.collab.CollabViewModel
 import app.collab.R
 import app.collab.UiLogic
-import app.collab.model.NodeAgentItem
+import app.collab.model.ChildAgentExecutorIds
+import app.collab.model.catalogExecutors
 
-/** Read-only flat list of built-in child agents aggregated across all paired Nodes. */
+/**
+ * Level 1 of child agents: one card per executor present in the paired-node catalogs. Tapping a
+ * card opens that executor's Small/Good/Slow tiers on the selected node.
+ */
 @Composable
 fun ChildAgentsScreen(
     state: CollabUiState,
@@ -32,6 +34,7 @@ fun ChildAgentsScreen(
 ) {
     val pairedNodes = state.pairedNodes
     val agents = if (pairedNodes.isEmpty()) emptyList() else UiLogic.visibleNodeAgents(state.agents)
+    val executors = agents.catalogExecutors()
     val syncUnavailable = childAgentsSyncUnavailable(state)
     Column(
         modifier = Modifier
@@ -84,68 +87,25 @@ fun ChildAgentsScreen(
                         modifier = Modifier.testTag("child_agents_empty"),
                     )
                 } else {
-                    ChildAgentList(
-                        agents = agents,
-                        onOpen = { item ->
-                            viewModel.navigate(AppRoute.ChildAgentDetail(item.agent.id, item.nodeId))
-                        },
-                    )
+                    EqualHeightColumn(
+                        modifier = Modifier.fillMaxWidth(),
+                        spacing = 12.dp,
+                    ) {
+                        for (executor in executors) {
+                            ChildAgentGroupCard(
+                                executorId = executor,
+                                items = agents.filter { item ->
+                                    ChildAgentExecutorIds.resolve(item.agent.executor, item.id) == executor
+                                },
+                                inUse = state.childAgentExecutor == executor,
+                                onOpenGroup = { executorId, nodeId ->
+                                    viewModel.navigate(AppRoute.ChildAgentGroup(executorId, nodeId))
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }
     }
-}
-
-/** Shared frame-less read-only child agent cards with even spacing between rows. */
-@Composable
-internal fun ChildAgentList(
-    agents: List<NodeAgentItem>,
-    onOpen: (NodeAgentItem) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        agents.forEach { item ->
-            Box(modifier = Modifier.testTag("child_agent_row_${item.nodeId}_${item.agent.id}")) {
-                ChildAgentCard(item = item, onClick = { onOpen(item) })
-            }
-        }
-    }
-}
-
-@Composable
-internal fun ChildAgentCard(
-    item: NodeAgentItem,
-    onClick: (() -> Unit)?,
-    modifier: Modifier = Modifier,
-) {
-    val agent = item.agent
-    val model = listOf(agent.modelName, agent.modelAlias)
-        .firstOrNull { it.isNotBlank() }
-        .orEmpty()
-        .ifBlank { stringResource(R.string.worker_none) }
-    val meta = buildList {
-        agent.provider.takeIf { it.isNotBlank() }?.let(::add)
-        agent.effort.takeIf { it.isNotBlank() }?.let {
-            add("${stringResource(R.string.agent_effort_label)} ${effortLabel(it)}")
-        }
-        if (agent.revision > 0) add(stringResource(R.string.agent_revision, agent.revision))
-    }.joinToString(" · ")
-    AgentListCard(
-        title = agent.name.ifBlank { agent.id },
-        hint = agent.description,
-        iconRes = R.drawable.ic_children,
-        iconColor = workerStatusColor("idle"),
-        modelLine = model,
-        meta = meta,
-        ready = true,
-        statusText = agent.id,
-        neutralStatus = true,
-        onClick = onClick,
-        testTag = "child_agent_row_${agent.id}",
-        badge = item.nodeName.ifBlank { item.nodeId },
-        modifier = modifier,
-    )
 }

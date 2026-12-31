@@ -2,7 +2,10 @@ package app.collab.director
 
 import app.collab.data.NodeDataStore
 import app.collab.data.WorkerSummaryStore
+import app.collab.model.ChildAgentExecutorId
+import app.collab.model.ChildAgentTier
 import app.collab.model.NodeAgent
+import app.collab.model.agentFor
 import app.collab.model.NodeConnection
 import app.collab.model.NodeIdentity
 import app.collab.model.PairedNode
@@ -101,10 +104,15 @@ internal class DirectorNodeResolver(
         if (!cache.replaceAgentsOwnedBy(identity, result.second)) throw pairingChanged()
     }
 
+    /**
+     * Matches one node's catalog row for (tier, executor); a node lacking that executor row is
+     * not a candidate.
+     */
     suspend fun resolveTaskCandidates(
         nodeId: String?,
         projectId: String,
-        profileId: String,
+        tier: ChildAgentTier,
+        executor: ChildAgentExecutorId,
     ): List<NodeTaskCandidate> {
         val all = pairedNodes()
         val scoped = if (nodeId == null) all else all.filter { it.nodeId == nodeId }
@@ -112,19 +120,23 @@ internal class DirectorNodeResolver(
         for (node in scoped) {
             ensureCatalog(node)
             val project = cache.catalog.projects(node.nodeId).firstOrNull { it.id == projectId } ?: continue
-            val agent = cache.catalog.agents(node.nodeId).firstOrNull { it.id == profileId } ?: continue
+            val agent = cache.catalog.agents(node.nodeId).agentFor(tier, executor) ?: continue
             candidates += candidate(node, project, agent)
         }
         return candidates
     }
 
-    suspend fun availableTaskCandidates(projectId: String, profileId: String): List<NodeTaskCandidate> {
+    suspend fun availableTaskCandidates(
+        projectId: String,
+        tier: ChildAgentTier,
+        executor: ChildAgentExecutorId,
+    ): List<NodeTaskCandidate> {
         val all = pairedNodes()
         val candidates = ArrayList<NodeTaskCandidate>()
         for (node in all) {
             ensureCatalog(node)
             val project = cache.catalog.projects(node.nodeId).firstOrNull { it.id == projectId } ?: continue
-            val agent = cache.catalog.agents(node.nodeId).firstOrNull { it.id == profileId } ?: continue
+            val agent = cache.catalog.agents(node.nodeId).agentFor(tier, executor) ?: continue
             candidates += candidate(node, project, agent)
         }
         return candidates

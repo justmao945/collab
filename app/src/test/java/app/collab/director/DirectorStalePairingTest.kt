@@ -83,7 +83,7 @@ class DirectorStalePairingTest {
         nodeData.catalog.replace(
             "node-1",
             listOf(ProjectInfo("p1", "Project", "/work", 0)),
-            listOf(NodeAgent(id = "agent-1", name = "Agent")),
+            app.collab.fakeNodeAgents(),
         )
         nodeGateway.createWorkerHandler = {
             nodeData.paired = null
@@ -93,7 +93,7 @@ class DirectorStalePairingTest {
             ModelToolCall(
                 "create",
                 "task",
-                """{"projectId":"p1","profileId":"agent-1","brief":"Do the work"}""",
+                """{"projectId":"p1","tier":"small","brief":"Do the work"}""",
             ),
             "assistant:1",
         )
@@ -119,7 +119,7 @@ class DirectorStalePairingTest {
     fun agentListAfterPairingChangeDoesNotWriteStaleAgentsIntoCache() = runTest {
         nodeGateway.getAgentsHandler = {
             nodeData.paired = pairedNode(deviceId = "device-other")
-            listOf(NodeAgent(id = "agent-1", name = "Agent"))
+            app.collab.fakeNodeAgents()
         }
         val raw = tools.execute(ModelToolCall("agents", "agent_list", "{}"), "assistant:1")
         assertEquals("pairing_changed", errorCode(raw))

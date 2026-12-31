@@ -13,6 +13,11 @@ import app.collab.data.ChatStore
 import app.collab.data.SettingsStore
 import app.collab.data.TodoStore
 import app.collab.data.WorkerSummaryStore
+import app.collab.fakeBuiltinAgent
+import app.collab.fakeOmpAgent
+import app.collab.model.ChildAgentExecutorId
+import app.collab.model.ChildAgentExecutorIds
+import app.collab.model.ChildAgentTier
 import app.collab.model.ModelToolCall
 import app.collab.model.NodeAgent
 import app.collab.model.PairedNode
@@ -47,6 +52,7 @@ class DirectorMultiNodeTest {
     private lateinit var workers: WorkerSummaryStore
     private lateinit var selection: NodeSelectionConfirmationCoordinator
     private lateinit var tools: DirectorTools
+    private lateinit var settings: SettingsStore
     private lateinit var node1: PairedNode
     private lateinit var node2: PairedNode
 
@@ -69,7 +75,7 @@ class DirectorMultiNodeTest {
         workers = WorkerSummaryStore()
         selection = NodeSelectionConfirmationCoordinator()
         val keyGen = KeyGenerator.getInstance("AES").apply { init(256) }
-        val settings = SettingsStore(
+        settings = SettingsStore(
             FakeSettingsDao(),
             SecretBox(JvmAesGcmCipher(keyGen.generateKey())),
         )
@@ -103,14 +109,21 @@ class DirectorMultiNodeTest {
     private fun project(id: String, name: String = id) =
         ProjectInfo(id = id, name = name, root = "/work/$id", activeWorkers = 0)
 
-    private fun agent(id: String, name: String = id) =
-        NodeAgent(id = id, name = name, provider = "opencode-go", modelAlias = "deepseek-v4.1-flash", modelId = "deepseek-v4.1-flash")
+    private fun agent(
+        tier: ChildAgentTier = ChildAgentTier.SMALL,
+        executor: ChildAgentExecutorId = ChildAgentExecutorIds.BUILTIN,
+        configured: Boolean = true,
+    ): NodeAgent = if (executor == ChildAgentExecutorIds.BUILTIN) {
+        fakeBuiltinAgent(tier).copy(configured = configured)
+    } else {
+        fakeOmpAgent(tier, configured)
+    }
 
     private fun worker(id: String, status: String = "running") = WorkerSummary(
         id = id,
         name = "Worker $id",
         projectId = "p1",
-        profileId = "task",
+        profileId = "small",
         status = status,
         createdAt = 1000,
         updatedAt = 1000,
@@ -133,29 +146,53 @@ class DirectorMultiNodeTest {
 
     @Test
     fun agentListAggregatesAllNodesAndFetchesOnlyEmptyCatalogs() = runTest {
-        catalogs("node-1", listOf(project("p1")), listOf(agent("task", "Task")))
+        catalogs(
+            "node-1",
+            listOf(project("p1")),
+            listOf(agent(ChildAgentTier.SMALL), agent(ChildAgentTier.GOOD), agent(ChildAgentTier.SLOW)),
+        )
         gateway.nodeProjects["node-2"] = listOf(project("p2"))
-        gateway.nodeAgents["node-2"] = listOf(agent("omp", "omp Worker"))
+        gateway.nodeAgents["node-2"] = listOf(agent(ChildAgentTier.SMALL))
 
         val raw = tool("agent_list", "{}")
         val agents = parse(raw)["agents"]!!.jsonArray
-        assertEquals(2, agents.size)
+        assertEquals(6, agents.size)
         val first = agents[0].jsonObject
+        assertEquals(
+            setOf(
+                "nodeId", "nodeName", "tier", "executor", "profileId", "profileName",
+                "configured", "provider", "modelName", "effort", "role",
+            ),
+            first.keys,
+        )
         assertEquals("node-1", first["nodeId"]!!.jsonPrimitive.content)
         assertEquals("Studio", first["nodeName"]!!.jsonPrimitive.content)
-        assertEquals("task", first["id"]!!.jsonPrimitive.content)
+        assertEquals("small", first["tier"]!!.jsonPrimitive.content)
+        assertEquals("builtin", first["executor"]!!.jsonPrimitive.content)
+        assertEquals("small", first["profileId"]!!.jsonPrimitive.content)
+        assertEquals("Small Worker", first["profileName"]!!.jsonPrimitive.content)
         assertEquals("opencode-go", first["provider"]!!.jsonPrimitive.content)
-        assertEquals("deepseek-v4.1-flash", first["modelId"]!!.jsonPrimitive.content)
-        val second = agents[1].jsonObject
-        assertEquals("node-2", second["nodeId"]!!.jsonPrimitive.content)
-        assertEquals("Laptop", second["nodeName"]!!.jsonPrimitive.content)
-        assertEquals("omp", second["id"]!!.jsonPrimitive.content)
+        assertEquals("DeepSeek V4.1 Flash", first["modelName"]!!.jsonPrimitive.content)
+        assertEquals("low", first["effort"]!!.jsonPrimitive.content)
+        assertEquals("", first["role"]!!.jsonPrimitive.content)
+        assertEquals(listOf("small", "good", "slow"), agents.take(3).map { it.jsonObject["tier"]!!.jsonPrimitive.content })
+        val node2Small = agents[3].jsonObject
+        assertEquals("node-2", node2Small["nodeId"]!!.jsonPrimitive.content)
+        assertEquals("Laptop", node2Small["nodeName"]!!.jsonPrimitive.content)
+        assertEquals("small", node2Small["tier"]!!.jsonPrimitive.content)
+        assertEquals(true, node2Small["configured"]!!.jsonPrimitive.content.toBoolean())
+        val node2Good = agents[4].jsonObject
+        assertEquals("good", node2Good["tier"]!!.jsonPrimitive.content)
+        assertEquals("builtin", node2Good["executor"]!!.jsonPrimitive.content)
+        // node-2 has no good-tier builtin row, so the profile id is empty rather than synthesized.
+        assertEquals("", node2Good["profileId"]!!.jsonPrimitive.content)
+        assertEquals(false, node2Good["configured"]!!.jsonPrimitive.content.toBoolean())
         assertTrue(gateway.workerLookups.isEmpty())
         assertTrue(gateway.calls.contains("getProjects:node-2"))
         assertTrue(gateway.calls.contains("getAgents:node-2"))
         assertTrue("cached node-1 catalog must not refetch", gateway.calls.none { it.endsWith(":node-1") })
         assertEquals(listOf("p2"), nodeData.catalog.projects("node-2").map { it.id })
-        assertEquals(listOf("omp"), nodeData.catalog.agents("node-2").map { it.id })
+        assertEquals(listOf("small"), nodeData.catalog.agents("node-2").map { it.id })
 
         // A second call is served from the refreshed in-memory catalog without more Node calls.
         val callsBefore = gateway.calls.size
@@ -165,9 +202,9 @@ class DirectorMultiNodeTest {
 
     @Test
     fun projectListAggregatesAllNodesWithLabelsAndFetchesCatalogs() = runTest {
-        catalogs("node-1", listOf(project("p1", "App One")), listOf(agent("task")))
+        catalogs("node-1", listOf(project("p1", "App One")), listOf(agent()))
         gateway.nodeProjects["node-2"] = listOf(project("p2", "App Two"))
-        gateway.nodeAgents["node-2"] = listOf(agent("task"))
+        gateway.nodeAgents["node-2"] = listOf(agent())
 
         val projects = parse(tool("project_list", "{}"))["projects"]!!.jsonArray
         assertEquals(2, projects.size)
@@ -183,15 +220,15 @@ class DirectorMultiNodeTest {
         assertEquals("Laptop", projects[1].jsonObject["nodeName"]!!.jsonPrimitive.content)
         assertEquals("p2", projects[1].jsonObject["id"]!!.jsonPrimitive.content)
         assertEquals(listOf("p2"), nodeData.catalog.projects("node-2").map { it.id })
-        assertEquals(listOf("task"), nodeData.catalog.agents("node-2").map { it.id })
+        assertEquals(listOf("small"), nodeData.catalog.agents("node-2").map { it.id })
     }
 
     @Test
     fun taskSingleCandidateCreatesWithoutPromptAndRecordsOwnerNode() = runTest {
-        catalogs("node-1", listOf(project("p1")), listOf(agent("task")))
-        catalogs("node-2", listOf(project("p2")), listOf(agent("task")))
+        catalogs("node-1", listOf(project("p1")), listOf(agent()))
+        catalogs("node-2", listOf(project("p2")), listOf(agent()))
 
-        val raw = tool("task", """{"projectId":"p1","profileId":"task","brief":"Build it"}""")
+        val raw = tool("task", """{"projectId":"p1","tier":"small","brief":"Build it"}""")
         val created = parse(raw)
         assertTrue(created.containsKey("id"))
         assertNull(selection.pending.value)
@@ -202,13 +239,60 @@ class DirectorMultiNodeTest {
     }
 
     @Test
+    fun taskUsesSingleOmpExecutorAcrossAllTiers() = runTest {
+        catalogs(
+            "node-1",
+            listOf(project("p1")),
+            listOf(
+                agent(ChildAgentTier.SMALL),
+                agent(ChildAgentTier.GOOD),
+                agent(ChildAgentTier.SLOW),
+                agent(ChildAgentTier.SMALL, ChildAgentExecutorIds.OMP),
+                agent(ChildAgentTier.GOOD, ChildAgentExecutorIds.OMP),
+                agent(ChildAgentTier.SLOW, ChildAgentExecutorIds.OMP),
+            ),
+        )
+        catalogs("node-2", listOf(project("p2")), listOf(agent(ChildAgentTier.SMALL)))
+        settings.setChildAgentExecutor(ChildAgentExecutorIds.OMP)
+
+        listOf("small", "good", "slow").forEach { tier ->
+            val raw = tool(
+                "task",
+                """{"nodeId":"node-1","projectId":"p1","tier":"$tier","brief":"Omp $tier"}""",
+                "omp-$tier",
+            )
+            assertTrue(parse(raw).containsKey("id"))
+        }
+        assertEquals(
+            listOf("omp-small", "omp-good", "omp-slow"),
+            gateway.workerCreateRequests.map { it.profileId },
+        )
+
+        val rawList = tool("agent_list", "{}", "omp-list")
+        val rows = parse(rawList)["agents"]!!.jsonArray.map { it.jsonObject }
+        assertEquals(6, rows.size)
+        assertEquals(
+            listOf("small", "good", "slow"),
+            rows.take(3).map { it["tier"]!!.jsonPrimitive.content },
+        )
+        assertEquals(
+            listOf("omp", "omp", "omp"),
+            rows.take(3).map { it["executor"]!!.jsonPrimitive.content },
+        )
+        assertEquals(
+            listOf("omp-small", "omp-good", "omp-slow"),
+            rows.take(3).map { it["profileId"]!!.jsonPrimitive.content },
+        )
+    }
+
+    @Test
     fun taskExplicitNodeIdSkipsPromptWhenSeveralNodesMatch() = runTest {
-        catalogs("node-1", listOf(project("p1")), listOf(agent("task")))
-        catalogs("node-2", listOf(project("p1")), listOf(agent("task")))
+        catalogs("node-1", listOf(project("p1")), listOf(agent()))
+        catalogs("node-2", listOf(project("p1")), listOf(agent()))
 
         val raw = tool(
             "task",
-            """{"nodeId":"node-2","projectId":"p1","profileId":"task","brief":"Build it"}""",
+            """{"nodeId":"node-2","projectId":"p1","tier":"small","brief":"Build it"}""",
         )
         assertTrue(parse(raw).containsKey("id"))
         assertNull(selection.pending.value)
@@ -218,11 +302,11 @@ class DirectorMultiNodeTest {
 
     @Test
     fun taskManyCandidatesPromptsUserAndCreatesOnPickedNode() = runTest {
-        catalogs("node-1", listOf(project("p1", "Shared")), listOf(agent("task", "Task")))
-        catalogs("node-2", listOf(project("p1", "Shared")), listOf(agent("task", "Task")))
+        catalogs("node-1", listOf(project("p1", "Shared")), listOf(agent()))
+        catalogs("node-2", listOf(project("p1", "Shared")), listOf(agent()))
 
         val pendingResult = async {
-            tool("task", """{"projectId":"p1","profileId":"task","brief":"Build it"}""")
+            tool("task", """{"projectId":"p1","tier":"small","brief":"Build it"}""")
         }
         val request = awaitPending()
         assertEquals(listOf("node-1", "node-2"), request.candidates.map { it.nodeId })
@@ -239,11 +323,11 @@ class DirectorMultiNodeTest {
 
     @Test
     fun taskDismissedPickerReturnsNodeUnspecifiedWithCandidatesAndCreatesNothing() = runTest {
-        catalogs("node-1", listOf(project("p1")), listOf(agent("task")))
-        catalogs("node-2", listOf(project("p1")), listOf(agent("task")))
+        catalogs("node-1", listOf(project("p1")), listOf(agent()))
+        catalogs("node-2", listOf(project("p1")), listOf(agent()))
 
         val pendingResult = async {
-            tool("task", """{"projectId":"p1","profileId":"task","brief":"Build it"}""")
+            tool("task", """{"projectId":"p1","tier":"small","brief":"Build it"}""")
         }
         val request = awaitPending()
         assertTrue(selection.dismiss(request.id))
@@ -257,7 +341,7 @@ class DirectorMultiNodeTest {
         )
         assertEquals("node-1", candidates[0].jsonObject["nodeId"]!!.jsonPrimitive.content)
         assertEquals("Studio", candidates[0].jsonObject["nodeName"]!!.jsonPrimitive.content)
-        assertEquals("task", candidates[0].jsonObject["profileId"]!!.jsonPrimitive.content)
+        assertEquals("small", candidates[0].jsonObject["profileId"]!!.jsonPrimitive.content)
         assertEquals("p1", candidates[0].jsonObject["projectId"]!!.jsonPrimitive.content)
         assertTrue(gateway.workerCreateNodes.isEmpty())
         assertNull(selection.pending.value)
@@ -265,12 +349,12 @@ class DirectorMultiNodeTest {
 
     @Test
     fun taskZeroCandidatesListsAvailableCombosAcrossNodes() = runTest {
-        catalogs("node-1", listOf(project("p1")), listOf(agent("task")))
-        catalogs("node-2", listOf(project("p1")), listOf(agent("task")))
+        catalogs("node-1", listOf(project("p1")), listOf(agent()))
+        catalogs("node-2", listOf(project("p1")), listOf(agent()))
 
         val raw = tool(
             "task",
-            """{"nodeId":"node-missing","projectId":"p1","profileId":"task","brief":"Build it"}""",
+            """{"nodeId":"node-missing","projectId":"p1","tier":"small","brief":"Build it"}""",
         )
         assertEquals("no_such_agent_or_project", errorCode(raw))
         val candidates = error(raw)["candidates"]!!.jsonArray
@@ -285,7 +369,7 @@ class DirectorMultiNodeTest {
 
         val missing = tool(
             "task",
-            """{"projectId":"missing","profileId":"task","brief":"Build it"}""",
+            """{"projectId":"missing","tier":"small","brief":"Build it"}""",
             "missing",
         )
         assertEquals("no_such_agent_or_project", errorCode(missing))
@@ -294,8 +378,8 @@ class DirectorMultiNodeTest {
 
     @Test
     fun projectReadAmbiguousRequiresNodeIdAndUsesExplicitNode() = runTest {
-        catalogs("node-1", listOf(project("p1")), listOf(agent("task")))
-        catalogs("node-2", listOf(project("p1")), listOf(agent("task")))
+        catalogs("node-1", listOf(project("p1")), listOf(agent()))
+        catalogs("node-2", listOf(project("p1")), listOf(agent()))
 
         val ambiguous = tool("project_read", """{"projectId":"p1","path":"README.md"}""")
         assertEquals("node_ambiguous", errorCode(ambiguous))
@@ -315,8 +399,8 @@ class DirectorMultiNodeTest {
 
     @Test
     fun projectReadUniqueProjectResolvesWithoutNodeId() = runTest {
-        catalogs("node-1", listOf(project("p1")), listOf(agent("task")))
-        catalogs("node-2", listOf(project("p2")), listOf(agent("task")))
+        catalogs("node-1", listOf(project("p1")), listOf(agent()))
+        catalogs("node-2", listOf(project("p2")), listOf(agent()))
 
         tool("project_read", """{"projectId":"p2"}""")
         assertEquals(listOf("node-2"), gateway.readProjectNodes)
@@ -431,4 +515,5 @@ class DirectorMultiNodeTest {
         assertTrue(parse(steer).containsKey("id"))
         assertEquals(listOf("node-2"), gateway.workerSteerNodes)
     }
+
 }

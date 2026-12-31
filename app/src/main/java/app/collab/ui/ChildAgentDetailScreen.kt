@@ -1,10 +1,12 @@
 package app.collab.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -14,17 +16,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.collab.CollabUiState
 import app.collab.CollabViewModel
 import app.collab.R
+import app.collab.model.ChildAgentExecutorIds
+import app.collab.model.ContextUsage
 import app.collab.model.DEFAULT_THRESHOLD_PERCENT
 import app.collab.model.NodeAgentDetail
+import app.collab.model.isResolvedModelName
 import app.collab.provider.ProviderCatalog
 import java.text.NumberFormat
 
-/** Read-only detail for one built-in child agent fetched from the paired Node on entry. */
+/** Read-only detail for one child agent fetched from the paired Node on entry. */
 @Composable
 fun ChildAgentDetailScreen(
     agentId: String,
@@ -95,6 +101,15 @@ fun ChildAgentDetailScreen(
 
 @Composable
 private fun ChildAgentDetailContent(detail: NodeAgentDetail) {
+    if (ChildAgentExecutorIds.resolve(detail.executor, detail.id) == ChildAgentExecutorIds.OMP) {
+        OmpChildAgentDetailContent(detail)
+    } else {
+        BuiltinChildAgentDetailContent(detail)
+    }
+}
+
+@Composable
+private fun BuiltinChildAgentDetailContent(detail: NodeAgentDetail) {
     // Node currently reports a fixed runtime compaction threshold; the DTO default preserves the
     // verified 50% behavior against the deployed protocol that does not send the field yet.
     val thresholdPercent = detail.contextThresholdPercent
@@ -170,4 +185,93 @@ private fun ChildAgentDetailContent(detail: NodeAgentDetail) {
         tools = detail.tools.map { tool -> AgentContextTool(tool.name, tool.description) },
         tagPrefix = "child_agent",
     )
+}
+
+/** omp detail: description plus the role/model/thinking/context the Node reports; never prompt or tools. */
+@Composable
+private fun OmpChildAgentDetailContent(detail: NodeAgentDetail) {
+    val roleText = detail.role.ifBlank { stringResource(R.string.child_agent_default) }
+    val modelName = detail.modelName.trim()
+    val providerLabel = detail.provider.trim().let { provider ->
+        ProviderCatalog.find(provider)?.name ?: provider
+    }
+    val modelText = if (isResolvedModelName(modelName)) {
+        if (providerLabel.isEmpty()) modelName else "$providerLabel · $modelName"
+    } else {
+        modelName.ifEmpty { stringResource(R.string.child_agent_default) }
+    }
+    val effortText = detail.effort.trim().takeIf { it.isNotEmpty() }?.let { effortLabel(it) }
+    val contextText = detail.contextWindow.takeIf { it > 0 }
+        ?.let { ContextUsage.formatTokens(it.toLong()) }
+
+    SettingsPageHint(detail.description.ifBlank { stringResource(R.string.worker_none) })
+
+    SectionTitle(stringResource(R.string.settings_agent_preferences_section))
+    QuietCard {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            OmpDetailRow(
+                label = stringResource(R.string.child_agent_role_label),
+                hint = stringResource(R.string.child_agent_role_hint),
+                value = roleText,
+                valueTag = "child_agent_role_value",
+            )
+            OmpDetailRow(
+                label = stringResource(R.string.settings_agent_route_section),
+                value = modelText,
+                valueTag = "child_agent_model_value",
+            )
+            if (effortText != null) {
+                OmpDetailRow(
+                    label = stringResource(R.string.agent_effort_label),
+                    value = effortText,
+                    valueTag = "child_agent_thinking_value",
+                )
+            }
+            if (contextText != null) {
+                OmpDetailRow(
+                    label = stringResource(R.string.child_agent_context_window_label),
+                    value = contextText,
+                    valueTag = "child_agent_context_window_value",
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OmpDetailRow(
+    label: String,
+    value: String,
+    valueTag: String,
+    hint: String? = null,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (!hint.isNullOrBlank()) {
+                Text(
+                    text = hint,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        ReadOnlyPreferenceValue(
+            text = value,
+            valueTag = valueTag,
+        )
+    }
 }

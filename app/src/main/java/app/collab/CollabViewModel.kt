@@ -6,6 +6,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import app.collab.director.DirectorEngine
+import app.collab.model.ChildAgentExecutorId
+import app.collab.model.ChildAgentTier
 import app.collab.net.MultiNodeSyncController
 import app.collab.net.QrPayloadParser
 import java.util.UUID
@@ -33,7 +35,19 @@ class CollabViewModel(
     val uiState: StateFlow<CollabUiState> = _uiState.asStateFlow()
 
     private val collectorJobs = mutableListOf<Job>()
-    private var childAgentDetailJob: Job? = null
+    private val childAgents: ChildAgentsController by lazy {
+        ChildAgentsController(
+            scope = viewModelScope,
+            fetchDetail = { agentId, nodeId -> container.fetchAgentDetail(agentId, nodeId) },
+            saveExecutor = { executor ->
+                container.stores?.settings?.setChildAgentExecutor(executor)
+            },
+            currentRoute = { _uiState.value.route },
+            update = { transform -> _uiState.update(transform) },
+            errorText = ::childAgentDetailErrorText,
+            setMessage = ::setMessage,
+        )
+    }
     private val providerSettings: ProviderSettingsController by lazy {
         ProviderSettingsController(
             container = container,
@@ -196,12 +210,22 @@ class CollabViewModel(
             combine(
                 stores.settings.observeAgentSettings(),
                 stores.settings.observeProviderKeyPresence(),
-            ) { settings, keyPresence -> settings to keyPresence }
-                .collect { (settings, keyPresence) ->
+                stores.settings.observeChildAgentExecutor(),
+            ) { settings, keyPresence, executor -> Triple(settings, keyPresence, executor) }
+                .collect { (settings, keyPresence, executor) ->
                     _uiState.update {
-                        it.copy(agentSettings = settings, providerKeyPresent = keyPresence)
+                        it.copy(
+                            agentSettings = settings,
+                            providerKeyPresent = keyPresence,
+                            childAgentExecutor = executor,
+                        )
                     }
                 }
+        }
+        launchCollector {
+            container.providerQuotaStore.quotas.collect { quotas ->
+                _uiState.update { it.copy(providerQuotas = quotas) }
+            }
         }
         launchCollector {
             stores.settings.observeWallpaper().collect { wallpaper ->
@@ -293,8 +317,7 @@ class CollabViewModel(
             savedStateHandle.remove<String>(KEY_CHILD_AGENT_PARENT)
         }
         if (route !is AppRoute.ChildAgentDetail) {
-            childAgentDetailJob?.cancel()
-            childAgentDetailJob = null
+            childAgents.cancelDetail()
         }
         _uiState.update {
             it.copy(
@@ -312,7 +335,6 @@ class CollabViewModel(
                 },
                 providerKeyLoaded = if (leavingProviders) emptyMap() else it.providerKeyLoaded,
                 providerKeysLoadedReady = if (leavingProviders) false else it.providerKeysLoadedReady,
-                providerUsage = if (leavingProviders) emptyMap() else it.providerUsage,
                 keyTestStatus = if (leavingProviders) emptyMap() else it.keyTestStatus,
                 keyTestRunning = if (leavingProviders) null else it.keyTestRunning,
                 pairingOrigin = if (route == AppRoute.PairScanner) null else it.pairingOrigin,
@@ -328,38 +350,11 @@ class CollabViewModel(
         maybeRefreshRoute(route)
     }
 
-    fun loadChildAgentDetail(agentId: String, nodeId: String? = null) {
-        childAgentDetailJob?.cancel()
-        _uiState.update {
-            it.copy(
-                childAgentDetail = null,
-                childAgentDetailLoading = true,
-                childAgentDetailError = null,
-            )
-        }
-        childAgentDetailJob = viewModelScope.launch {
-            val result = container.fetchAgentDetail(agentId, nodeId)
-            if (_uiState.value.route != AppRoute.ChildAgentDetail(agentId, nodeId)) return@launch
-            val detail = result.getOrNull()
-            if (detail != null) {
-                _uiState.update {
-                    it.copy(
-                        childAgentDetail = detail,
-                        childAgentDetailLoading = false,
-                        childAgentDetailError = null,
-                    )
-                }
-            } else {
-                _uiState.update {
-                    it.copy(
-                        childAgentDetail = null,
-                        childAgentDetailLoading = false,
-                        childAgentDetailError = childAgentDetailErrorText(result.exceptionOrNull()),
-                    )
-                }
-            }
-        }
-    }
+    fun loadChildAgentDetail(agentId: String, nodeId: String? = null) =
+        childAgents.loadDetail(agentId, nodeId)
+
+    fun setChildAgentExecutor(executor: ChildAgentExecutorId) =
+        childAgents.selectExecutor(executor)
 
     fun selectWallpaper(id: String) = wallpaper.select(id)
 
@@ -375,7 +370,7 @@ class CollabViewModel(
         sync.watchWorker((route as? AppRoute.WorkerDetail)?.workerId)
         if (_uiState.value.pairedNodes.isEmpty()) return
         if (route == AppRoute.Node || route == AppRoute.Agents || route == AppRoute.ChildAgents ||
-            route is AppRoute.WorkerDetail
+            route is AppRoute.ChildAgentGroup || route is AppRoute.WorkerDetail
         ) {
             viewModelScope.launch { sync.refreshNow() }
         }
@@ -402,6 +397,9 @@ class CollabViewModel(
     fun loadApiKeysForEditing() = providerSettings.loadApiKeysForEditing()
 
     fun loadProviderUsage(providerId: String) = providerSettings.loadProviderUsage(providerId)
+
+    fun refreshProviderUsageIfStale(providerId: String) =
+        providerSettings.refreshProviderUsageIfStale(providerId)
 
     fun saveApiKey(providerId: String, input: String) = providerSettings.saveApiKey(providerId, input)
 
@@ -447,6 +445,7 @@ class CollabViewModel(
         viewModelScope.launch {
             collectorJobs.forEach { it.cancel() }
             collectorJobs.clear()
+            providerSettings.clearProviderUsageState()
             _uiState.update {
                 it.copy(
                     loading = true,
@@ -454,6 +453,7 @@ class CollabViewModel(
                     providerKeyLoaded = emptyMap(),
                     providerKeysLoadedReady = false,
                     providerUsage = emptyMap(),
+                    providerQuotas = emptyMap(),
                     keyTestRunning = null,
                     keyTestStatus = emptyMap(),
                 )
@@ -486,7 +486,7 @@ class CollabViewModel(
     override fun onCleared() {
         collectorJobs.forEach { it.cancel() }
         collectorJobs.clear()
-        childAgentDetailJob?.cancel()
+        childAgents.cancelDetail()
         container.sync?.watchWorker(null)
         super.onCleared()
     }

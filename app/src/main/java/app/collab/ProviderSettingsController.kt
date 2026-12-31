@@ -20,6 +20,32 @@ class ProviderSettingsController(
 ) {
     private val providerUsageLoadSeq = AtomicLong()
     private val providerUsageLoadTokens = ConcurrentHashMap<String, Long>()
+    private val providerUsageFetchAt = ConcurrentHashMap<String, Long>()
+
+    /** Popup freshness: refetch provider quota at most every ten minutes unless absent. */
+    fun refreshProviderUsageIfStale(providerId: String) {
+        val provider = runCatching { ProviderCatalog.require(providerId) }.getOrNull() ?: return
+        val now = System.currentTimeMillis()
+        val lastFetch = providerUsageFetchAt[provider.id]
+        if (lastFetch != null && now - lastFetch < USAGE_STALE_MS) return
+        providerUsageFetchAt[provider.id] = now
+        val loadToken = providerUsageLoadSeq.incrementAndGet()
+        providerUsageLoadTokens[provider.id] = loadToken
+        scope.launch {
+            val usage = container.fetchProviderUsage(provider.id).getOrNull() ?: return@launch
+            update { current ->
+                if (providerUsageLoadTokens[provider.id] != loadToken) return@update current
+                current.copy(
+                    providerUsage = current.providerUsage + (provider.id to ProviderUsageState.Ready(usage)),
+                )
+            }
+        }
+    }
+
+    fun clearProviderUsageState() {
+        providerUsageFetchAt.clear()
+        providerUsageLoadTokens.clear()
+    }
 
     fun loadApiKeysForEditing() {
         scope.launch {
@@ -34,6 +60,7 @@ class ProviderSettingsController(
 
     fun loadProviderUsage(providerId: String) {
         val provider = runCatching { ProviderCatalog.require(providerId) }.getOrNull() ?: return
+        providerUsageFetchAt[provider.id] = System.currentTimeMillis()
         val loadToken = providerUsageLoadSeq.incrementAndGet()
         providerUsageLoadTokens[provider.id] = loadToken
         update {
@@ -126,6 +153,10 @@ class ProviderSettingsController(
                 )
             }
         }
+    }
+
+    companion object {
+        private const val USAGE_STALE_MS = 10 * 60 * 1000L
     }
 
     fun saveAgentSettings(

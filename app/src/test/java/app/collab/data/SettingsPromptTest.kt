@@ -64,9 +64,13 @@ class SettingsPromptTest {
         assertFalse(prompt.contains("worker_profile_list"))
         assertFalse(prompt.contains("200 lines"))
         assertFalse(prompt.lowercase().contains("persistent session"))
-        assertFalse(prompt.lowercase().contains("omp"))
-        // Multi-node delegation targets and selection policy are part of the built-in prompt.
-        assertTrue(prompt.contains("nodeId + projectId + profileId"))
+        assertFalse(prompt.contains("profileId"))
+        // Multi-node tier-based delegation targets and selection policy are part of the prompt.
+        assertTrue(prompt.contains("nodeId + projectId + tier"))
+        assertTrue(prompt.contains("small (quick mechanical or bounded subtasks)"))
+        assertTrue(prompt.contains("good (implementation"))
+        assertTrue(prompt.contains("slow (deep analysis or hard problems)"))
+        assertTrue(prompt.contains("executor the user selected"))
         assertTrue(prompt.contains("agent_list"))
         assertTrue(prompt.contains("project_list"))
         assertTrue(prompt.contains("Pass nodeId when the user named a node"))
@@ -86,9 +90,16 @@ class SettingsPromptTest {
         assertTrue(system.contains("- task: "))
         assertTrue(system.contains("- task_wait: "))
         val taskSpec = specs.first { it.name == "task" }
-        assertTrue(taskSpec.parameters["properties"]!!.jsonObject.containsKey("nodeId"))
+        val taskProps = taskSpec.parameters["properties"]!!.jsonObject
+        assertTrue(taskProps.containsKey("nodeId"))
+        assertTrue(taskProps.containsKey("tier"))
+        assertFalse(taskProps.containsKey("profileId"))
         assertEquals(
-            setOf("projectId", "profileId", "brief"),
+            listOf("small", "good", "slow"),
+            taskProps["tier"]!!.jsonObject["enum"]!!.jsonArray.map { it.jsonPrimitive.content },
+        )
+        assertEquals(
+            setOf("projectId", "tier", "brief"),
             taskSpec.parameters["required"]!!.jsonArray.map { it.jsonPrimitive.content }.toSet(),
         )
         val readSpec = specs.first { it.name == "project_read" }

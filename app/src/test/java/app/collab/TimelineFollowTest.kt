@@ -97,6 +97,96 @@ class TimelineFollowTest {
     }
 
     @Test
+    fun userDragAwayFromBottomReleasesEvenInsideThreshold() {
+        // At the bottom a small upward drag moves the end down slightly but stays within 48 px.
+        assertFalse(
+            TimelineFollow.followingAfterSettle(
+                following = true,
+                userScrolled = true,
+                dragStartBottomGapPx = 20,
+                lastVisibleIndex = 9,
+                lastItemIndex = 9,
+                bottomGapPx = 10,
+                canScrollForward = true,
+                thresholdPx = threshold,
+            ),
+        )
+    }
+
+    @Test
+    fun dragBackTowardBottomWithinThresholdRelatches() {
+        assertTrue(
+            TimelineFollow.followingAfterSettle(
+                following = false,
+                userScrolled = true,
+                dragStartBottomGapPx = 10,
+                lastVisibleIndex = 9,
+                lastItemIndex = 9,
+                bottomGapPx = 20,
+                canScrollForward = true,
+                thresholdPx = threshold,
+            ),
+        )
+        // Ending exactly at the end always latches, even without a gap delta.
+        assertTrue(
+            TimelineFollow.followingAfterSettle(
+                following = false,
+                userScrolled = true,
+                dragStartBottomGapPx = 12,
+                lastVisibleIndex = 9,
+                lastItemIndex = 9,
+                bottomGapPx = 12,
+                canScrollForward = false,
+                thresholdPx = threshold,
+            ),
+        )
+    }
+
+    @Test
+    fun overscrollAtTheEndStaysLatched() {
+        assertTrue(
+            TimelineFollow.followingAfterSettle(
+                following = true,
+                userScrolled = true,
+                dragStartBottomGapPx = 12,
+                lastVisibleIndex = 9,
+                lastItemIndex = 9,
+                bottomGapPx = -20,
+                canScrollForward = false,
+                thresholdPx = threshold,
+            ),
+        )
+    }
+
+    @Test
+    fun layoutGrowthWithoutUserScrollKeepsPreviousLatch() {
+        assertTrue(
+            TimelineFollow.followingAfterSettle(
+                following = true,
+                userScrolled = false,
+                dragStartBottomGapPx = null,
+                lastVisibleIndex = 9,
+                lastItemIndex = 9,
+                bottomGapPx = -30,
+                canScrollForward = true,
+                thresholdPx = threshold,
+            ),
+        )
+        assertFalse(
+            TimelineFollow.followingAfterSettle(
+                following = false,
+                userScrolled = false,
+                dragStartBottomGapPx = null,
+                lastVisibleIndex = 9,
+                lastItemIndex = 9,
+                bottomGapPx = 0,
+                canScrollForward = false,
+                thresholdPx = threshold,
+            ),
+        )
+    }
+
+    @Test
     fun scrollDeltaPinsTheEndOfTheLastItemAboveTheTrailingPadding() {
         // Already resting at the end: no scroll.
         assertEquals(

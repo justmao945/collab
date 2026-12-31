@@ -41,31 +41,6 @@ class TasksWorkerUiTest {
     private lateinit var app: CollabApplication
     private var scenario: ActivityScenario<MainActivity>? = null
 
-    private val agent = NodeAgent(
-        id = "p1",
-        name = "Builder",
-        description = "Implementation",
-        provider = "kimi",
-        modelAlias = "kimi",
-        modelName = "Kimi K2",
-        modelId = "k2",
-        effort = "low",
-        revision = 2,
-    )
-    private val agentDetail = NodeAgentDetail(
-        id = "p1",
-        name = "Builder",
-        description = "Implementation",
-        provider = "kimi",
-        modelAlias = "kimi",
-        modelName = "Kimi K2",
-        modelId = "k2",
-        effort = "low",
-        revision = 2,
-        contextWindow = 1_000_000,
-        prompt = "Read-only child prompt",
-        tools = listOf(NodeAgentTool("read", "Read files")),
-    )
     private val project = ProjectInfo(id = "proj", name = "Collab App", root = "/work", activeWorkers = 1)
     private val worker = WorkerSummary(
         id = "w1",
@@ -113,8 +88,8 @@ class TasksWorkerUiTest {
     fun tasksShowSummaryWorkersAndReadOnlyBuiltInAgents() {
         val gateway = FakeUiNodeGateway().apply {
             projects = listOf(project)
-            agents = listOf(agent)
-            agentDetails = mapOf("p1" to agentDetail)
+            agents = fakeNodeAgents()
+            agentDetails = fakeAgentDetails()
             workers = listOf(worker)
         }
         assertTrue(runBlocking { app.container.resetForTests(gateway, FakeUiKimiGateway()) })
@@ -230,15 +205,19 @@ class TasksWorkerUiTest {
         waitForTag("settings_agents_screen")
         composeRule.onNodeWithTag("agent_row_children").performClick()
         waitForTag("settings_child_agents_screen")
-        waitForTag("child_agent_row_p1")
+        waitForTag("child_agent_group_builtin")
         assertTrue(
             "child agents must not show chat provider sign-in state",
             composeRule.onAllNodesWithText("Signed in", substring = true)
                 .fetchSemanticsNodes().isEmpty(),
         )
-        composeRule.onNodeWithTag("child_agent_row_p1").assertExists()
-        composeRule.onAllNodesWithText("Kimi K2", substring = true).fetchSemanticsNodes().isNotEmpty()
-        composeRule.onNodeWithTag("child_agent_row_p1").performClick()
+        composeRule.onNodeWithTag("child_agent_group_builtin").assertExists()
+        composeRule.onAllNodesWithText("DeepSeek V4.1 Flash", substring = true)
+            .fetchSemanticsNodes().isNotEmpty()
+        composeRule.onNodeWithTag("child_agent_group_builtin").performClick()
+        waitForTag("settings_child_agent_group_screen")
+        waitForTag("child_agent_group_tier_small")
+        composeRule.onNodeWithTag("child_agent_group_tier_small").performClick()
         waitForTag("settings_child_agent_detail_screen")
         waitForTag("child_agent_detail_summary")
         assertTrue(
@@ -248,7 +227,7 @@ class TasksWorkerUiTest {
                 composeRule.onAllNodesWithTag("agent_autosave").fetchSemanticsNodes().isEmpty(),
         )
         composeRule.onNodeWithTag("top_bar_back").performClick()
-        waitForTag("settings_child_agents_screen")
+        waitForTag("settings_child_agent_group_screen")
     }
 
     private fun waitForLoaded(scenario: ActivityScenario<MainActivity>): CollabViewModel {

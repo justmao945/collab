@@ -19,6 +19,7 @@ import app.collab.CollabUiState
 import app.collab.CollabViewModel
 import app.collab.R
 import app.collab.UiLogic
+import app.collab.model.ChildAgentExecutorLabels
 import app.collab.model.shortNodeId
 import app.collab.provider.ProviderCatalog
 
@@ -37,7 +38,7 @@ fun AgentsSettingsScreen(
     val childLine = when {
         pairedNodes.isEmpty() -> stringResource(R.string.agent_child_none)
         agents.isEmpty() -> stringResource(R.string.child_agents_empty)
-        else -> stringResource(R.string.agent_child_count, agents.size)
+        else -> ChildAgentExecutorLabels.title(state.childAgentExecutor)
     }
     val childMeta = if (pairedNodes.isEmpty()) {
         stringResource(R.string.settings_node_unpaired_summary)
@@ -67,34 +68,39 @@ fun AgentsSettingsScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             SettingsPageHint(stringResource(R.string.settings_agents_page_hint))
-            AgentListCard(
-                title = stringResource(R.string.settings_agent_title),
-                hint = stringResource(R.string.agent_director_hint),
-                iconRes = R.drawable.ic_agent,
-                iconColor = MaterialTheme.colorScheme.primary,
-                modelLine = model.name,
-                meta = listOf(
-                    provider.name,
-                    stringResource(R.string.agent_context_window, contextWindowText(model.contextWindowTokens)),
-                    "${stringResource(R.string.agent_effort_label)} ${effortLabel(settings.effort)}",
-                ).joinToString(" · "),
-                ready = directorReady,
-                onClick = { viewModel.navigate(AppRoute.Agent) },
-                testTag = "agent_row_director",
-            )
-            AgentListCard(
-                title = stringResource(R.string.child_agents_title),
-                hint = stringResource(R.string.agent_child_hint),
-                iconRes = R.drawable.ic_children,
-                iconColor = workerStatusColor("idle"),
-                modelLine = childLine,
-                meta = childMeta,
-                ready = pairedNodes.isNotEmpty(),
-                readyLabel = stringResource(R.string.node_paired),
-                notReadyLabel = stringResource(R.string.node_not_paired),
-                onClick = { viewModel.navigate(AppRoute.ChildAgents) },
-                testTag = "agent_row_children",
-            )
+            EqualHeightColumn(
+                modifier = Modifier.fillMaxWidth(),
+                spacing = 10.dp,
+            ) {
+                AgentListCard(
+                    title = stringResource(R.string.settings_agent_title),
+                    hint = stringResource(R.string.agent_director_hint),
+                    iconRes = R.drawable.ic_agent,
+                    iconColor = MaterialTheme.colorScheme.primary,
+                    modelLine = model.name,
+                    meta = listOf(
+                        provider.name,
+                        stringResource(R.string.agent_context_window, contextWindowText(model.contextWindowTokens)),
+                        "${stringResource(R.string.agent_effort_label)} ${effortLabel(settings.effort)}",
+                    ).joinToString(" · "),
+                    ready = directorReady,
+                    onClick = { viewModel.navigate(AppRoute.Agent) },
+                    testTag = "agent_row_director",
+                )
+                AgentListCard(
+                    title = stringResource(R.string.child_agents_title),
+                    hint = stringResource(R.string.agent_child_hint),
+                    iconRes = R.drawable.ic_children,
+                    iconColor = workerStatusColor("idle"),
+                    modelLine = childLine,
+                    meta = childMeta,
+                    ready = pairedNodes.isNotEmpty(),
+                    readyLabel = stringResource(R.string.node_paired),
+                    notReadyLabel = stringResource(R.string.node_not_paired),
+                    onClick = { viewModel.navigate(AppRoute.ChildAgents) },
+                    testTag = "agent_row_children",
+                )
+            }
         }
     }
 }

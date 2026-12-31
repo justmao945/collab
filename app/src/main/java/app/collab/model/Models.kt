@@ -26,6 +26,10 @@ data class NodeAgent(
     val modelId: String = "",
     val effort: String = "",
     val revision: Int = 0,
+    val tier: String = "",
+    val executor: String = "",
+    val role: String = "",
+    val configured: Boolean = true,
 )
 
 /** One tool exposed by a built-in child agent detail; read-only metadata only. */
@@ -51,6 +55,10 @@ data class NodeAgentDetail(
     val modelId: String = "",
     val effort: String = "",
     val revision: Int = 0,
+    val tier: String = "",
+    val executor: String = "",
+    val role: String = "",
+    val configured: Boolean = true,
     val contextWindow: Int = 0,
     val contextThresholdPercent: Int = DEFAULT_THRESHOLD_PERCENT,
     val prompt: String = "",
@@ -211,8 +219,12 @@ const val DEFAULT_AGENT_PROMPT =
         "Director context and provider API keys stay on this device. Never edit Node configuration, " +
         "provider keys, projects or devices, and never request or expose secrets. " +
         "Multi-node tools: agent_list and project_list aggregate every paired Agent Node and label " +
-        "each entry with nodeId and nodeName. Delegation targets are nodeId + projectId + profileId. " +
-        "Pass nodeId when the user named a node or the agent/project exists on exactly one node; " +
+        "each entry with nodeId and nodeName. Delegation targets are nodeId + projectId + tier, where " +
+        "tier is small (quick mechanical or bounded subtasks), good (implementation and most " +
+        "day-to-day work) or slow (deep analysis or hard problems). Each tier runs on the executor " +
+        "the user selected on this device (built-in agent, omp, or another executor shown by " +
+        "agent_list); call agent_list to see what each tier runs on. Pass nodeId when the user " +
+        "named a node or the project exists on exactly one node; " +
         "when several nodes match and none was named, the app asks the user to choose the node. " +
         "Delegation policy: use the child-agent task delegation tool for substantial implementation, and " +
         "by default also for multi-file or cross-module exploration, architecture and call-flow analysis, " +

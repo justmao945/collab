@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -57,6 +58,30 @@ internal fun childAgentsSyncUnavailable(state: CollabUiState): Boolean {
         val sync = state.syncStatusByNode[node.nodeId]
         sync == null || sync.lastError != null ||
             (sync.lastSyncedAt == 0L && !sync.syncing && !sync.connected)
+    }
+}
+
+@Composable
+internal fun EqualHeightColumn(
+    modifier: Modifier = Modifier,
+    spacing: Dp = 12.dp,
+    content: @Composable () -> Unit,
+) {
+    Layout(modifier = modifier, content = content) { measurables, constraints ->
+        val gap = spacing.roundToPx()
+        val maxHeight = measurables.maxOfOrNull { it.maxIntrinsicHeight(constraints.maxWidth) } ?: 0
+        val placeables = measurables.map {
+            it.measure(constraints.copy(minHeight = maxHeight, maxHeight = maxHeight))
+        }
+        val width = placeables.maxOfOrNull { it.width } ?: constraints.minWidth
+        val height = placeables.sumOf { it.height } + gap * (placeables.size - 1).coerceAtLeast(0)
+        layout(width, height) {
+            var y = 0
+            placeables.forEach { placeable ->
+                placeable.placeRelative(0, y)
+                y += placeable.height + gap
+            }
+        }
     }
 }
 
@@ -174,7 +199,7 @@ internal fun AgentListCard(
                 )
                 .testTag(testTag)
                 .padding(start = 14.dp, end = 12.dp, top = 13.dp, bottom = 13.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(
@@ -272,7 +297,9 @@ internal fun AgentListCard(
                     painter = painterResource(R.drawable.ic_chevron_right),
                     contentDescription = null,
                     tint = LocalCollabColors.current.chevron,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier
+                        .size(18.dp)
+                        .align(Alignment.CenterVertically),
                 )
             }
         }

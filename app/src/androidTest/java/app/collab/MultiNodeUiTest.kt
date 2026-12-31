@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -81,7 +82,6 @@ class MultiNodeUiTest {
         val name1 = d1.string("nodeName")
         val name2 = d2.string("nodeName")
         val projectId = d1.string("projectId")
-        val profileId = d1.string("profileId")
 
         assertTrue(runBlocking { app.container.resetForTests(ChannelNodeClient.create(), FakeUiKimiGateway()) })
         val viewModel = launch()
@@ -97,7 +97,7 @@ class MultiNodeUiTest {
                 state.syncStatusByNode[node1Id]?.connected == true &&
                 state.nodeRoutes[node1Id]?.isLan == true &&
                 state.projects.any { it.nodeId == node1Id && it.id == projectId } &&
-                state.agents.count { it.nodeId == node1Id } >= 3
+                state.agents.count { it.nodeId == node1Id } >= 6
         }
         val secondPair = runBlocking { app.container.pair(d2.string("qrPayload")) }
         assertTrue("second fixture pairing failed: ${secondPair.exceptionOrNull()}", secondPair.isSuccess)
@@ -109,10 +109,13 @@ class MultiNodeUiTest {
                 state.nodeRoutes[node1Id]?.isLan == true &&
                 state.nodeRoutes[node2Id]?.isLan == true &&
                 state.projects.any { it.nodeId == node2Id && it.id == projectId } &&
-                state.agents.count { it.nodeId == node2Id } >= 3
+                state.agents.count { it.nodeId == node2Id } >= 6
         }
         val state = viewModel.uiState.value
-        assertEquals(setOf("task", "task-kimi", "omp"), state.agents.filter { it.nodeId == node2Id }.map { it.id }.toSet())
+        assertEquals(
+            setOf("small", "omp-small", "good", "omp-good", "slow", "omp-slow"),
+            state.agents.filter { it.nodeId == node2Id }.map { it.id }.toSet(),
+        )
 
         // Capabilities: two-node list with status/path/last-synced/actions.
         runOnMain { viewModel.navigate(AppRoute.Node) }
@@ -151,23 +154,50 @@ class MultiNodeUiTest {
             "row1=${row1.height} row2=${row2.height} screen=${root.width}x${root.height} file=${shotNodeList.absolutePath}",
         )
 
-        // Agents flat across both nodes with node badges; detail resolves by nodeId+agentId.
+        // Group cards span both nodes with one node badge per executor on the level-1 list.
         runOnMain { viewModel.navigate(AppRoute.ChildAgents) }
         waitForTag("settings_child_agents_screen")
-        listOf(node1Id, node2Id).forEach { nodeId ->
-            listOf("task", "task-kimi", "omp").forEach { agentId ->
-                waitForTag("child_agent_row_${nodeId}_$agentId")
+        listOf("builtin", "omp").forEach { executor ->
+            waitForTag("child_agent_group_$executor")
+            listOf(node1Id, node2Id).forEach { nodeId ->
+                waitForTag("child_agent_group_node_${executor}_$nodeId")
             }
         }
-        composeRule.onAllNodesWithText(name1).assertCountEquals(3)
-        composeRule.onAllNodesWithText(name2).assertCountEquals(3)
+        composeRule.onAllNodesWithText(name1).assertCountEquals(2)
+        composeRule.onAllNodesWithText(name2).assertCountEquals(2)
+        val groupBuiltin = composeRule.onNodeWithTag("child_agent_group_builtin").fetchSemanticsNode().boundsInRoot
+        val groupOmp = composeRule.onNodeWithTag("child_agent_group_omp").fetchSemanticsNode().boundsInRoot
+        assertEquals("group cards share width", groupBuiltin.width, groupOmp.width, 1f)
+        assertTrue("group cards are ordered builtin -> omp", groupBuiltin.bottom <= groupOmp.top + 1f)
         capture("c2-child-agents.png")
-        runOnMain { viewModel.navigate(AppRoute.ChildAgentDetail("task-kimi", node2Id)) }
+        record(
+            "child-agents-multinode",
+            "builtin=${groupBuiltin.width}x${groupBuiltin.height} omp=${groupOmp.width}x${groupOmp.height}",
+        )
+        composeRule.onNodeWithTag("child_agent_group_node_builtin_$node2Id").performClick()
+        waitForTag("settings_child_agent_group_screen")
+        listOf("small", "good", "slow").forEach { tier ->
+            waitForTag("child_agent_group_tier_$tier")
+        }
+        val tierSmall = composeRule.onNodeWithTag("child_agent_group_tier_small").fetchSemanticsNode().boundsInRoot
+        val tierGood = composeRule.onNodeWithTag("child_agent_group_tier_good").fetchSemanticsNode().boundsInRoot
+        val tierSlow = composeRule.onNodeWithTag("child_agent_group_tier_slow").fetchSemanticsNode().boundsInRoot
+        assertEquals("tier cards share width", tierSmall.width, tierGood.width, 1f)
+        assertEquals("group tier cards share width", tierGood.width, tierSlow.width, 1f)
+        assertTrue("group tier cards are ordered small -> good -> slow", tierSmall.bottom <= tierGood.top + 1f && tierGood.bottom <= tierSlow.top + 1f)
+        capture("c2-child-agent-group.png")
+        record(
+            "child-agent-group-multinode",
+            "small=${tierSmall.width}x${tierSmall.height} good=${tierGood.width}x${tierGood.height} slow=${tierSlow.width}x${tierSlow.height}",
+        )
+        composeRule.onNodeWithTag("child_agent_group_tier_good").performClick()
         waitForTag("settings_child_agent_detail_screen")
         waitForTag("child_agent_detail_summary")
         waitForTag("child_agent_detail_node_badge")
-        assertEquals(AppRoute.ChildAgentDetail("task-kimi", node2Id), viewModel.uiState.value.route)
+        assertEquals(AppRoute.ChildAgentDetail("good", node2Id), viewModel.uiState.value.route)
         capture("c2-child-agent-detail.png")
+        runOnMain { viewModel.back() }
+        waitForTag("settings_child_agent_group_screen")
         runOnMain { viewModel.back() }
         waitForTag("settings_child_agents_screen")
 
@@ -175,7 +205,7 @@ class MultiNodeUiTest {
         val stores = app.container.stores!!
         val args = org.json.JSONObject()
             .put("projectId", projectId)
-            .put("profileId", profileId)
+            .put("tier", "small")
             .put("brief", "C2 multi-node picker task")
             .toString()
         val toolJob = scope.async {

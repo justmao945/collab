@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -66,6 +67,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -87,9 +89,11 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.collab.AppRoute
+import app.collab.CollabApplication
 import app.collab.CollabUiState
 import app.collab.CollabViewModel
 import app.collab.FunctionItem
+import app.collab.ProviderUsageState
 import app.collab.R
 import app.collab.StreamPacing
 import app.collab.TimelineFollow
@@ -99,8 +103,10 @@ import app.collab.data.ChatStore
 import app.collab.director.DirectorPhase
 import app.collab.model.WorkerDisplay
 import app.collab.model.WorkerSummary
+import app.collab.provider.ProviderCatalog
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 @Composable
 fun ChatScreen(
@@ -108,12 +114,14 @@ fun ChatScreen(
     viewModel: CollabViewModel,
     onComposerHeightChanged: (Int) -> Unit = {},
 ) {
+    val container = (LocalContext.current.applicationContext as CollabApplication).container
     var showFunctions by rememberSaveable { mutableStateOf(false) }
     var showContextDetails by rememberSaveable { mutableStateOf(false) }
     var following by rememberSaveable { mutableStateOf(true) }
     val contextDismissDescription = stringResource(R.string.context_detail_dismiss)
     val listState = rememberLazyListState()
     val timeline = state.timeline
+    val currentProviderId = state.agentSettings.model.providerId
     val openWorker: (String, String?) -> Unit = remember(viewModel) {
         { workerId, nodeId -> viewModel.navigate(AppRoute.WorkerDetail(workerId, nodeId)) }
     }
@@ -126,6 +134,10 @@ fun ChatScreen(
         (composerHeightPx + systemBottomInsetPx).toDp()
     } + 12.dp
 
+    LaunchedEffect(showContextDetails, currentProviderId) {
+        if (showContextDetails) viewModel.refreshProviderUsageIfStale(currentProviderId)
+    }
+
     BackHandler(enabled = showFunctions || showContextDetails) {
         if (showContextDetails) {
             showContextDetails = false
@@ -134,50 +146,97 @@ fun ChatScreen(
         }
     }
 
-    // Single stick-to-bottom mechanism for the timeline. The latch is re-evaluated only when a
-    // scroll settles, so streaming growth never disengages it, while a user scroll away from the
-    // end releases it until the user scrolls back. New rows, streaming length, composer growth
-    // and IME insets all arrive here as layout changes and are followed only while latched.
+    // Single stick-to-bottom mechanism for the timeline. Only user-driven settles change the
+    // latch: streaming growth/new rows/IME insets keep it (following while latched, staying put
+    // while released). A user drag away from the end releases even inside the threshold, while
+    // dragging back toward the bottom within the threshold or reaching the exact end re-latches.
     LaunchedEffect(listState, followThresholdPx) {
         var wasScrolling = false
-        snapshotFlow {
+        var pendingUserDrag = false
+        var dragStartGapPx: Int? = null
+        fun currentBottomGapPx(): Int? {
             val info = listState.layoutInfo
-            val lastVisible = info.visibleItemsInfo.lastOrNull()
-            FollowFrame(
-                lastItemIndex = info.totalItemsCount - 1,
-                lastVisibleIndex = lastVisible?.index,
-                bottomGapPx = lastVisible?.let { info.viewportEndOffset - (it.offset + it.size) }
-                    ?: 0,
-                afterContentPaddingPx = info.afterContentPadding,
-                canScrollForward = listState.canScrollForward,
-                scrolling = listState.isScrollInProgress,
-            )
+            val lastVisible = info.visibleItemsInfo.lastOrNull() ?: return null
+            return info.viewportEndOffset - (lastVisible.offset + lastVisible.size)
         }
-            .distinctUntilChanged()
-            .collect { frame ->
-                if (wasScrolling && !frame.scrolling) {
-                    following = TimelineFollow.isNearBottom(
-                        lastVisibleIndex = frame.lastVisibleIndex,
-                        lastItemIndex = frame.lastItemIndex,
-                        bottomGapPx = frame.bottomGapPx,
-                        canScrollForward = frame.canScrollForward,
-                        thresholdPx = followThresholdPx,
-                    )
-                }
-                if (following && !frame.scrolling) {
-                    val delta = TimelineFollow.scrollToBottomDeltaPx(
-                        lastVisibleIndex = frame.lastVisibleIndex,
-                        lastItemIndex = frame.lastItemIndex,
-                        bottomGapPx = frame.bottomGapPx,
-                        afterContentPaddingPx = frame.afterContentPaddingPx,
-                    )
-                    when {
-                        delta == null -> listState.scrollToItem(frame.lastItemIndex)
-                        delta > 0 -> listState.scrollBy(delta.toFloat())
+        val interactionJob = launch {
+            listState.interactionSource.interactions.collect { interaction ->
+                when (interaction) {
+                    is DragInteraction.Start -> {
+                        pendingUserDrag = true
+                        dragStartGapPx = currentBottomGapPx()
+                    }
+                    is DragInteraction.Stop, is DragInteraction.Cancel -> {
+                        if (pendingUserDrag && !listState.isScrollInProgress) {
+                            val info = listState.layoutInfo
+                            val lastVisible = info.visibleItemsInfo.lastOrNull()
+                            following = TimelineFollow.followingAfterSettle(
+                                following = following,
+                                userScrolled = true,
+                                dragStartBottomGapPx = dragStartGapPx,
+                                lastVisibleIndex = lastVisible?.index,
+                                lastItemIndex = info.totalItemsCount - 1,
+                                bottomGapPx = lastVisible?.let {
+                                    info.viewportEndOffset - (it.offset + it.size)
+                                } ?: 0,
+                                canScrollForward = listState.canScrollForward,
+                                thresholdPx = followThresholdPx,
+                            )
+                            pendingUserDrag = false
+                            dragStartGapPx = null
+                        }
                     }
                 }
-                wasScrolling = frame.scrolling
             }
+        }
+        try {
+            snapshotFlow {
+                val info = listState.layoutInfo
+                val lastVisible = info.visibleItemsInfo.lastOrNull()
+                FollowFrame(
+                    lastItemIndex = info.totalItemsCount - 1,
+                    lastVisibleIndex = lastVisible?.index,
+                    bottomGapPx = lastVisible?.let {
+                        info.viewportEndOffset - (it.offset + it.size)
+                    } ?: 0,
+                    afterContentPaddingPx = info.afterContentPadding,
+                    canScrollForward = listState.canScrollForward,
+                    scrolling = listState.isScrollInProgress,
+                )
+            }
+                .distinctUntilChanged()
+                .collect { frame ->
+                    if (wasScrolling && !frame.scrolling && pendingUserDrag) {
+                        following = TimelineFollow.followingAfterSettle(
+                            following = following,
+                            userScrolled = true,
+                            dragStartBottomGapPx = dragStartGapPx,
+                            lastVisibleIndex = frame.lastVisibleIndex,
+                            lastItemIndex = frame.lastItemIndex,
+                            bottomGapPx = frame.bottomGapPx,
+                            canScrollForward = frame.canScrollForward,
+                            thresholdPx = followThresholdPx,
+                        )
+                        pendingUserDrag = false
+                        dragStartGapPx = null
+                    }
+                    if (following && !frame.scrolling) {
+                        val delta = TimelineFollow.scrollToBottomDeltaPx(
+                            lastVisibleIndex = frame.lastVisibleIndex,
+                            lastItemIndex = frame.lastItemIndex,
+                            bottomGapPx = frame.bottomGapPx,
+                            afterContentPaddingPx = frame.afterContentPaddingPx,
+                        )
+                        when {
+                            delta == null -> listState.scrollToItem(frame.lastItemIndex)
+                            delta > 0 -> listState.scrollBy(delta.toFloat())
+                        }
+                    }
+                    wasScrolling = frame.scrolling
+                }
+        } finally {
+            interactionJob.cancel()
+        }
     }
 
     Box(
@@ -287,6 +346,16 @@ fun ChatScreen(
                             lastPromptTokens = state.lastPromptTokens,
                             contextWindowTokens = state.agentSettings.model.contextWindowTokens,
                             triggerTokens = state.agentSettings.thresholdTokens,
+                            providerName = ProviderCatalog.resolve(
+                                state.agentSettings.providerId,
+                            ).name,
+                            modelName = state.agentSettings.model.name,
+                            effort = state.agentSettings.effort,
+                            thresholdPercent = state.agentSettings.contextThresholdPercent,
+                            providerUsage = (state.providerUsage[currentProviderId]
+                                as? ProviderUsageState.Ready)?.usage,
+                            providerQuota = state.providerQuotas[currentProviderId],
+                            nowEpochSeconds = container.nowEpochSeconds(),
                             modifier = Modifier
                                 .widthIn(max = 720.dp)
                                 .fillMaxWidth(),

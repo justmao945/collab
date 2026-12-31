@@ -3,6 +3,9 @@ package app.collab.data
 import app.collab.db.SettingsDao
 import app.collab.db.SettingEntity
 import app.collab.model.AgentSettings
+import app.collab.model.ChildAgentExecutorId
+import app.collab.model.ChildAgentExecutorPrefs
+import app.collab.model.ChildAgentTier
 import app.collab.model.DEFAULT_AGENT_PROMPT
 import app.collab.model.DEFAULT_THRESHOLD_PERCENT
 import app.collab.model.MAX_THRESHOLD_PERCENT
@@ -23,8 +26,23 @@ class SettingsStore(
     private val secretBox: SecretBox,
 ) {
     private val sessionMutex = Mutex()
+    private val childAgentMutex = Mutex()
 
     fun observeAgentSettings(): Flow<AgentSettings> = dao.observeAll().map(::toAgentSettings)
+
+    /** Phone-local child-agent executor preference for all tiers; defaults to builtin. */
+    fun observeChildAgentExecutor(): Flow<ChildAgentExecutorId> =
+        dao.observeAll().map(::toChildAgentExecutor)
+
+    suspend fun getChildAgentExecutor(): ChildAgentExecutorId =
+        toChildAgentExecutor(dao.observeAll().first())
+
+    suspend fun setChildAgentExecutor(executor: ChildAgentExecutorId) {
+        childAgentMutex.withLock {
+            val next = ChildAgentExecutorPrefs.executor(executor)
+            dao.put(SettingEntity(KEY_CHILD_AGENT_EXECUTOR, ChildAgentExecutorPrefs.encode(next)))
+        }
+    }
 
     /** Presence of each catalog provider's encrypted API key. */
     fun observeProviderKeyPresence(): Flow<Map<String, Boolean>> =
@@ -120,6 +138,14 @@ class SettingsStore(
     private fun toWallpaperId(settings: List<SettingEntity>): String =
         WallpaperIds.normalize(settings.firstOrNull { it.key == KEY_CHAT_WALLPAPER }?.value)
 
+    private fun toChildAgentExecutor(settings: List<SettingEntity>): ChildAgentExecutorId {
+        val byKey = settings.associate { it.key to it.value }
+        return ChildAgentExecutorPrefs.decode(
+            byKey[KEY_CHILD_AGENT_EXECUTOR],
+            byKey[KEY_CHILD_AGENT_EXECUTORS_LEGACY],
+        )
+    }
+
     private fun toAgentSettings(settings: List<SettingEntity>): AgentSettings {
         val byKey = settings.associate { it.key to it.value }
         val provider = ProviderCatalog.resolve(byKey[KEY_DIRECTOR_PROVIDER])
@@ -145,6 +171,8 @@ class SettingsStore(
         const val KEY_DIRECTOR_SESSION_ID = "director_session_id"
         const val KEY_PAIRING_RESET_FOR_HTTP = "pairing_reset_for_http"
         const val KEY_CHAT_WALLPAPER = "chat_wallpaper"
+        const val KEY_CHILD_AGENT_EXECUTOR = ChildAgentExecutorPrefs.KEY
+        const val KEY_CHILD_AGENT_EXECUTORS_LEGACY = ChildAgentExecutorPrefs.LEGACY_KEY
 
         /**
          * Legacy key for a user-edited Director prompt. It is never written and always ignored:

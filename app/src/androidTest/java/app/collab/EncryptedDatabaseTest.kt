@@ -70,15 +70,19 @@ class EncryptedDatabaseTest {
         val dbFile = app.getDatabasePath("collab.db")
         assertTrue(dbFile.isFile)
         val agent = NodeAgent(
-            id = "task",
-            name = "Task",
-            description = "Implementation agent",
-            provider = "kimi-code",
-            modelAlias = "k3.1-pro",
-            modelName = "Kimi K3.1 Pro",
-            modelId = "k3.1-pro",
-            effort = "high",
+            id = "small",
+            name = "Small Worker",
+            description = "Quick mechanical tasks",
+            provider = "opencode-go",
+            modelAlias = "deepseek-v4.1-flash",
+            modelName = "DeepSeek V4.1 Flash",
+            modelId = "deepseek-v4.1-flash",
+            effort = "low",
             revision = 3,
+            tier = "small",
+            executor = "builtin",
+            role = "",
+            configured = true,
         )
         var docId = ""
         runBlocking {

@@ -8,6 +8,7 @@ import app.collab.model.ProviderSchemaException
 import app.collab.model.ProviderTransportException
 import app.collab.model.ToolSpec
 import app.collab.provider.ModelSpec
+import app.collab.provider.ProviderQuota
 import app.collab.provider.ProviderSpec
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -48,6 +49,7 @@ class ChatCompletionsClient internal constructor(
     private val retryBaseDelayMs: Long = 500L,
     private val maxTransportAttempts: Int = 3,
     private val json: Json = DefaultJson,
+    private val onQuota: ((ProviderQuota) -> Unit)? = null,
 ) {
     private val chatClient: OkHttpClient = baseClient.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -182,6 +184,7 @@ class ChatCompletionsClient internal constructor(
         try {
             call.execute().use { response ->
                 coroutineContext.ensureActive()
+                captureQuota(response.headers)
                 if (!response.isSuccessful) {
                     val errorBody = response.body?.let { body ->
                         val buffer = okio.Buffer()
@@ -224,6 +227,16 @@ class ChatCompletionsClient internal constructor(
         } finally {
             completionHandle?.dispose()
         }
+    }
+
+    private fun captureQuota(headers: okhttp3.Headers) {
+        val sink = onQuota ?: return
+        val values = HashMap<String, String>()
+        for (index in 0 until headers.size) {
+            values.putIfAbsent(headers.name(index), headers.value(index))
+        }
+        val quota = ProviderQuota.parse(provider.id, values)
+        if (!quota.isEmpty) sink(quota)
     }
 
     companion object {

@@ -7,8 +7,9 @@ import app.collab.data.TodoStore
 import app.collab.data.WorkerSummaryStore
 import app.collab.data.trackWorkerMutation
 import app.collab.model.ACTIVE_WORKER_STATUSES
+import app.collab.model.ChildAgentTier
+import app.collab.model.agentFor
 import app.collab.model.ModelToolCall
-import app.collab.model.NodeAgent
 import app.collab.model.PairedNode
 import app.collab.model.ProjectInfo
 import app.collab.model.ProviderApiException
@@ -257,20 +258,18 @@ class DirectorTools(
 
     private suspend fun agentListTool(): String {
         val paired = nodes.pairedNodes()
-        val agents = ArrayList<Pair<PairedNode, NodeAgent>>()
+        val executor = settings.getChildAgentExecutor()
+        val entries = ArrayList<JsonObject>()
         for (node in paired) {
             nodes.ensureCatalog(node)
-            for (agent in cache.catalog.agents(node.nodeId)) {
-                agents += node to agent
+            val catalogAgents = cache.catalog.agents(node.nodeId)
+            for (tier in ChildAgentTier.ordered) {
+                val agent = catalogAgents.agentFor(tier, executor)
+                entries += tierAgentJson(node, tier, executor, agent?.id.orEmpty(), agent)
             }
         }
         return buildJsonObject {
-            put(
-                "agents",
-                buildJsonArray {
-                    for ((node, agent) in agents) add(agentWithNodeJson(node, agent, json))
-                },
-            )
+            put("agents", buildJsonArray { entries.forEach(::add) })
         }.toString()
     }
 
@@ -280,19 +279,24 @@ class DirectorTools(
         assistantLocalId: String,
     ): String {
         val projectId = args.requireString("projectId")
-        val profileId = args.requireString("profileId")
+        val tierId = args.requireString("tier").trim()
+        val tier = ChildAgentTier.fromId(tierId) ?: return error(
+            "invalid_tier",
+            "Unknown tier '$tierId'; use small, good, or slow.",
+        )
+        val executor = settings.getChildAgentExecutor()
         val nodeFilter = args.optionalNodeId()
         val brief = args.requireString("brief").trim()
         require(brief.isNotEmpty() && brief.length <= 8000) { "Brief must be 1..8000 characters." }
 
-        val candidates = nodes.resolveTaskCandidates(nodeFilter, projectId, profileId)
+        val candidates = nodes.resolveTaskCandidates(nodeFilter, projectId, tier, executor)
         val chosen = when {
             candidates.isEmpty() -> {
-                val available = nodes.availableTaskCandidates(projectId, profileId)
+                val available = nodes.availableTaskCandidates(projectId, tier, executor)
                 val combos = available.map(NodeTaskCandidate::toComboJson)
                 return error(
                     "no_such_agent_or_project",
-                    "No paired Agent Node has both profile '$profileId' and project '$projectId'.",
+                    "No paired Agent Node has both tier '$tierId' ($executor) and project '$projectId'.",
                     candidates = combos,
                     available = combos,
                 )
@@ -317,6 +321,7 @@ class DirectorTools(
             }
         }
 
+        val profileId = chosen.profileId
         val key = "director:task:$assistantLocalId:${call.id}:${chosen.nodeId}:$projectId:$profileId"
         val requestId = cache.requestIdForKey(key, "worker_create")
         val (worker, connection) = nodes.routeOnNode(chosen.nodeId) { routed ->

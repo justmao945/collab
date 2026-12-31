@@ -68,32 +68,6 @@ class PolishRegressionUiTest {
     private val density: Float
         get() = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
 
-    private val agent = NodeAgent(
-        id = "p1",
-        name = "Builder",
-        description = "Implementation",
-        provider = "kimi",
-        modelAlias = "kimi",
-        modelName = "Kimi K2",
-        modelId = "k2",
-        effort = "low",
-        revision = 2,
-    )
-    private val agentDetail = NodeAgentDetail(
-        id = "p1",
-        name = "Builder",
-        description = "Implementation",
-        provider = "kimi",
-        modelAlias = "kimi",
-        modelName = "Kimi K2",
-        modelId = "k2",
-        effort = "low",
-        revision = 2,
-        contextWindow = 1_000_000,
-        contextThresholdPercent = 50,
-        prompt = "Read-only child prompt",
-        tools = listOf(NodeAgentTool("read", "Read files")),
-    )
     private val project = ProjectInfo(id = "proj", name = "Collab App", root = "/work", activeWorkers = 1)
     private val worker = WorkerSummary(
         id = "w1",
@@ -216,8 +190,8 @@ class PolishRegressionUiTest {
     fun functionGridGeometryAndChildAgentsBackReturnsToAgents() {
         val gateway = FakeUiNodeGateway().apply {
             projects = listOf(project)
-            agents = listOf(agent)
-            agentDetails = mapOf("p1" to agentDetail)
+            agents = fakeNodeAgents()
+            agentDetails = fakeAgentDetails()
             workers = listOf(worker)
         }
         assertTrue(runBlocking { app.container.resetForTests(gateway, FakeUiKimiGateway()) })
@@ -284,17 +258,20 @@ class PolishRegressionUiTest {
         waitForTag("settings_agents_screen")
         composeRule.onNodeWithTag("agent_row_children").performClick()
         waitForTag("settings_child_agents_screen")
-        waitForTag("child_agent_row_p1")
+        waitForTag("child_agent_group_builtin")
         assertTrue(
             "Child agents must not show chat provider sign-in state",
             composeRule.onAllNodesWithText("Signed in", substring = true)
                 .fetchSemanticsNodes().isEmpty(),
         )
-        composeRule.onNodeWithTag("child_agent_row_p1").performClick()
+        composeRule.onNodeWithTag("child_agent_group_builtin").performClick()
+        waitForTag("settings_child_agent_group_screen")
+        waitForTag("child_agent_group_tier_small")
+        composeRule.onNodeWithTag("child_agent_group_tier_small").performClick()
         waitForTag("settings_child_agent_detail_screen")
         waitForTag("child_agent_detail_summary")
         composeRule.onNodeWithTag("child_agent_prompt_toggle").performClick()
-        waitForText("Read-only child prompt")
+        waitForText("Built-in read-only child agent prompt.")
         assertTrue(
             "Built-in child agent detail is read-only with no editor/archive controls",
             composeRule.onAllNodesWithTag("child_profile_edit_screen").fetchSemanticsNodes().isEmpty() &&
@@ -302,6 +279,8 @@ class PolishRegressionUiTest {
                 composeRule.onAllNodesWithTag("agent_autosave").fetchSemanticsNodes().isEmpty() &&
                 composeRule.onAllNodesWithText("Archive").fetchSemanticsNodes().isEmpty(),
         )
+        composeRule.onNodeWithTag("top_bar_back").performClick()
+        waitForTag("settings_child_agent_group_screen")
         composeRule.onNodeWithTag("top_bar_back").performClick()
         waitForTag("settings_child_agents_screen")
         composeRule.onNodeWithTag("top_bar_back").performClick()

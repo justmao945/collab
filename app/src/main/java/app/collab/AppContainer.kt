@@ -30,6 +30,7 @@ import app.collab.net.MultiNodeSyncController
 import app.collab.net.NodeRouter
 import app.collab.provider.ModelCatalog
 import app.collab.provider.ProviderCatalog
+import app.collab.provider.ProviderQuotaStore
 import app.collab.provider.ProviderUsage
 import app.collab.session.DirectorForegroundService
 import app.collab.storage.AndroidKeystoreCipher
@@ -123,14 +124,19 @@ class AppContainer(private val app: Application) {
     @VisibleForTesting
     var nodeGateway: NodeGateway = ChannelNodeClient.create()
 
+    val providerQuotaStore = ProviderQuotaStore()
+
     @VisibleForTesting
-    var directorGateway: DirectorGateway = HttpDirectorGateway.create()
+    var directorGateway: DirectorGateway = HttpDirectorGateway.create(providerQuotaStore)
 
     /** Native app-level confirmation bridges for model-initiated cancel/node selection. */
     val taskCancelConfirmation = TaskCancelConfirmationCoordinator()
     val nodeSelectionConfirmation = NodeSelectionConfirmationCoordinator()
 
-    private val clock: () -> Long = System::currentTimeMillis
+    @VisibleForTesting
+    var clock: () -> Long = System::currentTimeMillis
+
+    fun nowEpochSeconds(): Long = clock() / 1000L
 
     suspend fun open(): Boolean = openMutex.withLock { openLocked() }
 
@@ -273,6 +279,7 @@ class AppContainer(private val app: Application) {
         runCatching { sync?.stop() }
         runCatching { taskCancelConfirmation.clear() }
         runCatching { nodeSelectionConfirmation.clear() }
+        runCatching { providerQuotaStore.clear() }
         runCatching { sessionJob?.cancelAndJoin() }
         runCatching { stores?.workers?.clear() }
         sessionJob = null

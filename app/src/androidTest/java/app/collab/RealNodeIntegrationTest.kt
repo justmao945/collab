@@ -71,7 +71,8 @@ class RealNodeIntegrationTest {
         val nodeName = descriptor.string("nodeName")
         val projectId = descriptor.string("projectId")
         val projectRoot = descriptor.string("projectRoot")
-        val profileId = descriptor.string("profileId")
+        val tier = "good"
+        val profileId = "good"
         val modelAlias = descriptor.string("modelAlias")
         assertTrue(descriptor["fakeProvider"]!!.jsonPrimitive.content.toBoolean())
 
@@ -118,19 +119,34 @@ class RealNodeIntegrationTest {
         assertTrue(agent.modelId.isNotBlank())
         assertTrue(agent.effort.isNotBlank())
         assertEquals(
-            "Node exposes the built-in dynamic child agents",
-            setOf("task", "task-kimi", "omp"),
+            "Node exposes the six child-agent tier/executor entries",
+            setOf("small", "omp-small", "good", "omp-good", "slow", "omp-slow"),
             stateAfterPair.agents.map { it.id }.toSet(),
         )
+        assertEquals(
+            listOf("small", "omp-small", "good", "omp-good", "slow", "omp-slow"),
+            stateAfterPair.agents.map { it.id },
+        )
         assertFalse("designer must not be exposed as a built-in child agent", stateAfterPair.agents.any { it.id == "designer" })
+        assertTrue(stateAfterPair.agents.all { it.tier.isNotBlank() && it.executor.isNotBlank() })
 
         val stores = app.container.stores!!
         val gateway = app.container.nodeGateway
         val connection: NodeConnection = paired.toConnection(paired.endpoints.first())
-        val taskDetail = runBlocking { gateway.getAgent(connection, "task") }
-        assertEquals("task", taskDetail.id)
-        assertTrue(taskDetail.prompt.isNotBlank())
-        assertTrue(taskDetail.tools.isNotEmpty())
+        val builtinDetail = runBlocking { gateway.getAgent(connection, "small") }
+        assertEquals("small", builtinDetail.id)
+        assertEquals("builtin", builtinDetail.executor)
+        assertEquals("small", builtinDetail.tier)
+        assertTrue(builtinDetail.prompt.isNotBlank())
+        assertTrue(builtinDetail.tools.isNotEmpty())
+        assertTrue(builtinDetail.contextWindow > 0)
+        val ompDetail = runBlocking { gateway.getAgent(connection, "omp-small") }
+        assertEquals("omp-small", ompDetail.id)
+        assertEquals("omp", ompDetail.executor)
+        assertEquals("smol", ompDetail.role)
+        assertEquals("omp", ompDetail.provider)
+        assertTrue(ompDetail.tools.isEmpty())
+        assertEquals(0, ompDetail.contextWindow)
 
         // Read-only project read and providers endpoints on the real Node.
         val read = runBlocking { gateway.readProject(connection, projectId, "README.md", 0, 200) }
@@ -149,7 +165,7 @@ class RealNodeIntegrationTest {
             callId = "real_create_1",
             assistantId = "assistant:real:0",
             projectId = projectId,
-            profileId = profileId,
+            tier = tier,
             brief = "WAIT_STEER integration task",
         )
         assertTrue("create response must be summary-only: $first", first.status in setOf("queued", "running", "idle"))
@@ -185,7 +201,7 @@ class RealNodeIntegrationTest {
             callId = "real_create_2",
             assistantId = "assistant:real:2",
             projectId = projectId,
-            profileId = profileId,
+            tier = tier,
             brief = "Normal integration task",
         )
         waitForWorker(second.id) { it.status == "idle" }
@@ -306,12 +322,12 @@ class RealNodeIntegrationTest {
         callId: String,
         assistantId: String,
         projectId: String,
-        profileId: String,
+        tier: String,
         brief: String,
     ): WorkerSummary {
         val args = org.json.JSONObject()
             .put("projectId", projectId)
-            .put("profileId", profileId)
+            .put("tier", tier)
             .put("brief", brief)
             .toString()
         val raw = runBlocking {

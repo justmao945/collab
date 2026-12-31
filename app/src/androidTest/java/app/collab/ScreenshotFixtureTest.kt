@@ -19,9 +19,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.collab.db.TimelineMessageEntity
 import app.collab.model.AgentSettings
-import app.collab.model.NodeAgent
-import app.collab.model.NodeAgentDetail
-import app.collab.model.NodeAgentTool
 import app.collab.model.ProjectInfo
 import app.collab.model.WorkerCounts
 import app.collab.model.WorkerSummary
@@ -56,39 +53,6 @@ class ScreenshotFixtureTest {
 
     private val projects = listOf(
         ProjectInfo(id = "proj-collab", name = "Collab App", root = "/work/collab", activeWorkers = 1),
-    )
-    private val agents = listOf(
-        NodeAgent(
-            id = "task",
-            name = "Task",
-            description = "Implementation and UI polish",
-            provider = "kimi",
-            modelAlias = "k3.1-pro",
-            modelName = "Kimi K3.1 Pro",
-            modelId = "k3.1-pro",
-            effort = "high",
-            revision = 3,
-        ),
-    )
-    private val agentDetails = mapOf(
-        "task" to NodeAgentDetail(
-            id = "task",
-            name = "Task",
-            description = "Implementation and UI polish",
-            provider = "kimi",
-            modelAlias = "k3.1-pro",
-            modelName = "Kimi K3.1 Pro",
-            modelId = "k3.1-pro",
-            effort = "high",
-            revision = 3,
-            contextWindow = 1_048_576,
-            contextThresholdPercent = 50,
-            prompt = "Built-in read-only child agent prompt.",
-            tools = listOf(
-                NodeAgentTool("read", "Read a file"),
-                NodeAgentTool("bash", "Run a command"),
-            ),
-        ),
     )
     private val workers = listOf(
         WorkerSummary(
@@ -233,12 +197,17 @@ class ScreenshotFixtureTest {
         waitForTag("settings_agents_screen")
         composeRule.onNodeWithTag("agent_row_children").performClick()
         waitForTag("settings_child_agents_screen")
-        waitForText("Task")
+        waitForTag("child_agent_group_builtin")
         capture("09b-child-agents-light")
-        composeRule.onNodeWithTag("child_agent_row_task").performClick()
+        composeRule.onNodeWithTag("child_agent_group_builtin").performClick()
+        waitForTag("settings_child_agent_group_screen")
+        waitForTag("child_agent_group_tier_small")
+        composeRule.onNodeWithTag("child_agent_group_tier_small").performClick()
         waitForTag("settings_child_agent_detail_screen")
         waitForTag("child_agent_detail_summary")
         capture("09c-child-agent-detail-light")
+        back()
+        waitForTag("settings_child_agent_group_screen")
         back()
         waitForTag("settings_child_agents_screen")
         back()
@@ -351,8 +320,8 @@ class ScreenshotFixtureTest {
     private fun seedAll() {
         val gateway = FakeUiNodeGateway().apply {
             this.projects = this@ScreenshotFixtureTest.projects
-            this.agents = this@ScreenshotFixtureTest.agents
-            this.agentDetails = this@ScreenshotFixtureTest.agentDetails
+            this.agents = fakeNodeAgents()
+            this.agentDetails = fakeAgentDetails()
             this.workers = this@ScreenshotFixtureTest.workers
         }
         assertTrue(runBlocking { app.container.resetForTests(gateway, FakeUiKimiGateway()) })
