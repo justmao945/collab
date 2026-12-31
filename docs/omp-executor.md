@@ -22,7 +22,7 @@ Collab Node can execute a Worker through a local `omp --mode rpc` subprocess ins
 - All fields are optional; an absent `omp` block behaves as `{"path":"omp","model":"","thinking":""}` and both blocks are omitted from a fresh-dataDir bootstrap config.
 - `path` defaults to `omp` and is resolved with PATH lookup (or checked directly when it contains a path separator). The binary must be resolvable at Worker creation (`409 provider_not_configured`) and is reported by `GET /v1/providers` as provider `{id:"omp", name:"omp", configured}`.
 - `thinking` is empty or one of `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `persistent`, `auto`.
-- `agents.omp.<tier>.model` empty uses the tier's omp role default; non-empty passes an explicit `--model`; `agents.omp.<tier>.thinking` is empty or one of the omp thinking levels. Effective omp model/thinking precedence is tier override > legacy global `omp.model`/`omp.thinking` > role default/none.
+- `agents.omp.<tier>.model` non-empty passes an explicit `--model`; empty uses the legacy global `omp.model` fallback, then the tier's omp role default. `agents.omp.<tier>.thinking` is empty or one of the omp thinking levels; empty uses the legacy global `omp.thinking` fallback, then the role/model default. Effective omp model/thinking precedence is tier override > legacy global `omp.model`/`omp.thinking` > role default/none.
 - Values are trimmed, have no control characters, and are at most 1024 bytes each. Unknown fields at every level are rejected by the strict config decoder.
 - When the omp binary resolves, `GET /v1/agents` and `GET /v1/agents/{id}` display the effective omp configuration by running one headless, ephemeral `omp --mode rpc --no-ui --no-session --no-title --model <selector> get_state` query per unique selector (roles `@smol`/`@task`/`@slow`, or an explicit configured model), never a prompt; the result is cached 60 s, refreshed lazily on `GET /v1/agents`, bounded to a 5 s timeout, and used by Worker creation too. omp reports the model's provider id, model id, display name, context window, and default thinking level. `modelId` is the explicit model else the resolved role model id else `""`; `modelName` is the explicit model's reported display name (else explicit id) or the resolved model's display name else `"omp default"`; `provider` is the resolved model's provider id else `"omp"`; `effort` is the tier/global thinking override else the resolved role/model default thinking else `""`; detail adds `contextWindow` when known and never `contextThresholdPercent`. Any resolution error/timeout fails soft to those fallback values and logs one redacted line.
 
@@ -46,11 +46,11 @@ omp --mode rpc --no-ui --cwd <frozen ProjectRoot> \
 
 `node/internal/omprpc` implements the JSONL client with no third-party dependency: it waits for the `ready` frame, negotiates protocol v2 (`negotiate_protocol`), reassembles `rpc_chunk` frames (physical frame cap 1 MiB, reassembled logical frame cap 64 MiB, strict chunk order/byteLength/UTF-8/JSON validation), and correlates command responses by `id`. It never sends a real prompt during Node startup or tests.
 
-The installed omp version verified during implementation (`omp --version` `omp/19.8.15`) sends:
+The installed omp version verified during implementation (`omp --version` `omp/19.9.1`) sends:
 
 - `ready`: `type`, `protocolVersion`, `supportedProtocolVersions`, `maxFrameBytes`, `maxReassembledFrameBytes`, `supportsBashExcludeFromContext`.
 - `response`: `id`, `type:"response"`, `command`, `success`, `data` or `error`.
-- `get_state.data`: `model.contextWindow`, `contextUsage:{tokens,contextWindow,percent}`, `sessionId`, and session flags.
+- `get_state.data`: `model.{provider,id,name,contextWindow,thinking.defaultLevel}`, `thinkingLevel`, `contextUsage:{tokens,contextWindow,percent}`, `sessionId`, and session flags.
 - `prompt_result`: `id`, `agentInvoked`, `status` (`completed`/`aborted`/`error`), optional object `error`, `sessionSettled`.
 
 ## Execution flow and event mapping
