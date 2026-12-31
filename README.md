@@ -1,6 +1,6 @@
 # Collab
 
-A native Android app for running coding agents on your own computer, with durable background tasks, project-aware context, and multi-node LAN or relay pairing.
+A native Android app for running coding agents on your own computer, with durable background tasks, project-aware context, and multi-node LAN or relay pairing. The Go Node runs native Workers with frozen skills, optional MCP servers, todo/vision/web tools, atomic multi-file edits, and bounded provider retries; the app's Director adds phone-local memory, scheduled tasks, and an approval gate.
 
 Prerequisites: Go 1.26+ and the existing Android Gradle project in `app/`; never make live billable provider calls in tests/checks (use deterministic fakes).
 
@@ -14,7 +14,7 @@ cd node && go test ./... && go vet ./...
 ## Quickstart
 
 1. Start Node once: `./bin/collab-node serve` (default dataDir is `$XDG_DATA_HOME/collab` or `~/.local/share/collab`; pass `-dataDir DIR` consistently to override).
-2. Stop Node, edit `<dataDir>/config.json` offline, then restart. Minimal example (replace keys; empty/missing means unconfigured; optional `"omp"`, `"agents"`, and `"relay"` blocks configure omp Workers, per-tier native/omp model and effort/thinking overrides, and a public relay):
+2. Stop Node, edit `<dataDir>/config.json` offline, then restart. Minimal example (replace keys; empty/missing means unconfigured; optional `"omp"`, `"agents"`, `"mcp"`, `"web"`, and `"relay"` blocks configure omp Workers, per-tier native/omp model and effort/thinking overrides, MCP servers/tier allowlists, optional web fetch/search, and a public relay):
 
    ```json
    {
@@ -40,6 +40,7 @@ cd node && go test ./... && go vet ./...
 - [docs/channel-relay.md](docs/channel-relay.md) — sealed channel/relay protocol, QR v2, limits, close codes.
 - [docs/omp-executor.md](docs/omp-executor.md) — omp Worker launch, RPC event mapping, recovery, security.
 - [docs/architecture.md](docs/architecture.md) — components, ownership, Android boundary, security limits.
-- [docs/node-agent-loop.md](docs/node-agent-loop.md) — Node Worker lifecycle, context/compaction, JSONL recovery, known limits.
+- [docs/node-agent-loop.md](docs/node-agent-loop.md) — Node Worker lifecycle, skills/MCP, todo/retry, context/compaction, JSONL recovery, known limits.
+- [docs/node-agent-tools.md](docs/node-agent-tools.md) — native tools, provider retries/failure classes, web config, compaction budget, stats/prices, vision catalog.
 - [docs/director-agent-context.md](docs/director-agent-context.md) — Android Director prompt, context store, compaction, recovery, known limits.
 - [AGENTS.md](AGENTS.md) — contributor rules and commands.
