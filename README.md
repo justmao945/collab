@@ -14,7 +14,7 @@ cd node && go test ./... && go vet ./...
 ## Quickstart
 
 1. Start Node once: `./bin/collab-node serve` (default dataDir is `$XDG_DATA_HOME/collab` or `~/.local/share/collab`; pass `-dataDir DIR` consistently to override).
-2. Stop Node, edit `<dataDir>/config.json` offline, then restart. Minimal example (replace keys; empty/missing means unconfigured; optional `"omp"` and `"relay"` blocks configure omp Workers and a public relay):
+2. Stop Node, edit `<dataDir>/config.json` offline, then restart. Minimal example (replace keys; empty/missing means unconfigured; optional `"omp"`, `"agents"`, and `"relay"` blocks configure omp Workers, per-tier model/effort overrides, and a public relay):
 
    ```json
    {
