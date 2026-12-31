@@ -64,6 +64,7 @@ class DirectorMutationCatchupTest {
             FakeSettingsDao(),
             SecretBox(JvmAesGcmCipher(keyGen.generateKey())),
         )
+        kotlinx.coroutines.runBlocking { settingsStore.setAutoApprove(true) }
         cancelConfirmation = TaskCancelConfirmationCoordinator()
         workers = WorkerSummaryStore()
         tools = DirectorTools(

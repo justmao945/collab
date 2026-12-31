@@ -173,6 +173,140 @@ internal fun directorToolSpecs(): List<ToolSpec> = listOf(
                 required = listOf("workerId"),
             ),
         ),
+        ToolSpec(
+            name = "task_list",
+            description = "List worker summaries across all paired Agent Nodes, optionally filtered " +
+                "by projectId and/or status (queued, running, idle, failed, interrupted, cancelled). " +
+                "Returns stats/status only, never brief or output.",
+            parameters = objectSchema(
+                properties = buildJsonObject {
+                    put("projectId", stringProp("Optional project id filter."))
+                    put("status", stringProp("Optional exact worker status filter."))
+                    put("limit", integerProp("Maximum results 1..100, default 20."))
+                },
+                required = emptyList(),
+            ),
+        ),
+        ToolSpec(
+            name = "project_grep",
+            description = "Search file contents inside one project on its Agent Node. Read-only, " +
+                "bounded results with path, line, column and preview; pass nodeId when the project " +
+                "exists on multiple nodes.",
+            parameters = objectSchema(
+                properties = buildJsonObject {
+                    put("projectId", stringProp("Project id."))
+                    put("nodeId", stringProp("Optional pairing node id; required when projectId is ambiguous."))
+                    put("query", stringProp("Text or regex query (max 512 chars)."))
+                    put("glob", stringProp("Optional path glob filter."))
+                    put("maxResults", integerProp("Maximum matches 1..200, default 50."))
+                },
+                required = listOf("projectId", "query"),
+            ),
+        ),
+        ToolSpec(
+            name = "project_glob",
+            description = "List file paths matching a glob inside one project on its Agent Node. " +
+                "Read-only and bounded; pass nodeId when the project exists on multiple nodes.",
+            parameters = objectSchema(
+                properties = buildJsonObject {
+                    put("projectId", stringProp("Project id."))
+                    put("nodeId", stringProp("Optional pairing node id; required when projectId is ambiguous."))
+                    put("pattern", stringProp("Glob pattern (max 512 chars)."))
+                    put("maxResults", integerProp("Maximum matches 1..200, default 50."))
+                },
+                required = listOf("projectId", "pattern"),
+            ),
+        ),
+        ToolSpec(
+            name = "memory_write",
+            description = "Save one durable project fact, decision or user preference (max 1 KiB). " +
+                "Pass projectId for project scope; omit for global. Never store secrets.",
+            parameters = objectSchema(
+                properties = buildJsonObject {
+                    put("key", stringProp("Memory key (max 128 chars)."))
+                    put("value", stringProp("Memory value (max 1024 chars)."))
+                    put("projectId", stringProp("Optional project id for project-scoped memory."))
+                },
+                required = listOf("key", "value"),
+            ),
+        ),
+        ToolSpec(
+            name = "memory_list",
+            description = "List saved global memories and, when projectId is given, that project's memories.",
+            parameters = objectSchema(
+                properties = buildJsonObject {
+                    put("projectId", stringProp("Optional project id."))
+                },
+                required = emptyList(),
+            ),
+        ),
+        ToolSpec(
+            name = "memory_forget",
+            description = "Delete one saved memory entry by key, from global (no projectId) or a project scope.",
+            parameters = objectSchema(
+                properties = buildJsonObject {
+                    put("key", stringProp("Memory key."))
+                    put("projectId", stringProp("Optional project id."))
+                },
+                required = listOf("key"),
+            ),
+        ),
+        ToolSpec(
+            name = "schedule_add",
+            description = "Create a scheduled prompt that runs this conversation later. kind is " +
+                "'interval' (everyMinutes >= 15) or 'daily' (localTime HH:MM, device local time). " +
+                "The user confirms before it is created.",
+            parameters = objectSchema(
+                properties = buildJsonObject {
+                    put("name", stringProp("Short schedule name (max 100 chars)."))
+                    put("prompt", stringProp("Prompt sent on each run (max 4000 chars)."))
+                    put(
+                        "kind",
+                        buildJsonObject {
+                            put("type", "string")
+                            put("description", "interval or daily.")
+                            put(
+                                "enum",
+                                buildJsonArray {
+                                    add(JsonPrimitive("interval"))
+                                    add(JsonPrimitive("daily"))
+                                },
+                            )
+                        },
+                    )
+                    put("everyMinutes", integerProp("Interval in minutes, >= 15 (interval kind)."))
+                    put("localTime", stringProp("Local time HH:MM (daily kind)."))
+                    put("projectId", stringProp("Optional default project id."))
+                    put(
+                        "tier",
+                        buildJsonObject {
+                            put("type", "string")
+                            put("description", "Child-agent tier for the scheduled prompt: small, good, or slow.")
+                            put(
+                                "enum",
+                                buildJsonArray {
+                                    ChildAgentTier.ordered.forEach { add(JsonPrimitive(it.id)) }
+                                },
+                            )
+                        },
+                    )
+                },
+                required = listOf("name", "prompt", "kind"),
+            ),
+        ),
+        ToolSpec(
+            name = "schedule_list",
+            description = "List all scheduled prompts with their cadence, next run time and last status.",
+            parameters = objectSchema(buildJsonObject {}, emptyList()),
+        ),
+        ToolSpec(
+            name = "schedule_cancel",
+            description = "Delete one scheduled prompt by id.",
+            parameters = objectSchema(
+                properties = buildJsonObject { put("id", stringProp("Schedule id.")) },
+                required = listOf("id"),
+            ),
+        ),
     )
 
 

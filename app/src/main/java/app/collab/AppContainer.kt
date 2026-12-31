@@ -6,13 +6,16 @@ import androidx.annotation.VisibleForTesting
 import app.collab.data.ChatStore
 import app.collab.data.ContextStore
 import app.collab.data.DocumentStore
+import app.collab.data.MemoryStore
 import app.collab.data.NodeCacheStore
+import app.collab.data.ScheduleStore
 import app.collab.data.SettingsStore
 import app.collab.data.TodoStore
 import app.collab.data.WorkerSummaryStore
 import app.collab.db.CollabDatabase
 import app.collab.db.CollabDatabaseFactory
 import app.collab.db.RoomTransactionRunner
+import app.collab.director.ApprovalConfirmationCoordinator
 import app.collab.director.DirectorEngine
 import app.collab.director.DirectorTools
 import app.collab.director.NodeSelectionConfirmationCoordinator
@@ -30,7 +33,12 @@ import app.collab.provider.ModelCatalog
 import app.collab.provider.ProviderCatalog
 import app.collab.provider.ProviderQuotaStore
 import app.collab.provider.ProviderUsage
+import app.collab.schedule.DirectorScheduledTaskRunner
+import app.collab.schedule.ScheduledTaskRunner
+import app.collab.security.AppLockController
+import app.collab.session.BackgroundWork
 import app.collab.session.DirectorForegroundService
+import app.collab.session.NetworkChangeMonitor
 import app.collab.storage.AndroidKeystoreCipher
 import app.collab.storage.DbPassphraseStore
 import app.collab.storage.SecretBox
@@ -65,6 +73,8 @@ class AppStores(
     val cache: NodeCacheStore,
     val tools: DirectorTools,
     val workers: WorkerSummaryStore,
+    val memory: MemoryStore,
+    val schedules: ScheduleStore,
 )
 
 /**
@@ -118,6 +128,12 @@ class AppContainer(private val app: Application) {
 
     private val nodeRouter = NodeRouter()
     val nodeRoutes: StateFlow<Map<String, NodeEndpoint>> get() = nodeRouter.lastGoodEndpoints
+    val appLockController = AppLockController()
+
+    /** Wired by the schedule/Director side; null disables background schedule evaluation. */
+    @Volatile
+    var scheduledTaskRunner: ScheduledTaskRunner? = null
+    private var networkMonitor: NetworkChangeMonitor? = null
     @VisibleForTesting
     var nodeGateway: NodeGateway = ChannelNodeClient.create()
 
@@ -126,9 +142,10 @@ class AppContainer(private val app: Application) {
     @VisibleForTesting
     var directorGateway: DirectorGateway = HttpDirectorGateway.create(providerQuotaStore)
 
-    /** Native app-level confirmation bridges for model-initiated cancel/node selection. */
+    /** Native app-level confirmation bridges for model-initiated cancel/node selection/approval. */
     val taskCancelConfirmation = TaskCancelConfirmationCoordinator()
     val nodeSelectionConfirmation = NodeSelectionConfirmationCoordinator()
+    val approvalConfirmation = ApprovalConfirmationCoordinator()
 
     @VisibleForTesting
     var clock: () -> Long = System::currentTimeMillis
@@ -159,6 +176,8 @@ class AppContainer(private val app: Application) {
                 AndroidKeystoreCipher(AndroidKeystoreCipher.KIMI_API_KEY_ALIAS),
             )
             val settingsStore = SettingsStore(db.settingsDao(), secretBox)
+            val memoryStore = MemoryStore(settingsStore, clock)
+            val scheduleStore = ScheduleStore(settingsStore, clock)
             val chatStore = ChatStore(
                 timelineDao = db.timelineDao(),
                 pendingPromptDao = db.pendingPromptDao(),
@@ -185,6 +204,9 @@ class AppContainer(private val app: Application) {
                 cancelConfirmation = taskCancelConfirmation,
                 router = nodeRouter,
                 nodeSelectionConfirmation = nodeSelectionConfirmation,
+                approvalConfirmation = approvalConfirmation,
+                memory = memoryStore,
+                schedules = scheduleStore,
             )
             val scope = CoroutineScope(SupervisorJob(appJob) + Dispatchers.Default)
             sessionJob = scope.coroutineContext[Job]
@@ -197,7 +219,10 @@ class AppContainer(private val app: Application) {
                 tools = tools,
                 gateway = directorGateway,
                 clock = clock,
+                schedules = scheduleStore,
             )
+            val scheduleRunner = DirectorScheduledTaskRunner(scheduleStore, directorEngine)
+            val completionNotifier = BackgroundWork.notifier(app, settingsStore)
             val syncController = MultiNodeSyncController(
                 scope = scope,
                 cache = cacheStore,
@@ -205,7 +230,9 @@ class AppContainer(private val app: Application) {
                 workers = workerStore,
                 gateway = nodeGateway,
                 foreground = appForeground,
-                onWorkerTerminal = { _, worker -> directorEngine.onWorkerCompletion(worker) },
+                onWorkerTerminal = { _, worker ->
+                    BackgroundWork.handleTerminal(directorEngine, completionNotifier, worker)
+                },
                 clock = clock,
                 router = nodeRouter,
             )
@@ -233,8 +260,11 @@ class AppContainer(private val app: Application) {
                 cache = cacheStore,
                 tools = tools,
                 workers = workerStore,
+                memory = memoryStore,
+                schedules = scheduleStore,
             )
             director = directorEngine
+            scheduledTaskRunner = scheduleRunner
             sync = syncController
             nodeSession = appNodeSession
             ready = true
@@ -261,6 +291,11 @@ class AppContainer(private val app: Application) {
             }
             syncController.start(cacheStore.observePairedNodes())
             directorEngine.startRecovery()
+            appLockController.setEnabled(settingsStore.getAppLockEnabled())
+            networkMonitor?.stop()
+            networkMonitor = NetworkChangeMonitor(app, nodeRouter) {
+                syncController.refreshNow()
+            }.also { it.start() }
             return true
         } catch (e: Exception) {
             runCatching { db?.close() }
@@ -272,10 +307,14 @@ class AppContainer(private val app: Application) {
 
     private suspend fun closeLocked() {
         ready = false
+        runCatching { networkMonitor?.stop() }
+        networkMonitor = null
         runCatching { director?.stopConsumer() }
         runCatching { sync?.stop() }
         runCatching { taskCancelConfirmation.clear() }
         runCatching { nodeSelectionConfirmation.clear() }
+        runCatching { approvalConfirmation.clear() }
+        scheduledTaskRunner = null
         runCatching { providerQuotaStore.clear() }
         runCatching { sessionJob?.cancelAndJoin() }
         runCatching { stores?.workers?.clear() }
@@ -407,34 +446,6 @@ class AppContainer(private val app: Application) {
         providerId: String = ModelCatalog.DEFAULT_PROVIDER_ID,
     ): Result<Unit> = runSuspending {
         requireStores().settings.clearApiKey(ProviderCatalog.require(providerId).id)
-    }
-
-    suspend fun fetchProviderUsage(providerId: String): Result<ProviderUsage> = runSuspending {
-        val provider = ProviderCatalog.require(providerId)
-        val key = requireStores().settings.readApiKey(provider.id)?.trim().orEmpty()
-        if (key.isEmpty()) throw ClientError("missing_api_key", "No API key saved.")
-        directorGateway.providerUsage(provider.id, key)
-    }
-
-    suspend fun testApiKey(
-        providerId: String = ModelCatalog.DEFAULT_PROVIDER_ID,
-        candidate: String?,
-    ): Result<Unit> {
-        val provider = ProviderCatalog.require(providerId)
-        val key = candidate?.trim()?.takeIf { it.isNotEmpty() }
-            ?: runCatching { stores?.settings?.readApiKey(provider.id) }.getOrNull()
-            ?: return Result.failure(ClientError("missing_api_key", "No API key saved."))
-        val sessionId = runCatching {
-            stores?.settings?.getOrCreateSessionId()
-        }.getOrNull() ?: "collab-key-test"
-        return try {
-            directorGateway.testApiKey(provider.id, key, sessionId)
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
     }
 
     fun hasCustomWallpaper(): Boolean = wallpaperImageStore.hasImage()

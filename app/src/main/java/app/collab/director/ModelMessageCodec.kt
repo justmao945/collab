@@ -46,6 +46,7 @@ object ModelMessageCodec {
         digest: String?,
         messages: List<ModelMessage>,
         provider: ProviderSpec = ProviderCatalog.default,
+        memoryOnlyContent: Map<String, String> = emptyMap(),
     ): JsonArray = buildJsonArray {
         add(
             buildJsonObject {
@@ -54,7 +55,13 @@ object ModelMessageCodec {
             },
         )
         for (message in messages) {
-            toWireMessage(message, provider)?.let(::add)
+            val override = message.localId?.let(memoryOnlyContent::get)
+            val wireMessage = if (override != null && message.role == "user") {
+                message.copy(content = override)
+            } else {
+                message
+            }
+            toWireMessage(wireMessage, provider)?.let(::add)
         }
     }
 

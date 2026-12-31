@@ -65,6 +65,7 @@ class DirectorStalePairingTest {
         )
         val keyGen = KeyGenerator.getInstance("AES").apply { init(256) }
         val settings = SettingsStore(FakeSettingsDao(), SecretBox(JvmAesGcmCipher(keyGen.generateKey())))
+        kotlinx.coroutines.runBlocking { settings.setAutoApprove(true) }
         todoDao = FakeTodoDao()
         tools = DirectorTools(
             todos = TodoStore(todoDao, clock = { 1L }),

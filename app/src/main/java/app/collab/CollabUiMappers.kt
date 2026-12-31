@@ -77,5 +77,10 @@ internal fun CollabUiState.clearedAfterReset(customWallpaperAvailable: Boolean):
     pairingResetRequired = false,
     pendingTaskCancel = null,
     pendingNodeSelection = null,
+    pendingApproval = null,
+    autoApprove = false,
+    tokenBudget = app.collab.model.DEFAULT_TOKEN_BUDGET,
+    memory = app.collab.data.MemoryData(),
+    schedules = emptyList(),
     draft = "",
 )

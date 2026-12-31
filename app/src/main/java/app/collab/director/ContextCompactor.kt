@@ -34,6 +34,19 @@ object ContextCompactor {
         "agent_list",
         "task_status",
         "task_wait",
+        "task_list",
+        "project_grep",
+        "project_glob",
+    )
+
+    /**
+     * Read-only results the model depends on for current worker state: the most recent result of
+     * each of these tools is never replaced by a placeholder during shaking.
+     */
+    val KEEP_LATEST_TOOL_NAMES: Set<String> = setOf(
+        "task_status",
+        "task_wait",
+        "task_list",
     )
 
     const val SHAKEN_TOOL_RESULT =
@@ -107,7 +120,28 @@ object ContextCompactor {
         val keptGroups = groups.subList(suffixStart, groups.size)
         val keptMessages = keptGroups.flatMap { it.messages }
 
+        val toolNameByCallId = HashMap<String, String>()
+        for (group in groups) {
+            for (message in group.messages) {
+                if (message.role == "assistant") {
+                    for (call in message.toolCalls) toolNameByCallId[call.id] = call.name
+                }
+            }
+        }
+        val latestKeptIndex = HashMap<String, Int>()
+        var globalIndex = 0
+        for (group in groups) {
+            for (message in group.messages) {
+                if (message.role == "tool") {
+                    val toolName = message.name?.takeIf { it.isNotBlank() }
+                        ?: toolNameByCallId[message.toolCallId]
+                    if (toolName in KEEP_LATEST_TOOL_NAMES) latestKeptIndex[toolName!!] = globalIndex
+                }
+                globalIndex++
+            }
+        }
         var shakenCount = 0
+        var shakeIndex = 0
         val shakenGroups = oldGroups.map { group ->
             val callsById = group.messages
                 .firstOrNull { it.role == "assistant" && it.toolCalls.isNotEmpty() }
@@ -115,10 +149,14 @@ object ContextCompactor {
                 ?.associateBy { it.id }
                 .orEmpty()
             val updated = group.messages.map { message ->
+                val currentIndex = shakeIndex++
                 if (message.role != "tool") return@map message
                 val toolName = message.name?.takeIf { it.isNotBlank() }
                     ?: callsById[message.toolCallId]?.name
-                if (toolName in READ_ONLY_TOOL_NAMES && message.content != SHAKEN_TOOL_RESULT) {
+                val protected = toolName != null && latestKeptIndex[toolName] == currentIndex
+                if (toolName in READ_ONLY_TOOL_NAMES && !protected &&
+                    message.content != SHAKEN_TOOL_RESULT
+                ) {
                     shakenCount++
                     message.copy(content = SHAKEN_TOOL_RESULT)
                 } else {

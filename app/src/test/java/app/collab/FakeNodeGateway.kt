@@ -7,7 +7,10 @@ import app.collab.model.NodeEndpoint
 import app.collab.model.NodeInfo
 import app.collab.model.NodeProvider
 import app.collab.model.ProjectInfo
+import app.collab.model.ProjectSearchRequest
+import app.collab.model.ProjectSearchResult
 import app.collab.model.WorkerCreateRequest
+import app.collab.model.WorkerResult
 import app.collab.model.WorkerSummary
 import app.collab.net.NodeException
 import app.collab.net.NodeGateway
@@ -39,6 +42,12 @@ class FakeNodeGateway : NodeGateway {
     var workerPages: List<WorkerPage>? = null
     var getWorkersHandler: (suspend (Boolean, String?, Int) -> WorkerPage)? = null
     var readProjectResult: JsonObject = JsonObject(emptyMap())
+    var workerResults: MutableMap<String, WorkerResult> = mutableMapOf()
+    var workerResultHandler: (suspend (NodeConnection, String) -> WorkerResult)? = null
+    var projectSearchResult: ProjectSearchResult = ProjectSearchResult()
+    var projectSearchHandler: (suspend (NodeConnection, ProjectSearchRequest) -> ProjectSearchResult)? = null
+    var workerResultCalls: MutableList<Pair<String, String>> = mutableListOf()
+    var projectSearchCalls: MutableList<ProjectSearchRequest> = mutableListOf()
     var pairHandler: (QrPayload, NodeEndpoint, String) -> NodeConnection = { qr, endpoint, _ ->
         NodeConnection(
             nodeId = qr.nodeId,
@@ -150,6 +159,23 @@ class FakeNodeGateway : NodeGateway {
         return nodeList?.firstOrNull { it.id == id }
             ?: workers.firstOrNull { it.id == id }
             ?: throw NodeException(404, "not_found", "Unknown worker: $id")
+    }
+
+    override suspend fun getWorkerResult(connection: NodeConnection, id: String): WorkerResult {
+        calls += "getWorkerResult:$id"
+        workerResultCalls += connection.nodeId to id
+        workerResultHandler?.let { handler -> return handler(connection, id) }
+        return workerResults[id] ?: throw NodeException(404, "not_found", "No result for worker $id")
+    }
+
+    override suspend fun searchProject(
+        connection: NodeConnection,
+        request: ProjectSearchRequest,
+    ): ProjectSearchResult {
+        calls += "searchProject:${request.kind}:${request.query}"
+        projectSearchCalls += request
+        projectSearchHandler?.let { handler -> return handler(connection, request) }
+        return projectSearchResult
     }
 
     override suspend fun createWorker(

@@ -70,6 +70,7 @@ abstract class DirectorMultiNodeFixture {
             FakeSettingsDao(),
             SecretBox(JvmAesGcmCipher(keyGen.generateKey())),
         )
+        kotlinx.coroutines.runBlocking { settings.setAutoApprove(true) }
         tools = DirectorTools(
             todos = TodoStore(FakeTodoDao(), clock = { 1000L }),
             settings = settings,

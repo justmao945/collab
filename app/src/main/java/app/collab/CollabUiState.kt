@@ -1,11 +1,15 @@
 package app.collab
 
 import app.collab.data.ChatStore
+import app.collab.data.MemoryData
 import app.collab.db.TimelineMessageEntity
 import app.collab.db.TodoEntity
 import app.collab.director.DirectorPhase
+import app.collab.director.PendingApprovalRequest
 import app.collab.director.PendingNodeSelectionRequest
 import app.collab.director.PendingTaskCancelRequest
+import app.collab.model.DEFAULT_TOKEN_BUDGET
+import app.collab.schedule.ScheduleEntry
 import app.collab.model.ACTIVE_WORKER_STATUSES
 import app.collab.model.AgentSettings
 import app.collab.model.ChildAgentExecutorId
@@ -50,6 +54,7 @@ sealed interface AppRoute {
     data object Wallpaper : AppRoute
     data object Node : AppRoute
     data object PairScanner : AppRoute
+    data object About : AppRoute
 }
 
 object RouteCodec {
@@ -74,6 +79,7 @@ object RouteCodec {
         AppRoute.Wallpaper -> "settings:wallpaper"
         AppRoute.Node -> "settings:node"
         AppRoute.PairScanner -> "pair"
+        AppRoute.About -> "settings:about"
     }
 
     fun decode(value: String?): AppRoute {
@@ -114,6 +120,7 @@ object RouteCodec {
             raw == "settings:wallpaper" -> AppRoute.Wallpaper
             raw == "settings:node" -> AppRoute.Node
             raw == "pair" -> AppRoute.PairScanner
+            raw == "settings:about" -> AppRoute.About
             // Saved routes from removed Node config/child-editor screens fall back safely.
             raw == "settings:child-agents" -> AppRoute.ChildAgents
             raw.startsWith("settings:agent-edit:") -> AppRoute.Agents
@@ -145,6 +152,7 @@ object RouteCodec {
         AppRoute.Wallpaper -> AppRoute.Settings
         AppRoute.Node -> AppRoute.Settings
         AppRoute.PairScanner -> AppRoute.Node
+        AppRoute.About -> AppRoute.Settings
     }
 
     /** Saved Back origin for a child-agent detail opened from ChildAgents or Capabilities/Node. */
@@ -325,6 +333,7 @@ data class CollabUiState(
     val syncStatusByNode: Map<String, SyncStatus> = emptyMap(),
     val nodeInfoByNode: Map<String, NodeInfo> = emptyMap(),
     val nodeRoutes: Map<String, NodeEndpoint> = emptyMap(),
+    val appLockEnabled: Boolean = false,
     val workerNodeIds: Map<String, String> = emptyMap(),
     val lastPromptTokens: Long? = null,
     val childAgentDetail: NodeAgentDetail? = null,
@@ -347,6 +356,11 @@ data class CollabUiState(
     val pairingResetRequired: Boolean = false,
     val pendingTaskCancel: PendingTaskCancelRequest? = null,
     val pendingNodeSelection: PendingNodeSelectionRequest? = null,
+    val pendingApproval: PendingApprovalRequest? = null,
+    val autoApprove: Boolean = false,
+    val tokenBudget: Int = DEFAULT_TOKEN_BUDGET,
+    val memory: MemoryData = MemoryData(),
+    val schedules: List<ScheduleEntry> = emptyList(),
     val message: UiText? = null,
 ) {
     fun worker(workerId: String, nodeId: String? = null): WorkerSummary? {

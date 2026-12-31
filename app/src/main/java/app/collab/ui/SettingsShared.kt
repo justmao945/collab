@@ -397,6 +397,15 @@ internal val directorToolSpecs: List<Pair<String, Int>> = listOf(
     "task_wait" to R.string.agent_tool_task_wait,
     "task_steer" to R.string.agent_tool_task_steer,
     "task_cancel" to R.string.agent_tool_task_cancel,
+    "task_list" to R.string.agent_tool_task_list,
+    "project_grep" to R.string.agent_tool_project_grep,
+    "project_glob" to R.string.agent_tool_project_glob,
+    "memory_write" to R.string.director_memory_tool_write,
+    "memory_list" to R.string.director_memory_tool_list,
+    "memory_forget" to R.string.director_memory_tool_forget,
+    "schedule_add" to R.string.schedule_tool_add,
+    "schedule_list" to R.string.schedule_tool_list,
+    "schedule_cancel" to R.string.schedule_tool_cancel,
 )
 
 internal fun contextWindowText(tokens: Long): String = when {

@@ -109,6 +109,52 @@ class ChatStore(
 
     suspend fun listActivePrompts(): List<PendingPromptEntity> = pendingPromptDao.getActive()
 
+    /** Appends a scheduled-run user prompt with a schedule badge reference (kind = schedule). */
+    suspend fun appendScheduledPrompt(
+        promptId: String,
+        text: String,
+        scheduleId: String,
+        scheduleName: String,
+    ) {
+        val now = clock()
+        transactions.run {
+            timelineDao.upsert(
+                TimelineMessageEntity(
+                    id = promptId,
+                    role = ROLE_USER,
+                    content = text,
+                    createdAt = now,
+                    status = STATUS_COMPLETE,
+                    kind = KIND_SCHEDULE,
+                    refId = scheduleId,
+                    title = scheduleName,
+                ),
+            )
+            pendingPromptDao.upsert(
+                PendingPromptEntity(
+                    id = promptId,
+                    text = text,
+                    createdAt = now,
+                    status = PROMPT_PENDING,
+                ),
+            )
+        }
+    }
+
+    suspend fun scheduleIdForPrompt(promptId: String): String? {
+        val row = timelineDao.getById(promptId) ?: return null
+        if (row.kind != KIND_SCHEDULE) return null
+        return row.refId?.takeIf { it.isNotBlank() }
+    }
+
+    /** Re-enqueues a finished/failed prompt without duplicating its visible user bubble. */
+    suspend fun requeuePrompt(promptId: String): Boolean {
+        val prompt = pendingPromptDao.getById(promptId) ?: return false
+        if (prompt.status == PROMPT_PENDING || prompt.status == PROMPT_RUNNING) return false
+        pendingPromptDao.updateStatus(promptId, PROMPT_PENDING)
+        return true
+    }
+
     suspend fun markPromptRunning(id: String) = pendingPromptDao.updateStatus(id, PROMPT_RUNNING)
 
     suspend fun markPromptDone(id: String) = pendingPromptDao.updateStatus(id, PROMPT_DONE)
@@ -176,6 +222,7 @@ class ChatStore(
         const val KIND_CHAT = "chat"
         const val KIND_TASK = "task"
         const val KIND_WORKER_EVENT = "worker_event"
+        const val KIND_SCHEDULE = "schedule"
 
         const val STATUS_COMPLETE = "complete"
         const val STATUS_STREAMING = "streaming"

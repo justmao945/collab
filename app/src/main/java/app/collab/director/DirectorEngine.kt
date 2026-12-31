@@ -2,34 +2,32 @@ package app.collab.director
 
 import app.collab.data.ChatStore
 import app.collab.data.ContextStore
+import app.collab.data.ScheduleStore
 import app.collab.data.SettingsStore
-import app.collab.model.AgentSettings
-import app.collab.model.ModelMessage
-import app.collab.model.ProviderSchemaException
 import app.collab.model.WorkerSummary
 import app.collab.net.DirectorGateway
 import app.collab.net.NodeJson
-import app.collab.provider.ModelCatalog
-import app.collab.provider.ProviderCatalog
+import app.collab.schedule.ScheduleEntry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
+
 /**
- * The single serialized Director. Triggers (user prompts, worker completion events) are queued
- * one at a time. The selected provider runs rounds with strict native tools, repairs incomplete
- * tool calls on cancellation/crash, persists encrypted context checkpoints/event tails, and never
- * writes to the database per streamed token.
+ * The single serialized Director. Triggers (user prompts, scheduled prompts, worker completion
+ * events) are queued one at a time. The selected provider runs rounds with strict native tools,
+ * repairs incomplete tool calls on cancellation/crash, persists encrypted context checkpoints/event
+ * tails, and never writes to the database per streamed token.
  */
 class DirectorEngine(
     private val scope: CoroutineScope,
@@ -43,10 +41,22 @@ class DirectorEngine(
     private val maxRounds: Int = DEFAULT_MAX_ROUNDS,
     /** Overall runaway guard: the total model/tool rounds one trigger may spend. */
     private val maxTotalRounds: Int = DEFAULT_MAX_TOTAL_ROUNDS,
+    private val schedules: ScheduleStore = tools.schedules,
 ) {
     private val _state = MutableStateFlow(DirectorState())
     val state: StateFlow<DirectorState> = _state.asStateFlow()
-    private val context = DirectorContextBuffer(chat, contextStore, clock)
+    private val processor = DirectorTriggerProcessor(
+        chat = chat,
+        contextStore = contextStore,
+        settings = settings,
+        tools = tools,
+        gateway = gateway,
+        clock = clock,
+        maxRounds = maxRounds,
+        maxTotalRounds = maxTotalRounds,
+        schedules = schedules,
+        state = _state,
+    )
 
     private val channel = Channel<DirectorTrigger>(Channel.UNLIMITED)
     private val counterLock = Any()
@@ -56,11 +66,6 @@ class DirectorEngine(
     @Volatile
     private var currentJob: Job? = null
     private var consumerJob: Job? = null
-
-    @Volatile
-    private var activePrefix: String = ""
-    @Volatile
-    private var activeRound: Int = 0
 
     init {
         consumerJob = scope.launch {
@@ -74,9 +79,6 @@ class DirectorEngine(
                     discardDirectorTrigger(trigger, chat)
                 }
                 currentJob = null
-                // The trigger is released only after its rounds, tools and streaming flush
-                // finished, so a queued successor keeps the Director active without an idle gap
-                // between triggers.
                 synchronized(counterLock) {
                     pendingCount = (pendingCount - 1).coerceAtLeast(0)
                     publishPendingCount()
@@ -110,6 +112,23 @@ class DirectorEngine(
         enqueue(DirectorTrigger.Prompt(promptId, triggerGeneration))
     }
 
+    /**
+     * Entry point for scheduled tasks (called by a periodic worker after [ScheduleStore.due]).
+     * Creates a pending prompt with the "(定时任务 <name>)" prefix and schedule badge, marks the
+     * schedule as started (lastRunAt/nextRunAt) and enqueues the serialized trigger.
+     */
+    suspend fun runScheduledPrompt(scheduleId: String): Boolean {
+        val schedule = schedules.get(scheduleId) ?: return false
+        if (!schedule.enabled) return false
+        val now = clock()
+        val promptId = ChatStore.newPromptId()
+        val text = "$SCHEDULED_PROMPT_PREFIX${schedule.name})\n\n${schedule.prompt}"
+        chat.appendScheduledPrompt(promptId, text, schedule.id, schedule.name)
+        schedules.markStarted(schedule.id, now)
+        enqueue(DirectorTrigger.Prompt(promptId, triggerGeneration))
+        return true
+    }
+
     suspend fun onWorkerCompletion(worker: WorkerSummary) {
         // One wake per worker execution/completion identity (turn + terminal status), never keyed on
         // mutable timestamps. The durable trigger stores summary-only JSON, never output content.
@@ -118,8 +137,6 @@ class DirectorEngine(
             NodeJson.encodeToString(WorkerSummary.serializer(), worker)
         }.getOrDefault("{}")
         val displayName = worker.name.takeIf { it.isNotBlank() } ?: worker.id
-        // Accepting the completion persists the visible notice together with the one-shot
-        // trigger; the Director's summary stays a separate later assistant message.
         if (chat.recordWorkerCompletion(key, worker.id, displayName, payload)) {
             enqueue(DirectorTrigger.WorkerDone(key, worker.id, triggerGeneration))
         }
@@ -179,10 +196,11 @@ class DirectorEngine(
                 activeAssistantId = null,
             )
         }
+        var outcome = TriggerOutcome.ERROR
         try {
-            when (trigger) {
-                is DirectorTrigger.Prompt -> processPrompt(trigger.promptId)
-                is DirectorTrigger.WorkerDone -> processWorkerDone(trigger.key, trigger.workerId)
+            outcome = when (trigger) {
+                is DirectorTrigger.Prompt -> processor.processPrompt(trigger.promptId)
+                is DirectorTrigger.WorkerDone -> processor.processWorkerDone(trigger.key, trigger.workerId)
             }
         } catch (e: CancellationException) {
             handleDirectorCancellation(
@@ -190,16 +208,16 @@ class DirectorEngine(
                 chat = chat,
                 contextStore = contextStore,
                 state = _state,
-                activePrefix = activePrefix,
-                activeRound = activeRound,
+                activePrefix = processor.activePrefix,
+                activeRound = processor.activeRound,
                 clock = clock,
             )
+            recordScheduleOutcome(trigger, ScheduleEntry.STATUS_STOPPED)
             throw e
         } catch (e: Exception) {
             handleDirectorFailure(trigger, chat, contextStore, clock, e)
+            outcome = TriggerOutcome.ERROR
         } finally {
-            activePrefix = ""
-            activeRound = 0
             _state.update {
                 it.copy(
                     running = false,
@@ -209,264 +227,23 @@ class DirectorEngine(
                 )
             }
         }
+        recordScheduleOutcome(
+            trigger,
+            if (outcome == TriggerOutcome.SUCCESS) {
+                ScheduleEntry.STATUS_SUCCESS
+            } else {
+                ScheduleEntry.STATUS_ERROR
+            },
+        )
     }
 
-    private suspend fun processPrompt(promptId: String) {
-        val prompt = chat.getPrompt(promptId) ?: return
-        if (prompt.status == ChatStore.PROMPT_DONE || prompt.status == ChatStore.PROMPT_CANCELLED) return
-        val agentSettings = settings.getAgentSettings()
-        val provider = ProviderCatalog.require(
-            ModelCatalog.resolve(agentSettings.providerId, agentSettings.modelId).providerId,
-        )
-        val apiKey = settings.readApiKey(provider.id)
-        if (apiKey.isNullOrBlank()) {
-            chat.upsertAssistantMessage(
-                id = "error:$promptId",
-                content = "",
-                status = ChatStore.STATUS_ERROR_NO_KEY,
-                createdAt = clock(),
-            )
-            chat.markPromptDone(promptId)
-            return
-        }
-        chat.markPromptRunning(promptId)
-        val work = context.load()
-        val prefix = "assistant:$promptId"
-        val existingFinal = context.findFinalAssistant(work.messages, prefix)
-        if (existingFinal != null) {
-            context.persistExistingFinal(existingFinal)
-            chat.markPromptDone(promptId)
-            return
-        }
-        val userMessage = ModelMessage(
-            localId = "prompt:$promptId",
-            role = "user",
-            content = prompt.text,
-            createdAt = prompt.createdAt,
-        )
-        context.appendIfAbsent(work, userMessage)
-        val startRound = context.nextRound(work.messages, prefix)
-        context.maybeCompact(work, agentSettings, DirectorPrompt.systemPrompt(tools.specs())) {
-            _state.update { it.copy(lastPromptTokens = null) }
-        }
-        val finished = runAgentLoop(
-            work = work,
-            agentSettings = agentSettings,
-            apiKey = apiKey,
-            prefix = prefix,
-            startRound = startRound,
-        )
-        if (finished) {
-            chat.markPromptDone(promptId)
-        } else {
-            chat.upsertAssistantMessage(
-                id = "error:$promptId",
-                content = "Stopped after ${totalRoundBudget()} tool rounds.",
-                status = ChatStore.STATUS_ERROR,
-                createdAt = clock(),
-            )
-            chat.markPromptDone(promptId)
+    private suspend fun recordScheduleOutcome(trigger: DirectorTrigger, status: String) {
+        val promptId = (trigger as? DirectorTrigger.Prompt)?.promptId ?: return
+        val scheduleId = runCatching { chat.scheduleIdForPrompt(promptId) }.getOrNull() ?: return
+        withContext(NonCancellable) {
+            runCatching { schedules.markStatus(scheduleId, status) }
         }
     }
-
-    private suspend fun processWorkerDone(key: String, workerId: String) {
-        val agentSettings = settings.getAgentSettings()
-        val provider = ProviderCatalog.require(
-            ModelCatalog.resolve(agentSettings.providerId, agentSettings.modelId).providerId,
-        )
-        val apiKey = settings.readApiKey(provider.id)
-        if (apiKey.isNullOrBlank()) {
-            chat.markTriggerConsumed(key)
-            return
-        }
-        val work = context.load()
-        val prefix = "assistant:worker:$key"
-        val existingFinal = context.findFinalAssistant(work.messages, prefix)
-        if (existingFinal != null) {
-            context.persistExistingFinal(existingFinal)
-            chat.markTriggerConsumed(key)
-            return
-        }
-        val userMessage = ModelMessage(
-            localId = "worker_done:$key",
-            role = "user",
-            content = "Worker completion event for $workerId. Its public WorkerSummary is available " +
-                "only through task_status (status, stats and metrics); summarize visible status and " +
-                "stats, continue or delegate follow-up work if needed, and never invent output content.",
-            createdAt = clock(),
-        )
-        context.appendIfAbsent(work, userMessage)
-        context.maybeCompact(work, agentSettings, DirectorPrompt.systemPrompt(tools.specs())) {
-            _state.update { it.copy(lastPromptTokens = null) }
-        }
-        val startRound = context.nextRound(work.messages, prefix)
-        val finished = runAgentLoop(
-            work = work,
-            agentSettings = agentSettings,
-            apiKey = apiKey,
-            prefix = prefix,
-            startRound = startRound,
-        )
-        chat.markTriggerConsumed(key)
-        if (!finished) {
-            chat.upsertAssistantMessage(
-                id = "error:worker:$key",
-                content = "Stopped after ${totalRoundBudget()} tool rounds.",
-                status = ChatStore.STATUS_ERROR,
-                createdAt = clock(),
-            )
-        }
-    }
-
-    /**
-     * Runs provider tool rounds until a final assistant message without tool calls was persisted
-     * (returns true), or until the overall runaway guard of [totalRoundBudget] rounds is spent
-     * (returns false). Rounds run in segments of [maxRounds]; when a segment is exhausted the task
-     * automatically continues from the persisted checkpoint at the next unpersisted round index,
-     * so the original prompt/worker_done message is neither re-appended nor re-run.
-     */
-    private suspend fun runAgentLoop(
-        work: WorkingContext,
-        agentSettings: AgentSettings,
-        apiKey: String,
-        prefix: String,
-        startRound: Int,
-    ): Boolean {
-        val totalBudget = totalRoundBudget()
-        val segmentSize = maxRounds.coerceAtLeast(1)
-        var current = work
-        var nextStart = startRound
-        var roundsSpent = 0
-        while (roundsSpent < totalBudget) {
-            val segment = runRoundSegment(
-                work = current,
-                agentSettings = agentSettings,
-                apiKey = apiKey,
-                prefix = prefix,
-                startRound = nextStart,
-                roundBudget = minOf(segmentSize, totalBudget - roundsSpent),
-            )
-            roundsSpent += segment.roundsRun
-            if (segment.finished) return true
-            if (roundsSpent >= totalBudget) break
-            // Automatic continuation past the segment boundary: reload the persisted context and
-            // resume at the next unpersisted round instead of stopping the task.
-            current = context.load()
-            nextStart = context.nextRound(current.messages, prefix)
-        }
-        context.saveCheckpoint(current)
-        return false
-    }
-
-    private suspend fun runRoundSegment(
-        work: WorkingContext,
-        agentSettings: AgentSettings,
-        apiKey: String,
-        prefix: String,
-        startRound: Int,
-        roundBudget: Int,
-    ): RoundSegmentOutcome {
-        var round = startRound
-        val toolSpecs = tools.specs()
-        val systemPrompt = DirectorPrompt.systemPrompt(toolSpecs)
-        while (round < startRound + roundBudget) {
-            activePrefix = prefix
-            activeRound = round
-            _state.update {
-                it.copy(
-                    streamingText = "",
-                    phase = DirectorPhase.THINKING,
-                    activeAssistantId = "$prefix:$round",
-                )
-            }
-            val provider = ProviderCatalog.require(
-                ModelCatalog.resolve(agentSettings.providerId, agentSettings.modelId).providerId,
-            )
-            val wireMessages = ModelMessageCodec.toWireMessages(
-                systemPrompt = systemPrompt,
-                digest = work.digest,
-                messages = work.messages,
-                provider = provider,
-            )
-            val completion = streamDirectorRound(
-                gateway = gateway,
-                settings = settings,
-                state = _state,
-                agentSettings = agentSettings,
-                apiKey = apiKey,
-                messages = wireMessages,
-                tools = toolSpecs,
-            )
-            // A cancelled request must not append a late completion or visible response after the
-            // user's replacement prompt has interrupted this round.
-            currentCoroutineContext().ensureActive()
-            val toolCalls = context.normalizeToolCalls(completion.toolCalls, round)
-            val assistantLocalId = "$prefix:$round"
-            val assistantMessage = ModelMessage(
-                localId = assistantLocalId,
-                role = "assistant",
-                content = completion.content?.takeIf { it.isNotBlank() },
-                reasoningContent = completion.reasoning?.takeIf { it.isNotBlank() },
-                toolCalls = toolCalls,
-                createdAt = clock(),
-            )
-            if (
-                assistantMessage.content == null &&
-                assistantMessage.reasoningContent == null &&
-                toolCalls.isEmpty()
-            ) {
-                throw ProviderSchemaException("The model returned an empty completion.")
-            }
-            context.appendCanonical(work, assistantMessage)
-            completion.usage?.promptTokens?.let { tokens ->
-                work.lastPromptTokens = tokens.toLong().coerceAtLeast(0)
-                contextStore.updatePromptTokens(work.lastPromptTokens)
-                _state.update { it.copy(lastPromptTokens = work.lastPromptTokens) }
-            }
-            val visibleContent = assistantMessage.content
-            if (!visibleContent.isNullOrBlank()) {
-                chat.upsertAssistantMessage(
-                    id = assistantLocalId,
-                    content = visibleContent,
-                    status = ChatStore.STATUS_COMPLETE,
-                    createdAt = assistantMessage.createdAt,
-                )
-            }
-            _state.update { it.copy(streamingText = "") }
-
-            if (toolCalls.isEmpty()) {
-                context.saveCheckpoint(work)
-                context.maybeCompact(work, agentSettings, systemPrompt) {
-                    _state.update { it.copy(lastPromptTokens = null) }
-                }
-                return RoundSegmentOutcome(finished = true, roundsRun = round - startRound + 1)
-            }
-
-            _state.update { it.copy(phase = DirectorPhase.TOOL_CALLING) }
-            // Mutating and remote-orchestration tools are never launched concurrently. Calls run
-            // sequentially in model order and results are persisted in that same order.
-            val results = executeDirectorToolBatch(tools, toolCalls, assistantLocalId)
-            currentCoroutineContext().ensureActive()
-            for ((call, resultJson) in toolCalls.zip(results)) {
-                val toolMessage = ModelMessageCodec.toolResultMessage(
-                    localId = "tool:$assistantLocalId:${call.id}",
-                    call = call,
-                    resultJson = resultJson,
-                    createdAt = clock(),
-                )
-                context.appendCanonical(work, toolMessage)
-            }
-            context.saveCheckpoint(work)
-            context.maybeCompact(work, agentSettings, systemPrompt) {
-                _state.update { it.copy(lastPromptTokens = null) }
-            }
-            round++
-        }
-        context.saveCheckpoint(work)
-        return RoundSegmentOutcome(finished = false, roundsRun = round - startRound)
-    }
-
-    private fun totalRoundBudget(): Int = maxTotalRounds.coerceAtLeast(maxRounds.coerceAtLeast(1))
 
     companion object {
         /**
@@ -478,5 +255,6 @@ class DirectorEngine(
         /** Overall runaway guard for a single Director trigger. */
         const val DEFAULT_MAX_TOTAL_ROUNDS = 64
         const val STREAM_COALESCE_MS = 40L
+        const val SCHEDULED_PROMPT_PREFIX = "(定时任务 "
     }
 }

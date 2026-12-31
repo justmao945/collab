@@ -25,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -105,12 +106,13 @@ internal fun TimelineRow(
     workerNodeId: String? = null,
     workerNodeLabel: String? = null,
     onOpenWorker: (String, String?) -> Unit,
+    onRetry: (String) -> Unit = {},
 ) {
     when (item.role) {
         ChatStore.ROLE_USER -> UserBubble(item)
         ChatStore.ROLE_TASK -> TaskCard(item, worker, workerNodeId, workerNodeLabel, onOpenWorker)
         ChatStore.ROLE_EVENT -> WorkerEventRow(item)
-        else -> AssistantRow(item)
+        else -> AssistantRow(item, onRetry)
     }
 }
 
@@ -137,11 +139,20 @@ private fun WorkerEventRow(item: TimelineItem) {
 @Composable
 private fun UserBubble(item: TimelineItem) {
     val palette = LocalCollabColors.current
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("timeline_user"),
+        horizontalAlignment = Alignment.End,
     ) {
+        if (item.kind == ChatStore.KIND_SCHEDULE) {
+            NodeBadge(
+                label = stringResource(R.string.schedule_badge, item.title.orEmpty()),
+                modifier = Modifier
+                    .padding(bottom = 4.dp)
+                    .testTag("timeline_schedule_badge"),
+            )
+        }
         Surface(
             shape = RoundedCornerShape(
                 topStart = 20.dp,
@@ -154,7 +165,7 @@ private fun UserBubble(item: TimelineItem) {
             tonalElevation = 0.dp,
             shadowElevation = 0.dp,
             modifier = Modifier
-                .align(Alignment.TopEnd)
+                .align(Alignment.End)
                 .widthIn(max = 296.dp),
         ) {
             Text(
@@ -169,7 +180,7 @@ private fun UserBubble(item: TimelineItem) {
 }
 
 @Composable
-private fun AssistantRow(item: TimelineItem) {
+private fun AssistantRow(item: TimelineItem, onRetry: (String) -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -181,6 +192,7 @@ private fun AssistantRow(item: TimelineItem) {
             item.status == ChatStore.STATUS_ERROR_NO_KEY -> {
                 Spacer(Modifier.height(9.dp))
                 ErrorMessage(text = stringResource(R.string.error_no_api_key))
+                RetryRow(item, onRetry)
             }
 
             item.status == ChatStore.STATUS_ERROR -> {
@@ -192,6 +204,7 @@ private fun AssistantRow(item: TimelineItem) {
                         stringResource(R.string.message_error_label, item.content)
                     },
                 )
+                RetryRow(item, onRetry)
             }
 
             item.status == ChatStore.STATUS_STOPPED -> {
@@ -341,6 +354,26 @@ private fun directorPhaseLabel(phase: DirectorPhase): Int = when (phase) {
     DirectorPhase.THINKING -> R.string.director_thinking
     DirectorPhase.RESPONDING -> R.string.director_responding
     DirectorPhase.TOOL_CALLING -> R.string.director_calling_tools
+}
+
+@Composable
+private fun RetryRow(item: TimelineItem, onRetry: (String) -> Unit) {
+    if (item.id.startsWith("error:worker:") || item.id == "error:context") return
+    if (!item.id.startsWith("error:")) return
+    val description = stringResource(R.string.director_retry_description)
+    TextButton(
+        onClick = { onRetry(item.id.removePrefix("error:")) },
+        modifier = Modifier
+            .testTag("timeline_retry")
+            .semantics { contentDescription = description },
+    ) {
+        Text(
+            text = stringResource(R.string.director_retry_action),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
 }
 
 @Composable

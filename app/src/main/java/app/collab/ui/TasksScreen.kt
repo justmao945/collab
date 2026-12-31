@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -66,7 +67,8 @@ fun TasksScreen(
         if (historyPage != currentPage) historyPage = currentPage
     }
     val pageHistory = UiLogic.historyPage(historyWorkers, currentPage)
-    val totallyEmpty = currentWorkers.isEmpty() && historyWorkers.isEmpty() && state.todo.isEmpty()
+    val totallyEmpty = currentWorkers.isEmpty() && historyWorkers.isEmpty() &&
+        state.todo.isEmpty() && state.schedules.isEmpty()
 
     Column(
         modifier = Modifier
@@ -126,6 +128,15 @@ fun TasksScreen(
                     }
                     if (state.todo.isNotEmpty()) {
                         item(key = "plan") { DirectorPlanCard(state.todo) }
+                    }
+                    if (state.schedules.isNotEmpty()) {
+                        item(key = "schedules") {
+                            SchedulesSection(
+                                schedules = state.schedules,
+                                onToggle = { id, enabled -> viewModel.setScheduleEnabled(id, enabled) },
+                                onDelete = { id -> viewModel.deleteSchedule(id) },
+                            )
+                        }
                     }
                     if (currentWorkers.isNotEmpty()) {
                         item(key = "current_header") {

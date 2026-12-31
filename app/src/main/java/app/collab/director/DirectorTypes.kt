@@ -59,3 +59,11 @@ internal data class WorkingContext(
 )
 
 internal data class RoundSegmentOutcome(val finished: Boolean, val roundsRun: Int)
+
+internal enum class TriggerOutcome { SUCCESS, ERROR, STOPPED }
+
+/** Raised when one trigger exceeds its prompt+completion token budget. */
+internal class TokenBudgetExceededException(used: Long, budget: Int) :
+    Exception("Stopped: token budget exceeded ($used / $budget tokens).")
+
+internal class TokenMeter(var used: Long = 0)

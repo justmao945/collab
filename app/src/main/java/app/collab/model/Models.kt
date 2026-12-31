@@ -148,6 +148,48 @@ data class WorkerCreateRequest(
     val brief: String,
 )
 
+/** New Node result digest endpoint; bounded to 8 KiB result and 64 changed paths. */
+@Serializable
+data class WorkerTestEvidence(
+    val count: Int = 0,
+)
+
+@Serializable
+data class WorkerResult(
+    val requestId: String = "",
+    val workerId: String = "",
+    val status: String = "",
+    val result: String = "",
+    val changedPaths: List<String> = emptyList(),
+    val testEvidence: WorkerTestEvidence = WorkerTestEvidence(),
+    val error: String = "",
+    @Serializable(with = Rfc3339TimestampSerializer::class)
+    val finishedAt: Long = 0,
+)
+
+@Serializable
+data class ProjectSearchRequest(
+    val projectId: String,
+    val kind: String,
+    val query: String,
+    val glob: String = "",
+    val maxResults: Int = 50,
+)
+
+@Serializable
+data class ProjectSearchMatch(
+    val path: String = "",
+    val line: Int? = null,
+    val column: Int? = null,
+    val preview: String? = null,
+)
+
+@Serializable
+data class ProjectSearchResult(
+    val matches: List<ProjectSearchMatch> = emptyList(),
+    val truncated: Boolean = false,
+)
+
 @Serializable
 data class PairRequest(
     val nodeId: String,
@@ -183,6 +225,9 @@ data class AgentSettings(
 const val DEFAULT_THRESHOLD_PERCENT = 50
 const val MIN_THRESHOLD_PERCENT = 10
 const val MAX_THRESHOLD_PERCENT = 95
+const val DEFAULT_TOKEN_BUDGET = 1_000_000
+const val MIN_TOKEN_BUDGET = 50_000
+const val MAX_TOKEN_BUDGET = 2_000_000
 val DEFAULT_EFFORT: String = ModelCatalog.default.defaultEffort
 
 const val STATUS_QUEUED = "queued"
@@ -234,4 +279,5 @@ const val DEFAULT_AGENT_PROMPT =
         "steer a running worker when it needs correction, inspect worker status and stats, and avoid " +
         "creating duplicate workers. Verify important worker claims with targeted reads, and keep " +
         "Director responsibility for final synthesis. Keep the user's visible timeline readable and use " +
-        "Markdown."
+        "Markdown. Memory: save durable project facts, decisions and preferences the user states or " +
+        "that verified tool results establish, never store secrets, and prefer memory over re-reading."

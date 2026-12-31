@@ -90,6 +90,7 @@ class DirectorToolsTest {
             settingsDao,
             SecretBox(JvmAesGcmCipher(keyGen.generateKey())),
         )
+        kotlinx.coroutines.runBlocking { settingsStore.setAutoApprove(true) }
         cancelConfirmation = TaskCancelConfirmationCoordinator()
         workers = WorkerSummaryStore()
         tools = DirectorTools(
@@ -109,7 +110,7 @@ class DirectorToolsTest {
     fun allowlistSpecsContainOnlyNativeSafeToolsAndRejectUnknownTools() = runTest {
         val names = tools.specs().map { it.name }
         assertEquals(tools.toolNames, names.toSet())
-        assertEquals(11, names.size)
+        assertEquals(20, names.size)
         assertEquals(
             setOf(
                 "todo",
@@ -123,6 +124,15 @@ class DirectorToolsTest {
                 "task_wait",
                 "task_steer",
                 "task_cancel",
+                "task_list",
+                "project_grep",
+                "project_glob",
+                "memory_write",
+                "memory_list",
+                "memory_forget",
+                "schedule_add",
+                "schedule_list",
+                "schedule_cancel",
             ),
             names.toSet(),
         )
@@ -366,10 +376,8 @@ class DirectorToolsTest {
         val secondWorker = parseObject(second)
         assertEquals(firstWorker["id"], secondWorker["id"])
         val createCalls = nodeGateway.calls.filter { it.startsWith("createWorker:") }
-        assertEquals(2, createCalls.size)
+        assertEquals("Identical active brief is deduplicated before create", 1, createCalls.size)
         val requestIdFromCall = createCalls[0].split(":")[1]
-        val requestIdFromSecondCall = createCalls[1].split(":")[1]
-        assertEquals("Retrying the same tool call must reuse the persisted requestId", requestIdFromCall, requestIdFromSecondCall)
         val createRequest = nodeGateway.workerCreateRequests.last()
         assertEquals(WorkerCreateRequest(requestIdFromCall, "p1", "small", "Build the app"), createRequest)
         val delegated = workers.get(firstWorker["id"]!!.jsonPrimitive.content)

@@ -74,6 +74,7 @@ internal fun ComposerBar(
     onOpenFunctions: () -> Unit,
     onToggleContextDetails: () -> Unit,
     onSend: () -> Unit,
+    onStop: () -> Unit,
     onHeightChanged: (Int) -> Unit,
 ) {
     val canSend = UiLogic.canSend(state.draft)
@@ -218,6 +219,39 @@ internal fun ComposerBar(
                         }
                     },
                 )
+                if (state.directorActive) {
+                    val stopDescription = stringResource(R.string.director_stop_description)
+                    val stopLabel = stringResource(R.string.director_stop_action)
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("composer_stop_button")
+                            .semantics {
+                                contentDescription = stopDescription
+                                role = Role.Button
+                            }
+                            .clip(CircleShape)
+                            .clickable(role = Role.Button, onClick = onStop),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.errorContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = stopLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .size(48.dp)

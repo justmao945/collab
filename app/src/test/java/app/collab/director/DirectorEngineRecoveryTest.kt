@@ -292,7 +292,7 @@ class DirectorEngineRecoveryTest {
             assertEquals("system", systemMessage["role"]!!.jsonPrimitive.content)
             val systemContent = systemMessage["content"]!!.jsonPrimitive.content
             assertTrue(systemContent.startsWith(DEFAULT_AGENT_PROMPT))
-            assertTrue(systemContent.contains("<available_tools total=\"11\">"))
+            assertTrue(systemContent.contains("<available_tools total=\"20\">"))
             assertTrue(systemContent.contains("- agent_list: "))
             assertTrue(systemContent.contains("- task: "))
             assertTrue(systemContent.contains("- task_wait: "))

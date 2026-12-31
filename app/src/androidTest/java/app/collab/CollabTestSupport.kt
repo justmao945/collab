@@ -14,8 +14,11 @@ import app.collab.model.NodeInfo
 import app.collab.model.NodeProvider
 import app.collab.model.PairedNode
 import app.collab.model.ProjectInfo
+import app.collab.model.ProjectSearchRequest
+import app.collab.model.ProjectSearchResult
 import app.collab.model.ToolSpec
 import app.collab.model.WorkerCreateRequest
+import app.collab.model.WorkerResult
 import app.collab.model.WorkerSummary
 import app.collab.net.DirectorGateway
 import app.collab.net.NodeException
@@ -313,6 +316,19 @@ class FakeUiNodeGateway : NodeGateway {
     override suspend fun getWorker(connection: NodeConnection, id: String): WorkerSummary {
         calls += "getWorker:$id"
         return workers.firstOrNull { it.id == id } ?: WorkerSummary(id = id)
+    }
+
+    override suspend fun getWorkerResult(connection: NodeConnection, id: String): WorkerResult {
+        calls += "getWorkerResult:$id"
+        throw NodeException(404, "not_found", "No result for worker $id")
+    }
+
+    override suspend fun searchProject(
+        connection: NodeConnection,
+        request: ProjectSearchRequest,
+    ): ProjectSearchResult {
+        calls += "searchProject:${request.kind}"
+        return ProjectSearchResult()
     }
 
     override suspend fun createWorker(

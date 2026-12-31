@@ -19,10 +19,10 @@ import kotlinx.coroutines.launch
 
 class CollabViewModel(
     application: Application,
-    private val savedStateHandle: SavedStateHandle,
+    internal val savedStateHandle: SavedStateHandle,
 ) : AndroidViewModel(application) {
-    private val container: AppContainer = (application as CollabApplication).container
-    private val _uiState = MutableStateFlow(
+    internal val container: AppContainer = (application as CollabApplication).container
+    internal val _uiState = MutableStateFlow(
         CollabUiState(
             loading = true,
             route = RouteCodec.decode(savedStateHandle[KEY_ROUTE]),
@@ -78,6 +78,10 @@ class CollabViewModel(
         )
     }
 
+    private val directorActions by lazy {
+        DirectorActionsController(container, viewModelScope, { transform -> _uiState.update(transform) }, ::setMessage)
+    }
+
     init {
         viewModelScope.launch { openAndAttach() }
         viewModelScope.launch {
@@ -88,6 +92,11 @@ class CollabViewModel(
         viewModelScope.launch {
             container.nodeSelectionConfirmation.pending.collect { request ->
                 _uiState.update { it.copy(pendingNodeSelection = request) }
+            }
+        }
+        viewModelScope.launch {
+            container.approvalConfirmation.pending.collect { request ->
+                _uiState.update { it.copy(pendingApproval = request) }
             }
         }
     }
@@ -110,6 +119,7 @@ class CollabViewModel(
         if (stores != null && director != null && sync != null) {
             attachCollectors(director, sync)
         }
+        stores?.let { directorActions.attach(it) }
         _uiState.update { it.copy(customWallpaperAvailable = container.hasCustomWallpaper()) }
         if (_uiState.value.route.isProviderRoute()) loadApiKeysForEditing()
         (_uiState.value.route as? AppRoute.ChildAgentDetail)?.let {
@@ -225,6 +235,12 @@ class CollabViewModel(
             }
         }
         launchCollector {
+            stores.settings.observeAppLockEnabled().collect { enabled ->
+                container.appLockController.setEnabled(enabled)
+                _uiState.update { it.copy(appLockEnabled = enabled) }
+            }
+        }
+        launchCollector {
             stores.settings.observeWallpaper().collect { wallpaper ->
                 _uiState.update {
                     it.copy(
@@ -236,36 +252,13 @@ class CollabViewModel(
         }
     }
 
-    fun onDraftChange(value: String) {
-        _uiState.update { it.copy(draft = value) }
-        savedStateHandle[KEY_DRAFT] = value
-    }
+    fun onDraftChange(value: String) = updateDraftValue(value)
 
-    fun sendDraft() {
-        val state = _uiState.value
-        val text = state.draft.trim()
-        if (text.isEmpty()) return
-        if (state.providerKeyPresent[state.agentSettings.model.providerId] != true) {
-            setMessage(UiText(R.string.error_no_api_key))
-            return
-        }
-        _uiState.update { it.copy(draft = "") }
-        savedStateHandle[KEY_DRAFT] = ""
-        viewModelScope.launch {
-            val result = container.sendPrompt(text)
-            if (result.isFailure) {
-                val message = uiErrorText(result.exceptionOrNull())
-                _uiState.update { current ->
-                    if (current.draft.isBlank()) {
-                        savedStateHandle[KEY_DRAFT] = text
-                        current.copy(draft = text, message = message)
-                    } else {
-                        current.copy(message = message)
-                    }
-                }
-            }
-        }
-    }
+    fun sendDraft() = submitDraft()
+
+    fun back(): Boolean = navigateBackRoute()
+
+    fun setAppLockEnabled(enabled: Boolean) = applyAppLockEnabled(enabled)
 
     fun confirmTaskCancel(requestId: String) {
         container.taskCancelConfirmation.confirm(requestId)
@@ -282,6 +275,25 @@ class CollabViewModel(
     fun dismissNodeSelection(requestId: String) {
         container.nodeSelectionConfirmation.dismiss(requestId)
     }
+
+    fun stopDirector() = directorActions.stop()
+
+    fun retryPrompt(promptId: String) = directorActions.retry(promptId)
+
+    fun approveAction(requestId: String) = directorActions.approve(requestId)
+
+    fun declineAction(requestId: String) = directorActions.decline(requestId)
+
+    fun setAutoApprove(enabled: Boolean) = directorActions.setAutoApprove(enabled)
+
+    fun setTokenBudget(tokens: Int) = directorActions.setTokenBudget(tokens)
+
+    fun deleteMemory(projectId: String?, key: String) = directorActions.deleteMemory(projectId, key)
+
+    fun setScheduleEnabled(id: String, enabled: Boolean) =
+        directorActions.setScheduleEnabled(id, enabled)
+
+    fun deleteSchedule(id: String) = directorActions.deleteSchedule(id)
 
     fun navigate(route: AppRoute) {
         val state = _uiState.value
@@ -359,34 +371,6 @@ class CollabViewModel(
 
     fun notifyWallpaperPickerError() = wallpaper.notifyPickerError()
 
-    private fun AppRoute.isProviderRoute(): Boolean =
-        this == AppRoute.LargeModels || this is AppRoute.ProviderDetail
-
-    private fun maybeRefreshRoute(route: AppRoute) {
-        val sync = container.sync ?: return
-        sync.watchWorker((route as? AppRoute.WorkerDetail)?.workerId)
-        if (_uiState.value.pairedNodes.isEmpty()) return
-        if (route == AppRoute.Node || route == AppRoute.Agents || route == AppRoute.ChildAgents ||
-            route is AppRoute.ChildAgentGroup || route is AppRoute.WorkerDetail
-        ) {
-            viewModelScope.launch { sync.refreshNow() }
-        }
-    }
-
-    fun back(): Boolean {
-        val current = _uiState.value.route
-        val parent = when (current) {
-            is AppRoute.ProviderDetail -> savedStateHandle.get<String>(KEY_PROVIDER_PARENT)
-                ?.let { RouteCodec.decode(it) } ?: RouteCodec.parent(current)
-            is AppRoute.ChildAgentDetail -> RouteCodec.childAgentBackParent(
-                savedStateHandle.get<String>(KEY_CHILD_AGENT_PARENT),
-            )
-            else -> RouteCodec.parent(current)
-        } ?: return false
-        navigate(parent)
-        return true
-    }
-
     fun consumeMessage() {
         _uiState.update { it.copy(message = null) }
     }
@@ -442,6 +426,7 @@ class CollabViewModel(
         viewModelScope.launch {
             collectorJobs.forEach { it.cancel() }
             collectorJobs.clear()
+            directorActions.detach()
             providerSettings.clearProviderUsageState()
             _uiState.update {
                 it.copy(
@@ -465,6 +450,7 @@ class CollabViewModel(
                 val director = container.director
                 val sync = container.sync
                 if (director != null && sync != null) attachCollectors(director, sync)
+                container.stores?.let { directorActions.attach(it) }
             } else {
                 _uiState.update {
                     it.copy(
@@ -483,6 +469,7 @@ class CollabViewModel(
     override fun onCleared() {
         collectorJobs.forEach { it.cancel() }
         collectorJobs.clear()
+        directorActions.detach()
         childAgents.cancelDetail()
         container.sync?.watchWorker(null)
         super.onCleared()
@@ -491,7 +478,7 @@ class CollabViewModel(
     companion object {
         const val KEY_ROUTE = "route"
         const val KEY_DRAFT = "draft"
-        private const val KEY_PROVIDER_PARENT = "provider_parent"
-        private const val KEY_CHILD_AGENT_PARENT = "child_agent_parent"
+        internal const val KEY_PROVIDER_PARENT = "provider_parent"
+        internal const val KEY_CHILD_AGENT_PARENT = "child_agent_parent"
     }
 }

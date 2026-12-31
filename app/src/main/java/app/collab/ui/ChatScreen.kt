@@ -245,6 +245,7 @@ fun ChatScreen(
                                     workerNodeId = workerNodeId,
                                     workerNodeLabel = state.nodeLabel(workerNodeId),
                                     onOpenWorker = openWorker,
+                                    onRetry = { promptId -> viewModel.retryPrompt(promptId) },
                                 )
                             }
                         }
@@ -355,6 +356,7 @@ fun ChatScreen(
                     showContextDetails = false
                     viewModel.sendDraft()
                 },
+                onStop = { viewModel.stopDirector() },
                 onHeightChanged = { height ->
                     composerHeightPx = height
                     onComposerHeightChanged(height)

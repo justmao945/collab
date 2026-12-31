@@ -61,6 +61,7 @@ class DirectorTierToolsTest {
             FakeSettingsDao(),
             SecretBox(JvmAesGcmCipher(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())),
         )
+        kotlinx.coroutines.runBlocking { settings.setAutoApprove(true) }
         tools = DirectorTools(
             todos = TodoStore(FakeTodoDao(), clock = { 1000L }),
             settings = settings,

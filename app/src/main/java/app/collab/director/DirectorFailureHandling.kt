@@ -27,7 +27,7 @@ internal suspend fun handleDirectorCancellation(
 ) {
     val partial = state.value.streamingText
     withContext(NonCancellable) {
-        if (partial.isNotBlank() && activePrefix.isNotBlank()) {
+        if (activePrefix.isNotBlank()) {
             runCatching {
                 chat.upsertAssistantMessage(
                     id = "stopped:$activePrefix:$activeRound",

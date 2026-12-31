@@ -306,6 +306,18 @@ fun AgentSettingsScreen(
                 },
             )
 
+            DirectorApprovalBudgetSection(
+                autoApprove = state.autoApprove,
+                tokenBudget = state.tokenBudget,
+                onToggleAutoApprove = { enabled -> viewModel.setAutoApprove(enabled) },
+                onSaveBudget = { tokens -> viewModel.setTokenBudget(tokens) },
+            )
+
+            DirectorMemorySection(
+                memory = state.memory,
+                onDelete = { projectId, key -> viewModel.deleteMemory(projectId, key) },
+            )
+
             AgentContextCard(
                 prompt = DEFAULT_AGENT_PROMPT,
                 tools = chatContextTools,
