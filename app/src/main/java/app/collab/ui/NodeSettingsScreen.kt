@@ -31,7 +31,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import app.collab.AppRoute
 import app.collab.CollabUiState
 import app.collab.CollabViewModel
@@ -282,6 +281,12 @@ private fun NodeCard(
                 maxLines = 3,
                 modifier = Modifier.testTag("node_endpoints_$nodeId"),
             )
+            info?.version?.takeIf { it.isNotBlank() }?.let { version ->
+                NodeInfoLine(
+                    text = stringResource(R.string.about_node_version, version),
+                    modifier = Modifier.testTag("node_version_$nodeId"),
+                )
+            }
             NodeInfoLine(
                 text = stringResource(R.string.node_last_synced_label, lastSynced),
                 modifier = Modifier.testTag("node_last_synced_$nodeId"),
@@ -328,9 +333,7 @@ private fun NodeInfoLine(
 ) {
     Text(
         text = text,
-        style = MaterialTheme.typography.bodySmall,
-        fontSize = 12.5.sp,
-        lineHeight = 19.sp,
+        style = CollabTypes.NodeMeta,
         color = color,
         maxLines = maxLines,
         overflow = TextOverflow.Ellipsis,

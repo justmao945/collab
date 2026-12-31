@@ -137,6 +137,7 @@ class NodeSyncControllerTest {
         clock: () -> Long = { 5_000L },
         activePollMs: Long = 100L,
         idlePollMs: Long = 1_000L,
+        backgroundGraceMs: Long = 0L,
     ) = MultiNodeSyncController(
         scope = scope,
         cache = cache,
@@ -148,6 +149,7 @@ class NodeSyncControllerTest {
         clock = clock,
         activePollMs = activePollMs,
         idlePollMs = idlePollMs,
+        backgroundGraceMs = backgroundGraceMs,
     )
 
     @Test

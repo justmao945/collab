@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">Collab</string>
 
     <string name="action_back">Back</string>
@@ -18,11 +18,11 @@
     <string name="composer_functions_description">Open functions</string>
     <string name="composer_task_progress_inactive">No active tasks</string>
     <string name="composer_task_progress_active">Tasks in progress</string>
-    <string name="composer_task_progress_active_count">Task progress: %1$d of %2$d completed, in progress</string>
-    <string name="composer_task_progress_count">Task progress: %1$d of %2$d completed</string>
-    <string name="composer_task_progress_complete">All %1$d tasks completed</string>
+    <string name="composer_task_progress_active_count" tools:ignore="PluralsCandidate">Task progress: %1$d of %2$d completed, in progress</string>
+    <string name="composer_task_progress_count" tools:ignore="PluralsCandidate">Task progress: %1$d of %2$d completed</string>
+    <string name="composer_task_progress_complete" tools:ignore="PluralsCandidate">All %1$d tasks completed</string>
     <string name="composer_send_description">Send message</string>
-    <string name="composer_context_usage_description">Context usage: %1$d%% (%2$d / %3$d tokens)</string>
+    <string name="composer_context_usage_description" tools:ignore="PluralsCandidate">Context usage: %1$d%% (%2$d / %3$d tokens)</string>
     <string name="composer_context_details_description">Long-press for context breakdown</string>
     <string name="context_detail_title">Context breakdown</string>
     <string name="context_detail_dismiss">Close context breakdown</string>
@@ -161,9 +161,9 @@
     <string name="child_agent_group_desc_builtin">The node\'s native agent loop; models and thinking levels are configured in the desktop config.json agents section.</string>
     <string name="child_agent_group_desc_omp">Runs through desktop omp with its own model, tools and skills.</string>
     <string name="child_agent_group_desc_unknown">Executor from the node catalog.</string>
-    <string name="child_agent_group_tiers">%1$d tiers</string>
-    <string name="child_agent_group_tiers_models">%1$d tiers · %2$s</string>
-    <string name="child_agent_group_tiers_roles">%1$d tiers · roles %2$s</string>
+    <string name="child_agent_group_tiers" tools:ignore="PluralsCandidate">%1$d tiers</string>
+    <string name="child_agent_group_tiers_models" tools:ignore="PluralsCandidate">%1$d tiers · %2$s</string>
+    <string name="child_agent_group_tiers_roles" tools:ignore="PluralsCandidate">%1$d tiers · roles %2$s</string>
     <string name="child_agent_group_one_tier">1 tier</string>
     <string name="child_agent_group_one_tier_models">1 tier · %1$s</string>
     <string name="child_agent_group_one_tier_roles">1 tier · role %1$s</string>
@@ -214,10 +214,9 @@
 
     <!-- Craft-aligned Settings and Tasks -->
     <string name="settings_agents_summary">Chat + Child agents</string>
-    <string name="settings_models_summary">%1$d/%2$d signed in</string>
+    <string name="settings_models_summary" tools:ignore="PluralsCandidate">%1$d/%2$d signed in</string>
     <string name="settings_node_paired_summary">Paired · %1$s</string>
     <string name="settings_node_unpaired_summary">Not paired · add agent node</string>
-    <string name="settings_footnote">Collab · On-device app</string>
     <string name="agent_not_signed_in">Not signed in — this agent cannot run</string>
     <string name="agent_sign_in">Sign in</string>
     <string name="agent_save_failed">Could not save. Tap Retry.</string>
@@ -227,7 +226,7 @@
     <string name="agent_model_desc_k3_1_pro">Flagship 1M-context coding model (thinking always on)</string>
     <string name="agent_model_desc_deepseek_v4_1_flash">1M-context effective model balancing speed and cost</string>
     <string name="agent_tools_toggle">Available tools</string>
-    <string name="agent_tools_count">%1$d tools</string>
+    <string name="agent_tools_count" tools:ignore="PluralsCandidate">%1$d tools</string>
     <string name="agent_tool_todo">Read or update the persistent Chat to-do plan</string>
     <string name="agent_tool_web_search">Search the web through the selected provider</string>
     <string name="agent_tool_fetch">Fetch a web page as readable Markdown</string>
@@ -264,11 +263,11 @@
     <string name="child_agent_load_failed">Could not load this child agent: %1$s</string>
     <string name="child_agent_offline">The node is offline. Connect and retry to load this child agent.</string>
     <string name="tasks_summary_eyebrow">Overview</string>
-    <string name="tasks_summary_active">%1$d active</string>
+    <string name="tasks_summary_active" tools:ignore="PluralsCandidate">%1$d active</string>
     <string name="tasks_summary_all_done">All caught up</string>
     <string name="tasks_summary_todo">Todo %1$d/%2$d</string>
-    <string name="tasks_summary_completed">%1$d completed</string>
-    <string name="tasks_summary_queued">%1$d queued</string>
+    <string name="tasks_summary_completed" tools:ignore="PluralsCandidate">%1$d completed</string>
+    <string name="tasks_summary_queued" tools:ignore="PluralsCandidate">%1$d queued</string>
     <string name="tasks_summary_prev">Previous</string>
     <string name="tasks_summary_next">Next</string>
     <string name="tasks_summary_page">Page %1$d of %2$d</string>
@@ -321,4 +320,101 @@
     <string name="wallpaper_image">Device image</string>
     <string name="wallpaper_picker_unavailable">Could not open the photo picker.</string>
     <string name="wallpaper_import_failed">Could not use that image: %1$s</string>
+
+    <!-- Pairing paste fallback -->
+    <string name="pair_paste_open">Paste pairing code</string>
+    <string name="pair_paste_close">Hide paste box</string>
+    <string name="pair_paste_input_label">Pairing code</string>
+    <string name="pair_paste_hint">Paste the full text of the pairing QR code</string>
+    <string name="pair_paste_submit">Pair</string>
+    <string name="pair_paste_invalid">This is not a valid pairing code. Paste the full pairing QR payload text.</string>
+
+    <!-- Background completion notifications -->
+    <string name="notif_tasks_channel_name">Task updates</string>
+    <string name="notif_tasks_channel_description">Alerts when a background worker finishes</string>
+    <string name="notif_worker_finished_title">%1$s finished</string>
+    <string name="notif_worker_finished_text">Status: %1$s</string>
+
+    <!-- About and diagnostics -->
+    <string name="about_title">About</string>
+    <string name="about_row_summary">Collab %1$s (%2$d) · On-device app</string>
+    <string name="about_row_summary_unknown">Collab · On-device app</string>
+    <string name="about_version_label">Version</string>
+    <string name="about_build_label">Build</string>
+    <string name="about_build_debug">debug</string>
+    <string name="about_build_release">release</string>
+    <string name="about_nodes_title">Nodes</string>
+    <string name="about_no_nodes">No nodes paired</string>
+    <string name="about_node_version">Version %1$s</string>
+    <string name="about_node_version_unknown">Version unknown</string>
+    <string name="about_diagnostics_action">Diagnostics</string>
+    <string name="diag_report_title">Diagnostics report</string>
+    <string name="diag_share">Share</string>
+    <string name="diag_share_chooser">Share diagnostics</string>
+    <string name="diag_close">Close</string>
+
+    <!-- Optional app lock -->
+    <string name="applock_setting_title">App lock</string>
+    <string name="applock_setting_subtitle">Require unlock on launch and after returning from background</string>
+    <string name="applock_title">App locked</string>
+    <string name="applock_message">Unlock to continue.</string>
+    <string name="applock_unlock">Unlock</string>
+    <string name="applock_cancel">Cancel</string>
+    <string name="applock_prompt_title">Unlock Collab</string>
+    <string name="applock_prompt_subtitle">Confirm your identity to continue</string>
+    <string name="applock_error_unavailable">Unlock failed. Set up a screen lock on this device and try again.</string>
+
+    <string name="director_memory_section">Memory</string>
+    <string name="director_memory_hint">Durable facts and preferences shared with Chat; saved on this device only.</string>
+    <string name="director_memory_global">Global</string>
+    <string name="director_memory_project">Project %1$s</string>
+    <string name="director_memory_count">%1$d entries</string>
+    <string name="director_memory_empty">No saved memories yet.</string>
+    <string name="director_memory_delete_description">Delete memory %1$s</string>
+    <string name="director_memory_tool_write">Save a durable fact, decision or preference</string>
+    <string name="director_memory_tool_list">List saved memories</string>
+    <string name="director_memory_tool_forget">Delete a saved memory</string>
+    <string name="schedule_section_title">Scheduled tasks</string>
+    <string name="schedule_badge">Scheduled · %1$s</string>
+    <string name="schedule_kind_interval">Every %1$d min</string>
+    <string name="schedule_kind_daily">Daily %1$s</string>
+    <string name="schedule_next_run">Next: %1$s</string>
+    <string name="schedule_not_scheduled">Not scheduled</string>
+    <string name="schedule_enabled_description">Enable schedule %1$s</string>
+    <string name="schedule_delete_description">Delete schedule %1$s</string>
+    <string name="schedule_status_running">Running</string>
+    <string name="schedule_status_success">Succeeded</string>
+    <string name="schedule_status_error">Failed</string>
+    <string name="schedule_status_stopped">Stopped</string>
+    <string name="schedule_last_status">Last run: %1$s</string>
+    <string name="schedule_tool_add">Create a scheduled prompt</string>
+    <string name="schedule_tool_list">List scheduled tasks</string>
+    <string name="schedule_tool_cancel">Delete a scheduled task</string>
+    <string name="approval_dialog_title">Confirm action</string>
+    <string name="approval_dialog_task_title">Start a child agent?</string>
+    <string name="approval_dialog_project">Project: %1$s</string>
+    <string name="approval_dialog_tier">Tier: %1$s (%2$s)</string>
+    <string name="approval_dialog_executor">Executor: %1$s</string>
+    <string name="approval_dialog_brief">Brief: %1$s</string>
+    <string name="approval_dialog_schedule_title">Create a scheduled task?</string>
+    <string name="approval_dialog_schedule_name">Name: %1$s</string>
+    <string name="approval_dialog_schedule_cadence">Schedule: %1$s</string>
+    <string name="approval_dialog_schedule_prompt">Prompt: %1$s</string>
+    <string name="approval_confirm">Approve</string>
+    <string name="approval_decline">Decline</string>
+    <string name="approval_auto_title">Auto-approve actions</string>
+    <string name="approval_auto_hint">Skip the confirmation dialog for task delegation and scheduled tasks.</string>
+    <string name="approval_auto_description">Toggle auto-approve</string>
+    <string name="director_stop_action">Stop</string>
+    <string name="director_stop_description">Stop the current reply</string>
+    <string name="director_retry_action">Retry</string>
+    <string name="director_retry_description">Retry this message</string>
+    <string name="director_retry_failed">Could not retry this message.</string>
+    <string name="director_budget_title">Token budget per turn</string>
+    <string name="director_budget_current">Current limit: %1$s tokens per turn</string>
+    <string name="director_budget_hint">Stops a turn after this many prompt and completion tokens (50,000–2,000,000).</string>
+    <string name="director_budget_invalid">Enter 50,000 to 2,000,000 tokens.</string>
+    <string name="agent_tool_task_list">List worker summaries across all paired nodes</string>
+    <string name="agent_tool_project_grep">Search file contents inside a project on a node</string>
+    <string name="agent_tool_project_glob">List project files matching a glob on a node</string>
 </resources>

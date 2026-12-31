@@ -49,7 +49,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.collab.AppRoute
 import app.collab.CollabViewModel
@@ -147,6 +146,7 @@ fun CollabApp(viewModel: CollabViewModel) {
                         AppRoute.Wallpaper -> WallpaperScreen(state = state, viewModel = viewModel)
                         AppRoute.Node -> NodeSettingsScreen(state = state, viewModel = viewModel)
                         AppRoute.PairScanner -> PairScannerScreen(state = state, viewModel = viewModel)
+                        AppRoute.About -> AboutScreen(state = state, viewModel = viewModel)
                     }
                 }
             }
@@ -179,6 +179,13 @@ fun CollabApp(viewModel: CollabViewModel) {
                 request = request,
                 onSelect = { nodeId -> viewModel.selectNodeForTask(request.id, nodeId) },
                 onDismiss = { viewModel.dismissNodeSelection(request.id) },
+            )
+        }
+        state.pendingApproval?.let { request ->
+            ApprovalDialog(
+                request = request,
+                onApprove = { viewModel.approveAction(request.id) },
+                onDecline = { viewModel.declineAction(request.id) },
             )
         }
     }
@@ -227,9 +234,7 @@ private fun DatabaseResetScreen(
         ) {
             Text(
                 text = stringResource(R.string.database_error_title),
-                style = MaterialTheme.typography.headlineSmall,
-                fontSize = 20.sp,
-                lineHeight = 27.sp,
+                style = CollabTypes.ScreenTitle,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onBackground,
                 textAlign = TextAlign.Center,

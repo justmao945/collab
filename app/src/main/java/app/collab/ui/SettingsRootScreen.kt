@@ -9,16 +9,24 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.core.content.pm.PackageInfoCompat
 import app.collab.AppRoute
 import app.collab.CollabUiState
 import app.collab.CollabViewModel
@@ -53,6 +61,18 @@ fun SettingsRootScreen(
         state.wallpaper
     }
     val wallpaperSummary = wallpaperLabel(wallpaperDisplayId)
+    val context = LocalContext.current
+    val appVersion = remember {
+        runCatching {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            info.versionName.orEmpty().ifBlank { "?" } to PackageInfoCompat.getLongVersionCode(info)
+        }.getOrNull()
+    }
+    val aboutSummary = if (appVersion != null) {
+        stringResource(R.string.about_row_summary, appVersion.first, appVersion.second)
+    } else {
+        stringResource(R.string.about_row_summary_unknown)
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -109,19 +129,67 @@ fun SettingsRootScreen(
                             onClick = { viewModel.navigate(AppRoute.Node) },
                             testTag = "settings_node",
                         )
+                        Hairline(Modifier.padding(start = 66.dp, end = 14.dp))
+                        AppLockRow(
+                            enabled = state.appLockEnabled,
+                            onCheckedChange = viewModel::setAppLockEnabled,
+                        )
                     }
                 }
-                Text(
-                    text = stringResource(R.string.settings_footnote),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontSize = 11.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 16.dp),
-                )
+                QuietCard {
+                    Column(modifier = Modifier.padding(6.dp)) {
+                        SettingsRow(
+                            title = stringResource(R.string.about_title),
+                            subtitle = aboutSummary,
+                            iconRes = R.drawable.ic_info,
+                            onClick = { viewModel.navigate(AppRoute.About) },
+                            testTag = "settings_about",
+                        )
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun AppLockRow(
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("applock_row")
+            .clickable(role = Role.Switch) { onCheckedChange(!enabled) }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.applock_setting_title),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = stringResource(R.string.applock_setting_subtitle),
+                style = CollabTypes.FinePrint,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Switch(
+            checked = enabled,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag("applock_switch"),
+        )
     }
 }

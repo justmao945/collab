@@ -21,7 +21,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
@@ -38,9 +37,11 @@ data class SyncStatus(
 )
 
 /**
- * Foreground-only multi-node poller: one independent loop/status/nodeInfo per paired node. Workers,
- * catalogs, completion detection and active tracking are scoped per node. Active nodes poll about
- * every 2 s while idle nodes poll about every 15 s; unpairing stops the loop and drops its data.
+ * Multi-node poller: one independent loop/status/nodeInfo per paired node. Workers, catalogs,
+ * completion detection and active tracking are scoped per node. Active nodes poll about every 2 s
+ * while idle nodes poll about every 15 s; unpairing stops the loop and drops its data. When the app
+ * leaves the foreground while work is still active, polling continues for a bounded grace window
+ * (3 minutes) so quick completions still trigger the Director.
  */
 class MultiNodeSyncController(
     private val scope: CoroutineScope,
@@ -54,6 +55,7 @@ class MultiNodeSyncController(
     private val router: NodeRouter = NodeRouter(),
     private val activePollMs: Long = ACTIVE_POLL_MS,
     private val idlePollMs: Long = IDLE_POLL_MS,
+    private val backgroundGraceMs: Long = BACKGROUND_GRACE_MS,
 ) {
     private val stateLock = Any()
     private val _statuses = MutableStateFlow<Map<String, SyncStatus>>(emptyMap())
@@ -63,6 +65,9 @@ class MultiNodeSyncController(
 
     private val watchedWorkerId = MutableStateFlow<String?>(null)
     private var syncJob: Job? = null
+    private var graceJob: Job? = null
+    @Volatile
+    private var latestPaired: List<PairedNode> = emptyList()
     private val nodeJobs = HashMap<String, Job>()
     private val nodeTargets = HashMap<String, PairedNode>()
     private val identities = HashMap<String, NodeIdentity>()
@@ -70,16 +75,40 @@ class MultiNodeSyncController(
 
     fun start(pairedFlow: Flow<List<PairedNode>>) {
         syncJob?.cancel()
+        cancelGrace()
         syncJob = scope.launch {
+            var lastForeground = foreground.value
             combine(pairedFlow, foreground) { paired, active -> paired to active }
                 .distinctUntilChanged()
-                .collectLatest { (paired, active) -> reconcile(paired, active) }
+                .collect { (paired, active) ->
+                    latestPaired = paired
+                    when {
+                        active -> {
+                            cancelGrace()
+                            reconcile(paired, true)
+                        }
+                        lastForeground && shouldKeepGrace(paired) -> {
+                            // Grace window after the app leaves foreground with active work.
+                            reconcile(paired, true)
+                            if (graceJob?.isActive != true) {
+                                graceJob = scope.launch {
+                                    delay(backgroundGraceMs)
+                                    reconcile(latestPaired, false)
+                                }
+                            }
+                        }
+                        graceJob?.isActive == true -> reconcile(paired, true)
+                        else -> reconcile(paired, false)
+                    }
+                    lastForeground = active
+                }
         }
     }
 
     fun stop() {
         syncJob?.cancel()
         syncJob = null
+        cancelGrace()
         val jobs = synchronized(stateLock) {
             val snapshot = nodeJobs.values.toList()
             nodeJobs.clear()
@@ -155,6 +184,22 @@ class MultiNodeSyncController(
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    private fun cancelGrace() {
+        graceJob?.cancel()
+        graceJob = null
+    }
+
+    private suspend fun shouldKeepGrace(paired: List<PairedNode>): Boolean {
+        if (backgroundGraceMs <= 0L) return false
+        if (workers.snapshot().any { it.status in ACTIVE_WORKER_STATUSES }) return true
+        for (node in paired) {
+            val identity = RemoteNodeCachePolicy.identity(node)
+            val tracked = activityTracker.getTrackedActiveWorkers(identity.nodeId, identity.deviceId)
+            if (!tracked?.workerIds.isNullOrEmpty()) return true
+        }
+        return false
     }
 
     private suspend fun reconcile(pairedList: List<PairedNode>, active: Boolean) {
@@ -382,6 +427,7 @@ class MultiNodeSyncController(
     companion object {
         const val ACTIVE_POLL_MS = 2_000L
         const val IDLE_POLL_MS = 15_000L
+        const val BACKGROUND_GRACE_MS = 180_000L
         private const val MAX_WORKER_PAGES = 25
     }
 }

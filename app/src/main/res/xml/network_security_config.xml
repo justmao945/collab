@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<network-security-config>
+<network-security-config xmlns:tools="http://schemas.android.com/tools">
     <!-- Collab Agent Node traffic is intentionally plaintext HTTP on the trusted LAN. -->
-    <base-config cleartextTrafficPermitted="true" />
+    <base-config
+        cleartextTrafficPermitted="true"
+        tools:ignore="InsecureBaseConfiguration" />
     <!-- Kimi Code stays fixed HTTPS and must never be downgraded to cleartext. -->
     <domain-config cleartextTrafficPermitted="false">
         <domain includeSubdomains="true">api.kimi.com</domain>

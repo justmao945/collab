@@ -3,6 +3,7 @@ package app.collab
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
+import app.collab.session.BackgroundWork
 
 class CollabApplication : Application(), Application.ActivityLifecycleCallbacks {
     lateinit var container: AppContainer
@@ -14,6 +15,7 @@ class CollabApplication : Application(), Application.ActivityLifecycleCallbacks 
         super.onCreate()
         registerActivityLifecycleCallbacks(this)
         container = AppContainer(this)
+        BackgroundWork.ensureScheduled(this)
     }
 
     override fun onActivityResumed(activity: Activity) {

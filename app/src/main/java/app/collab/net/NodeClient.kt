@@ -7,7 +7,10 @@ import app.collab.model.NodeEndpoint
 import app.collab.model.NodeInfo
 import app.collab.model.NodeProvider
 import app.collab.model.ProjectInfo
+import app.collab.model.ProjectSearchRequest
+import app.collab.model.ProjectSearchResult
 import app.collab.model.WorkerCreateRequest
+import app.collab.model.WorkerResult
 import app.collab.model.WorkerSummary
 import java.net.URI
 import kotlinx.serialization.json.Json
@@ -80,6 +83,15 @@ interface NodeGateway {
     ): WorkerPage
 
     suspend fun getWorker(connection: NodeConnection, id: String): WorkerSummary
+
+    /** Terminal result digest from `GET /v1/workers/{id}/result` (404 on older Nodes). */
+    suspend fun getWorkerResult(connection: NodeConnection, id: String): WorkerResult
+
+    /** Bounded read-only project search from `POST /v1/project/search`. */
+    suspend fun searchProject(
+        connection: NodeConnection,
+        request: ProjectSearchRequest,
+    ): ProjectSearchResult
 
     suspend fun createWorker(
         connection: NodeConnection,

@@ -13,6 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -57,6 +58,7 @@ import app.collab.CollabUiState
 import app.collab.CollabViewModel
 import app.collab.R
 import app.collab.UiText
+import app.collab.net.QrPayloadParser
 import app.collab.scanner.QrScannerController
 import kotlinx.coroutines.delay
 
@@ -72,6 +74,9 @@ fun PairScannerScreen(
     var hasPermission by remember { mutableStateOf(hasCameraPermission(context)) }
     var permissionDenied by rememberSaveable { mutableStateOf(false) }
     var autoRequested by rememberSaveable { mutableStateOf(false) }
+    var showPaste by rememberSaveable { mutableStateOf(false) }
+    var pasteText by rememberSaveable { mutableStateOf("") }
+    var pasteInvalid by rememberSaveable { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -135,6 +140,52 @@ fun PairScannerScreen(
                 text = error.asString(),
                 isError = true,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            TextButton(
+                onClick = {
+                    showPaste = !showPaste
+                    pasteInvalid = false
+                },
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("pair_paste_open"),
+            ) {
+                Text(
+                    text = stringResource(
+                        if (showPaste) R.string.pair_paste_close else R.string.pair_paste_open,
+                    ),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        }
+        if (showPaste) {
+            PastePairingPanel(
+                text = pasteText,
+                invalid = pasteInvalid,
+                pairing = state.pairing,
+                onTextChange = {
+                    pasteText = it
+                    pasteInvalid = false
+                },
+                onSubmit = {
+                    val raw = pasteText.trim()
+                    val parseFailed = raw.isEmpty() || runCatching {
+                        QrPayloadParser.parse(raw)
+                    }.isFailure
+                    if (parseFailed) {
+                        pasteInvalid = true
+                    } else {
+                        pasteInvalid = false
+                        viewModel.pairWithQr(raw)
+                    }
+                },
             )
         }
         Box(

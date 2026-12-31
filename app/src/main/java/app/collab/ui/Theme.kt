@@ -200,6 +200,18 @@ private val CollabTypography = Typography(
     ),
 )
 
+/**
+ * Explicit type-scale entries for local overrides so screens use named sizes instead of hardcoded
+ * `fontSize = N.sp` values. Keeps MaterialTheme roles as the default source of text styles.
+ */
+object CollabTypes {
+    val FinePrint = TextStyle(fontSize = 11.5.sp, lineHeight = 16.sp)
+    val NodeMeta = TextStyle(fontSize = 12.5.sp, lineHeight = 19.sp)
+    val ScreenTitle = TextStyle(fontSize = 20.sp, lineHeight = 27.sp)
+    val RowTitle = TextStyle(fontSize = 15.5.sp, lineHeight = 21.sp)
+    val FieldLabel = TextStyle(fontSize = 12.sp, lineHeight = 17.sp)
+}
+
 @Composable
 fun CollabTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),

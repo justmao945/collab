@@ -50,6 +50,17 @@ class NodeRouter(
         }
     }
 
+    /** A validated network change clears every node's LAN cooldown (last-good path is kept). */
+    fun clearLanCooldowns() {
+        synchronized(lock) {
+            for ((key, current) in states) {
+                if (current.lanCooldownUntil != 0L) {
+                    states[key] = current.copy(lanCooldownUntil = 0L)
+                }
+            }
+        }
+    }
+
     fun preferredEndpoint(nodeId: String, endpoints: List<NodeEndpoint>): NodeEndpoint? =
         orderedCandidates(nodeId, endpoints).firstOrNull()
 

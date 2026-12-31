@@ -175,6 +175,7 @@ class ContextRingUiTest {
         assertTrue(viewModel.uiState.value.timeline.isEmpty() && !viewModel.uiState.value.directorActive)
 
         composeRule.onNodeWithTag("composer_input").performTextInput("Measure context usage")
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("composer_action_button").performTouchInput { longClick() }
         waitForTag("context_detail_panel")
         assertTrue("long press keeps draft and does not send", !viewModel.uiState.value.directorActive)

@@ -217,7 +217,6 @@
     <string name="settings_models_summary">%1$d/%2$d 已登录</string>
     <string name="settings_node_paired_summary">已配对 · %1$s</string>
     <string name="settings_node_unpaired_summary">未配对 · 添加节点</string>
-    <string name="settings_footnote">Collab · 本机应用</string>
     <string name="agent_not_signed_in">未登录，此智能体无法运行</string>
     <string name="agent_sign_in">去登录</string>
     <string name="agent_save_failed">保存失败，请点击重试。</string>
@@ -321,4 +320,101 @@
     <string name="wallpaper_image">手机图片</string>
     <string name="wallpaper_picker_unavailable">无法打开图片选择器。</string>
     <string name="wallpaper_import_failed">无法使用这张图片：%1$s</string>
+
+    <!-- Pairing paste fallback -->
+    <string name="pair_paste_open">粘贴配对码</string>
+    <string name="pair_paste_close">收起粘贴框</string>
+    <string name="pair_paste_input_label">配对码</string>
+    <string name="pair_paste_hint">粘贴配对二维码的完整内容</string>
+    <string name="pair_paste_submit">配对</string>
+    <string name="pair_paste_invalid">这不是有效的配对码。请粘贴完整的配对二维码内容。</string>
+
+    <!-- Background completion notifications -->
+    <string name="notif_tasks_channel_name">任务通知</string>
+    <string name="notif_tasks_channel_description">后台子任务完成时提醒</string>
+    <string name="notif_worker_finished_title">%1$s 已完成</string>
+    <string name="notif_worker_finished_text">状态：%1$s</string>
+
+    <!-- About and diagnostics -->
+    <string name="about_title">关于</string>
+    <string name="about_row_summary">Collab %1$s（%2$d）· 本机应用</string>
+    <string name="about_row_summary_unknown">Collab · 本机应用</string>
+    <string name="about_version_label">版本</string>
+    <string name="about_build_label">构建</string>
+    <string name="about_build_debug">调试</string>
+    <string name="about_build_release">正式</string>
+    <string name="about_nodes_title">节点</string>
+    <string name="about_no_nodes">未配对节点</string>
+    <string name="about_node_version">版本 %1$s</string>
+    <string name="about_node_version_unknown">版本未知</string>
+    <string name="about_diagnostics_action">诊断</string>
+    <string name="diag_report_title">诊断报告</string>
+    <string name="diag_share">分享</string>
+    <string name="diag_share_chooser">分享诊断报告</string>
+    <string name="diag_close">关闭</string>
+
+    <!-- Optional app lock -->
+    <string name="applock_setting_title">应用锁</string>
+    <string name="applock_setting_subtitle">打开应用或从后台返回时需要解锁</string>
+    <string name="applock_title">应用已锁定</string>
+    <string name="applock_message">解锁后继续使用。</string>
+    <string name="applock_unlock">解锁</string>
+    <string name="applock_cancel">取消</string>
+    <string name="applock_prompt_title">解锁 Collab</string>
+    <string name="applock_prompt_subtitle">请验证身份以继续</string>
+    <string name="applock_error_unavailable">解锁失败。请先在本机设置屏幕锁定后重试。</string>
+
+    <string name="director_memory_section">记忆</string>
+    <string name="director_memory_hint">与聊天共享的持久事实与偏好；仅保存在本机。</string>
+    <string name="director_memory_global">全局</string>
+    <string name="director_memory_project">项目 %1$s</string>
+    <string name="director_memory_count">%1$d 条</string>
+    <string name="director_memory_empty">暂无记忆。</string>
+    <string name="director_memory_delete_description">删除记忆 %1$s</string>
+    <string name="director_memory_tool_write">保存持久事实、决策或偏好</string>
+    <string name="director_memory_tool_list">列出已保存的记忆</string>
+    <string name="director_memory_tool_forget">删除一条已保存的记忆</string>
+    <string name="schedule_section_title">定时任务</string>
+    <string name="schedule_badge">定时 · %1$s</string>
+    <string name="schedule_kind_interval">每 %1$d 分钟</string>
+    <string name="schedule_kind_daily">每天 %1$s</string>
+    <string name="schedule_next_run">下次：%1$s</string>
+    <string name="schedule_not_scheduled">未安排</string>
+    <string name="schedule_enabled_description">启用定时任务 %1$s</string>
+    <string name="schedule_delete_description">删除定时任务 %1$s</string>
+    <string name="schedule_status_running">运行中</string>
+    <string name="schedule_status_success">成功</string>
+    <string name="schedule_status_error">失败</string>
+    <string name="schedule_status_stopped">已停止</string>
+    <string name="schedule_last_status">上次运行：%1$s</string>
+    <string name="schedule_tool_add">创建定时任务</string>
+    <string name="schedule_tool_list">列出定时任务</string>
+    <string name="schedule_tool_cancel">删除定时任务</string>
+    <string name="approval_dialog_title">确认操作</string>
+    <string name="approval_dialog_task_title">启动子智能体？</string>
+    <string name="approval_dialog_project">项目：%1$s</string>
+    <string name="approval_dialog_tier">档位：%1$s（%2$s）</string>
+    <string name="approval_dialog_executor">执行器：%1$s</string>
+    <string name="approval_dialog_brief">任务说明：%1$s</string>
+    <string name="approval_dialog_schedule_title">创建定时任务？</string>
+    <string name="approval_dialog_schedule_name">名称：%1$s</string>
+    <string name="approval_dialog_schedule_cadence">时间：%1$s</string>
+    <string name="approval_dialog_schedule_prompt">提示词：%1$s</string>
+    <string name="approval_confirm">确认</string>
+    <string name="approval_decline">拒绝</string>
+    <string name="approval_auto_title">自动批准操作</string>
+    <string name="approval_auto_hint">跳过子任务委派和定时任务的确认弹窗。</string>
+    <string name="approval_auto_description">切换自动批准</string>
+    <string name="director_stop_action">停止</string>
+    <string name="director_stop_description">停止当前回复</string>
+    <string name="director_retry_action">重试</string>
+    <string name="director_retry_description">重试这条消息</string>
+    <string name="director_retry_failed">无法重试这条消息。</string>
+    <string name="director_budget_title">每轮 Token 预算</string>
+    <string name="director_budget_current">当前上限：每轮 %1$s 个令牌</string>
+    <string name="director_budget_hint">一轮对话的提示与补全 Token 超过此值时停止（50,000–2,000,000）。</string>
+    <string name="director_budget_invalid">请输入 50,000 到 2,000,000 个令牌。</string>
+    <string name="agent_tool_task_list">列出所有已配对节点的子智能体摘要</string>
+    <string name="agent_tool_project_grep">在节点的项目内搜索文件内容</string>
+    <string name="agent_tool_project_glob">列出节点项目中匹配通配符的文件</string>
 </resources>

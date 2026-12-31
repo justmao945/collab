@@ -9,8 +9,11 @@ import app.collab.model.NodeProvider
 import app.collab.model.PairRequest
 import app.collab.model.PairResponse
 import app.collab.model.ProjectInfo
+import app.collab.model.ProjectSearchRequest
+import app.collab.model.ProjectSearchResult
 import app.collab.model.WorkerAbortRequest
 import app.collab.model.WorkerCreateRequest
+import app.collab.model.WorkerResult
 import app.collab.model.WorkerSteerRequest
 import app.collab.model.WorkerSummary
 import kotlin.coroutines.coroutineContext
@@ -206,6 +209,32 @@ class ChannelNodeClient internal constructor(
             headers = ChannelNodeCodec.authorizedHeaders(connection),
         )
         return ChannelNodeCodec.decode(WorkerSummary.serializer(), ChannelNodeCodec.requireObject(element, "worker"))
+    }
+
+    override suspend fun getWorkerResult(connection: NodeConnection, id: String): WorkerResult {
+        val element = executeJson(
+            connection,
+            "GET",
+            ChannelNodeCodec.buildPath(listOf("v1", "workers", id, "result")),
+            headers = ChannelNodeCodec.authorizedHeaders(connection),
+        )
+        return ChannelNodeCodec.decode(WorkerResult.serializer(), ChannelNodeCodec.requireObject(element, "result"))
+    }
+
+    override suspend fun searchProject(
+        connection: NodeConnection,
+        request: ProjectSearchRequest,
+    ): ProjectSearchResult {
+        val body = json.encodeToString(ProjectSearchRequest.serializer(), request)
+        val element = executeJson(
+            connection,
+            "POST",
+            ChannelNodeCodec.buildPath(listOf("v1", "project", "search")),
+            body = body.toByteArray(Charsets.UTF_8),
+            headers = ChannelNodeCodec.authorizedJsonHeaders(connection),
+        )
+        val obj = element as? JsonObject ?: throw NodeException(0, null, "Invalid project search response.")
+        return NodeJson.decodeFromString(ProjectSearchResult.serializer(), obj.toString())
     }
 
     override suspend fun createWorker(
