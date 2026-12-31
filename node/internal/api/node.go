@@ -24,16 +24,13 @@ const Version = "0.1.0"
 
 // Runtime holds process-level values supplied at startup.
 type Runtime struct {
-	DataDir      string
-	DeviceListen string
-	Streamer     provider.Streamer
+	Streamer provider.Streamer
 }
 
-// Node wires the file-backed Store, native Worker runtime, and latest-only
-// /v1 HTTP API. It has no event hub, WebSocket, control socket, or config write
+// Node wires the file-backed Store, native Worker runtime, and sealed-channel
+// /v1 handler. It has no event hub, WebSocket, control socket, or config write
 // endpoints.
 type Node struct {
-	runtime    Runtime
 	st         *store.Store
 	settings   config.Settings
 	started    time.Time
@@ -44,15 +41,6 @@ type Node struct {
 
 func New(runtime Runtime, st *store.Store, settings config.Settings) *Node {
 	cfg := st.Config()
-	if runtime.DataDir == "" {
-		runtime.DataDir = st.CanonicalDataDir()
-	}
-	if runtime.DeviceListen == "" {
-		runtime.DeviceListen = cfg.Listen
-	}
-	if settings.Name == "" {
-		settings.Name = cfg.NodeName
-	}
 	if settings.Limits.MaxRequestBytes == 0 {
 		settings.Limits = config.DefaultLimits()
 	}
@@ -73,7 +61,7 @@ func New(runtime Runtime, st *store.Store, settings config.Settings) *Node {
 			return key, nil
 		}, nil)
 	}
-	n := &Node{runtime: runtime, st: st, settings: settings, started: time.Now().UTC()}
+	n := &Node{st: st, settings: settings, started: time.Now().UTC()}
 	if path, err := config.ResolveOmpBinary(settings.Omp); err == nil {
 		n.ompRoles = newOmpRoleCache(agent.ExecOmpRoleResolver{Binary: path}, ompRoleCacheTTL, ompRoleResolveTimeout)
 	}

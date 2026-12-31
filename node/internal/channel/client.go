@@ -236,36 +236,27 @@ func (c *Client) readLoop() {
 			if len(data) > MaxTextControlBytes {
 				_ = c.conn.Close(CloseFrameTooLarge, "control frame too large")
 				loopErr = &CloseError{Code: CloseFrameTooLarge, Reason: "control frame too large"}
-				break
-			}
-			if err := ParsePong(data); err != nil {
+			} else if err := ParsePong(data); err != nil {
 				_ = c.conn.Close(CloseBadFrame, "bad control frame")
 				loopErr = &CloseError{Code: CloseBadFrame, Reason: "bad control frame"}
-				break
 			}
 		case MessageBinary:
 			if len(data) > MaxSealedFrameBytes {
 				_ = c.conn.Close(CloseFrameTooLarge, "frame too large")
 				loopErr = &CloseError{Code: CloseFrameTooLarge, Reason: "frame too large"}
-				break
-			}
-			pt, err := c.opener.Open(data)
-			if err != nil {
+			} else if pt, err := c.opener.Open(data); err != nil {
 				code := CloseCryptoFailed
 				if errors.Is(err, ErrFrameTooLarge) {
 					code = CloseFrameTooLarge
 				}
 				_ = c.conn.Close(code, "sealed frame rejected")
 				loopErr = &CloseError{Code: code, Reason: "sealed frame rejected"}
-				break
-			}
-			resp, err := DecodeResponse(pt)
-			if err != nil {
+			} else if resp, err := DecodeResponse(pt); err != nil {
 				_ = c.conn.Close(CloseBadFrame, "bad response frame")
 				loopErr = &CloseError{Code: CloseBadFrame, Reason: "bad response frame"}
-				break
+			} else {
+				c.deliver(resp)
 			}
-			c.deliver(resp)
 		default:
 			_ = c.conn.Close(CloseBadFrame, "unexpected frame")
 			loopErr = &CloseError{Code: CloseBadFrame, Reason: "unexpected frame"}

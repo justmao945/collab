@@ -1,6 +1,7 @@
-// Package agent implements the in-process native Worker runtime. A Supervisor
-// owns one goroutine per active Worker; each Worker runs a single-threaded
-// model/tool loop and persists public state through per-task JSONL files.
+// Package agent implements the native Worker runtime and the omp subprocess
+// Worker runtime. A Supervisor owns one goroutine per active Worker; each
+// Worker runs its executor loop and persists public state through per-task
+// JSONL files.
 package agent
 
 import (
@@ -18,7 +19,7 @@ import (
 // ErrNotRunning means the Worker is not currently accepting steer commands.
 var ErrNotRunning = errors.New("worker is not running")
 
-// Supervisor owns all native Worker runtimes for one node process.
+// Supervisor owns all Worker runtimes for one node process.
 type Supervisor struct {
 	st       *store.Store
 	streamer provider.Streamer

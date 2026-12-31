@@ -42,8 +42,6 @@ type readError struct {
 	Message string
 }
 
-func (e *readError) Error() string { return e.Code + ": " + e.Message }
-
 func readProjectFile(root, forbiddenDataDir, rel string, offset, limit int, maxBytes int64, maxLines int, maxFileBytes int64, maxDirEntries int) (any, *readError) {
 	if offset < 0 || limit < 0 {
 		return nil, &readError{400, "invalid_request", "offset and limit must be non-negative"}

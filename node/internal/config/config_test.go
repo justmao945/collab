@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"collab/node/internal/provider"
 )
 
 func mkdir(t *testing.T, path string) string {
@@ -268,18 +270,26 @@ func TestFixedBuiltins(t *testing.T) {
 		}
 	}
 	models := map[string]ModelDef{}
-	for _, m := range ModelCatalog() {
+	for _, m := range builtinModels {
 		models[m.Alias] = m
 	}
-	if models["deepseek-v4.1-flash"].DefaultEffort != "max" || models["k3.1-pro"].DefaultEffort != "max" ||
-		models["deepseek-v4.1-flash"].ContextWindow != 1_000_000 || models["k3.1-pro"].ContextWindow != 1_048_576 {
-		t.Fatalf("existing model defaults changed: %+v", models)
-	}
-	k32, ok := models["k3.2-flash"]
-	if !ok || k32.Provider != "kimi-code" || k32.ModelID != "k3.2-flash" ||
-		k32.Name != "Kimi K3.2 Flash" || k32.DefaultEffort != "high" || k32.ContextWindow != 1_048_576 ||
-		len(k32.Efforts) != 3 || k32.Efforts[0] != "low" || k32.Efforts[1] != "high" || k32.Efforts[2] != "max" {
-		t.Fatalf("k3.2-flash model = %+v ok=%v", k32, ok)
+	for _, tc := range []struct {
+		alias, providerID, modelID, name string
+		contextWindow                    int
+	}{
+		{"deepseek-v4.1-flash", "opencode-go", "deepseek-v4.1-flash", "DeepSeek V4.1 Flash", 1_000_000},
+		{"k3.1-pro", "kimi-code", "k3.1-pro", "Kimi K3.1 Pro", 1_048_576},
+		{"k3.2-flash", "kimi-code", "k3.2-flash", "Kimi K3.2 Flash", 1_048_576},
+	} {
+		m, ok := models[tc.alias]
+		if !ok || m.Provider != tc.providerID || m.ModelID != tc.modelID || m.Name != tc.name ||
+			len(m.Efforts) != 3 || m.Efforts[0] != "low" || m.Efforts[1] != "high" || m.Efforts[2] != "max" {
+			t.Fatalf("model catalog %q = %+v ok=%v", tc.alias, m, ok)
+		}
+		spec, ok := provider.Lookup(tc.providerID, tc.modelID)
+		if !ok || spec.ContextWindow != tc.contextWindow {
+			t.Fatalf("provider spec %q/%q = %+v ok=%v", tc.providerID, tc.modelID, spec, ok)
+		}
 	}
 }
 

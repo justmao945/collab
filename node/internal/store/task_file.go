@@ -199,13 +199,6 @@ func taskIdemToModel(it taskIdempotency) model.IdempotencyRecord {
 	}
 }
 
-func taskIdemFromModel(rec model.IdempotencyRecord, ts string) taskIdempotency {
-	return taskIdempotency{
-		RequestID: rec.RequestID, Action: rec.Action, RequestHash: rec.RequestHash,
-		StatusCode: rec.StatusCode, Response: string(rec.Response), CreatedAt: ts,
-	}
-}
-
 func writeSnapshotTemp(dir, prefix string, data []byte) (string, error) {
 	tmp, err := tempPath(dir, prefix)
 	if err != nil {

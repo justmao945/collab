@@ -310,7 +310,7 @@ func validateTaskEnvelope(line []byte) (taskEnvelope, error) {
 		return env, errors.New("empty task payload")
 	}
 	sum := sha256.Sum256(env.Payload)
-	if subtleHexEqual(hex.EncodeToString(sum[:]), env.SHA256) == false {
+	if !subtleHexEqual(hex.EncodeToString(sum[:]), env.SHA256) {
 		return env, errors.New("task record checksum mismatch")
 	}
 	return env, nil

@@ -73,47 +73,35 @@ type Settings struct {
 	Limits LimitsConfig
 	Agents *AgentsConfig
 	Omp    *OmpConfig
-	Relay  *RelayConfig
 }
 
 // LimitsConfig is a fixed internal default set. It is not user-editable.
 type LimitsConfig struct {
-	MaxActiveWorkers      int
-	MaxRequestBytes       int64
-	MaxBriefBytes         int64
-	MaxMessageBytes       int64
-	MaxReadBytes          int64
-	MaxReadLines          int
-	MaxReadFileBytes      int64
-	MaxDirectoryEntries   int
-	PairingCodeTTLSeconds int
-	ToolTimeoutSeconds    int
-	AbortGraceSeconds     int
-	MaxDevices            int
+	MaxActiveWorkers    int
+	MaxRequestBytes     int64
+	MaxBriefBytes       int64
+	MaxMessageBytes     int64
+	MaxReadBytes        int64
+	MaxReadLines        int
+	MaxReadFileBytes    int64
+	MaxDirectoryEntries int
+	ToolTimeoutSeconds  int
+	AbortGraceSeconds   int
 }
 
 func DefaultLimits() LimitsConfig {
 	return LimitsConfig{
-		MaxActiveWorkers:      16,
-		MaxRequestBytes:       1 << 20,
-		MaxBriefBytes:         64 << 10,
-		MaxMessageBytes:       16 << 10,
-		MaxReadBytes:          256 << 10,
-		MaxReadLines:          2000,
-		MaxReadFileBytes:      4 << 20,
-		MaxDirectoryEntries:   1000,
-		PairingCodeTTLSeconds: 300,
-		ToolTimeoutSeconds:    120,
-		AbortGraceSeconds:     5,
-		MaxDevices:            DefaultMaxDevices,
+		MaxActiveWorkers:    16,
+		MaxRequestBytes:     1 << 20,
+		MaxBriefBytes:       64 << 10,
+		MaxMessageBytes:     16 << 10,
+		MaxReadBytes:        256 << 10,
+		MaxReadLines:        2000,
+		MaxReadFileBytes:    4 << 20,
+		MaxDirectoryEntries: 1000,
+		ToolTimeoutSeconds:  120,
+		AbortGraceSeconds:   5,
 	}
-}
-
-func (l LimitsConfig) PairingCodeTTL() time.Duration {
-	if l.PairingCodeTTLSeconds > 0 {
-		return time.Duration(l.PairingCodeTTLSeconds) * time.Second
-	}
-	return PairingTTL
 }
 
 func (l LimitsConfig) AbortGrace() time.Duration {
@@ -435,7 +423,7 @@ func tryDefaultWorkspace(dataDir string) (ProjectConfig, bool) {
 	return ProjectConfig{ID: "default", Root: resolved}, true
 }
 
-// ValidateDeviceListen validates the plaintext HTTP listen address.
+// ValidateDeviceListen validates the no-TLS LAN listener address.
 func ValidateDeviceListen(listen string) error {
 	host, portStr, err := net.SplitHostPort(listen)
 	if err != nil {

@@ -32,15 +32,6 @@ type apiEnv struct {
 	deviceID string
 }
 
-func writeAPIConfig(t *testing.T, base, dataDir, project string, keys map[string]string, projects []config.ProjectConfig, listen string) config.NodeConfig {
-	return writeAPIConfigWithOmp(t, base, dataDir, project, keys, projects, listen, nil)
-}
-
-func writeAPIConfigWithOmp(t *testing.T, base, dataDir, project string, keys map[string]string, projects []config.ProjectConfig, listen string, omp *config.OmpConfig) config.NodeConfig {
-	t.Helper()
-	return writeAPIConfigWithCatalog(t, base, dataDir, project, keys, projects, listen, omp, nil)
-}
-
 func writeAPIConfigWithCatalog(t *testing.T, base, dataDir, project string, keys map[string]string, projects []config.ProjectConfig, listen string, omp *config.OmpConfig, agents *config.AgentsConfig) config.NodeConfig {
 	t.Helper()
 	if keys == nil {
@@ -114,7 +105,7 @@ func newAPIEnvWithStreamerAndCatalog(t *testing.T, keys map[string]string, strea
 		t.Fatal(err)
 	}
 	settings := config.Settings{Name: cfg.NodeName, Limits: config.DefaultLimits()}
-	node := New(Runtime{DataDir: dataDir, DeviceListen: cfg.Listen, Streamer: streamer}, st, settings)
+	node := New(Runtime{Streamer: streamer}, st, settings)
 	ts := httptest.NewServer(node)
 	env := &apiEnv{
 		t: t, base: base, dataDir: dataDir, project: project, cfg: cfg, st: st, node: node,

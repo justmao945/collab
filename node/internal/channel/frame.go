@@ -138,9 +138,6 @@ func (o *Opener) Open(frame []byte) ([]byte, error) {
 	return plaintext, nil
 }
 
-// LastSeq reports the highest sequence accepted so far.
-func (o *Opener) LastSeq() uint64 { return o.lastSeq }
-
 // Seq reports the last sequence sealed so far.
 func (s *Sealer) Seq() uint64 {
 	s.mu.Lock()

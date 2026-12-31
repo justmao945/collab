@@ -198,15 +198,6 @@ func Lookup(providerID, modelID string) (Spec, bool) {
 	return Spec{}, false
 }
 
-// Supported returns the allowlisted executable specs.
-func Supported() []Spec {
-	out := make([]Spec, 0, len(specs))
-	for _, s := range specs {
-		out = append(out, cloneSpec(s))
-	}
-	return out
-}
-
 func cloneSpec(s Spec) Spec {
 	s.Efforts = append([]string(nil), s.Efforts...)
 	return s

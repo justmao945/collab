@@ -106,8 +106,8 @@ func (r *WorkerRecord) SyncUsage() {
 	r.Usage = r.UsageState.Snapshot()
 }
 
-// WorkerUsage is the measured usage view exposed in WorkerSummary. Nil pointers
-// mean "unavailable/not reported"; values are never fabricated.
+// WorkerUsage is the internal measured usage snapshot persisted on Worker.
+// Nil pointers mean "unavailable/not reported"; values are never fabricated.
 type WorkerUsage struct {
 	Context    *int     `json:"context"`
 	OutputRate *float64 `json:"outputRate"`

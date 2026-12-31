@@ -96,11 +96,6 @@ func (s *Node) finishIdempotentError(w http.ResponseWriter, ownerID, requestID s
 	writeRawJSON(w, status, body)
 }
 
-func (s *Node) writeWorkerError(w http.ResponseWriter, err error) {
-	status, code, msg := workerErrorInfo(err)
-	writeError(w, status, code, msg)
-}
-
 type createWorkerRequest struct {
 	RequestID string `json:"requestId"`
 	ProjectID string `json:"projectId"`

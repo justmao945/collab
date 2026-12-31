@@ -397,9 +397,6 @@ type cancelBody struct {
 	ch   chan struct{}
 }
 
-func newCancelBody(ctx context.Context) *cancelBody {
-	return &cancelBody{ctx: ctx, ch: make(chan struct{})}
-}
 func (b *cancelBody) Read(p []byte) (int, error) {
 	select {
 	case <-b.ctx.Done():

@@ -177,7 +177,6 @@ func (s *Server) NewSession(saltA []byte) (*ServerSession, Welcome, error) {
 type ServerSession struct {
 	server  *Server
 	connKey []byte
-	host    string
 }
 
 type hostContextKey struct{}

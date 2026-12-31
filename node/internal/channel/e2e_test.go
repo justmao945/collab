@@ -71,7 +71,7 @@ func newE2EEnv(t *testing.T) *e2eEnv {
 		t.Fatal(err)
 	}
 	settings := config.Settings{Name: st.NodeName(), Limits: config.DefaultLimits()}
-	node := api.New(api.Runtime{DataDir: st.CanonicalDataDir(), DeviceListen: st.Listen(), Streamer: fakeprovider.New()}, st, settings)
+	node := api.New(api.Runtime{Streamer: fakeprovider.New()}, st, settings)
 	key, err := st.ChannelKey()
 	if err != nil {
 		t.Fatal(err)

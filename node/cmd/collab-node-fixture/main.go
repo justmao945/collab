@@ -157,7 +157,7 @@ func run(readyFile, listenHost, projectRoot, dataDir, nodeName string) error {
 		return fmt.Errorf("plan worker recovery: %w", err)
 	}
 	settings := config.Settings{Name: st.NodeName(), Limits: config.DefaultLimits(), Agents: cfg.Agents, Omp: cfg.Omp}
-	node = api.New(api.Runtime{DataDir: dataDir, DeviceListen: listenAddr, Streamer: fakeprovider.New()}, st, settings)
+	node = api.New(api.Runtime{Streamer: fakeprovider.New()}, st, settings)
 	if err := node.RecoverWorkers(); err != nil {
 		return fmt.Errorf("recover workers: %w", err)
 	}

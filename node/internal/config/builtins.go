@@ -5,13 +5,11 @@ const AgentRevision = 2
 
 // ModelDef is one fixed allowlisted model catalog entry.
 type ModelDef struct {
-	Alias         string
-	Name          string
-	Provider      string
-	ModelID       string
-	Efforts       []string
-	DefaultEffort string
-	ContextWindow int
+	Alias    string
+	Name     string
+	Provider string
+	ModelID  string
+	Efforts  []string
 }
 
 // AgentDef is one resolved built-in Agent definition for a tier and executor.
@@ -86,19 +84,9 @@ var tierSpecs = []tierSpec{
 }
 
 var builtinModels = []ModelDef{
-	{Alias: "deepseek-v4.1-flash", Name: "DeepSeek V4.1 Flash", Provider: "opencode-go", ModelID: "deepseek-v4.1-flash", Efforts: []string{"low", "high", "max"}, DefaultEffort: "max", ContextWindow: 1_000_000},
-	{Alias: "k3.1-pro", Name: "Kimi K3.1 Pro", Provider: "kimi-code", ModelID: "k3.1-pro", Efforts: []string{"low", "high", "max"}, DefaultEffort: "max", ContextWindow: 1_048_576},
-	{Alias: "k3.2-flash", Name: "Kimi K3.2 Flash", Provider: "kimi-code", ModelID: "k3.2-flash", Efforts: []string{"low", "high", "max"}, DefaultEffort: "high", ContextWindow: 1_048_576},
-}
-
-// ModelCatalog returns a copy of the fixed allowlisted model catalog.
-func ModelCatalog() []ModelDef {
-	out := make([]ModelDef, len(builtinModels))
-	for i, m := range builtinModels {
-		out[i] = m
-		out[i].Efforts = append([]string(nil), m.Efforts...)
-	}
-	return out
+	{Alias: "deepseek-v4.1-flash", Name: "DeepSeek V4.1 Flash", Provider: "opencode-go", ModelID: "deepseek-v4.1-flash", Efforts: []string{"low", "high", "max"}},
+	{Alias: "k3.1-pro", Name: "Kimi K3.1 Pro", Provider: "kimi-code", ModelID: "k3.1-pro", Efforts: []string{"low", "high", "max"}},
+	{Alias: "k3.2-flash", Name: "Kimi K3.2 Flash", Provider: "kimi-code", ModelID: "k3.2-flash", Efforts: []string{"low", "high", "max"}},
 }
 
 // LookupModel resolves one allowlisted model alias.
