@@ -127,8 +127,6 @@ object ProviderCatalog {
 
     fun require(id: String?): ProviderSpec = find(id)
         ?: throw IllegalArgumentException("Unsupported model provider: ${id.orEmpty()}")
-
-    fun normalizeId(id: String?): String = resolve(id).id
 }
 
 /** Fixed Director model catalog; every model belongs to exactly one provider. */
@@ -189,10 +187,6 @@ object ModelCatalog {
                 "Unsupported model: ${providerId.orEmpty()}/${modelId.orEmpty()}",
             )
     }
-
-    fun normalizeProviderId(providerId: String?): String = resolve(providerId, null).providerId
-
-    fun normalizeModelId(providerId: String?, modelId: String?): String = resolve(providerId, modelId).modelId
 
     fun normalizeEffort(model: ModelSpec, effort: String?): String {
         val clean = effort?.trim().orEmpty()

@@ -204,8 +204,6 @@ internal class DirectorNodeResolver(
         }
     }
 
-    fun taskCandidateJson(candidate: NodeTaskCandidate): JsonObject = candidate.toComboJson()
-
     fun candidate(
         node: PairedNode,
         project: ProjectInfo,

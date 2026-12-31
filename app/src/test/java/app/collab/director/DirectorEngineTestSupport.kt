@@ -20,19 +20,13 @@ import app.collab.db.DirectorTriggerDao
 import app.collab.db.DirectorTriggerEntity
 import app.collab.db.PendingPromptDao
 import app.collab.db.PendingPromptEntity
-import app.collab.db.SettingEntity
 import app.collab.db.TimelineDao
 import app.collab.db.TimelineMessageEntity
-import app.collab.model.AgentSettings
-import app.collab.model.DEFAULT_AGENT_PROMPT
 import app.collab.model.ModelCompletion
 import app.collab.model.ModelDelta
-import app.collab.model.ModelMessage
 import app.collab.model.ModelToolCall
-import app.collab.model.PairedNode
 import app.collab.model.TokenUsage
 import app.collab.model.ToolSpec
-import app.collab.model.WorkerSummary
 import app.collab.net.DirectorGateway
 import app.collab.storage.JvmAesGcmCipher
 import app.collab.storage.SecretBox
@@ -47,19 +41,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertTrue
-import org.junit.Test
 
 
 internal suspend fun awaitPromptDone(

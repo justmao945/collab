@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -49,15 +48,12 @@ internal fun contextDetailTextStyle() =
  * provider quota rows when the provider reported any quota.
  */
 @Composable
-@Suppress("UNUSED_PARAMETER")
 internal fun ContextUsagePanel(
     lastPromptTokens: Long?,
-    contextWindowTokens: Long,
     triggerTokens: Long,
     providerName: String,
     modelName: String,
     effort: String,
-    thresholdPercent: Int,
     modifier: Modifier = Modifier,
     providerUsage: ProviderUsage? = null,
     providerQuota: ProviderQuota? = null,

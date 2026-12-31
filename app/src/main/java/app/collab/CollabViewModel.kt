@@ -7,10 +7,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import app.collab.director.DirectorEngine
 import app.collab.model.ChildAgentExecutorId
-import app.collab.model.ChildAgentTier
 import app.collab.net.MultiNodeSyncController
-import app.collab.net.QrPayloadParser
-import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow

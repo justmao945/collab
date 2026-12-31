@@ -10,7 +10,6 @@ import app.collab.model.ACTIVE_WORKER_STATUSES
 import app.collab.model.AgentSettings
 import app.collab.model.ChildAgentExecutorId
 import app.collab.model.ChildAgentExecutorPrefs
-import app.collab.model.ChildAgentTier
 import app.collab.model.NodeAgent
 import app.collab.model.NodeAgentDetail
 import app.collab.model.NodeAgentItem
@@ -18,7 +17,6 @@ import app.collab.model.NodeEndpoint
 import app.collab.model.NodeInfo
 import app.collab.model.NodeProjectItem
 import app.collab.model.PairedNode
-import app.collab.model.ProjectInfo
 import app.collab.model.STATUS_RUNNING
 import app.collab.model.WorkerSummary
 import app.collab.model.shortNodeId

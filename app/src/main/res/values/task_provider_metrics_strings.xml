@@ -6,8 +6,6 @@
     <string name="worker_metric_tokens_in_out">Tokens in / out</string>
     <string name="worker_metric_cache_hit">Cache hit</string>
     <string name="worker_metric_requests">Requests</string>
-    <string name="worker_metric_web_requests">Web requests</string>
-    <string name="worker_metric_cost">Cost</string>
     <string name="provider_usage_title">Usage limits</string>
     <string name="provider_plan_usage_title">Plan quota</string>
     <string name="provider_usage_loading">Loading…</string>

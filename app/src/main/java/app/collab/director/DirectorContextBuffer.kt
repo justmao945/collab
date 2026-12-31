@@ -21,10 +21,6 @@ internal class DirectorContextBuffer(
         )
     }
 
-    suspend fun repairContext() {
-        contextStore.loadRepairedAndPersist()
-    }
-
     suspend fun appendIfAbsent(work: WorkingContext, message: ModelMessage) {
         val localId = message.localId
         if (localId != null && work.messages.any { it.localId == localId }) return

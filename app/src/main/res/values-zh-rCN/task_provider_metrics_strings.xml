@@ -6,8 +6,6 @@
     <string name="worker_metric_tokens_in_out">输入 / 输出 Token</string>
     <string name="worker_metric_cache_hit">缓存命中</string>
     <string name="worker_metric_requests">请求</string>
-    <string name="worker_metric_web_requests">联网请求</string>
-    <string name="worker_metric_cost">花费</string>
     <string name="provider_usage_title">用量限额</string>
     <string name="provider_plan_usage_title">套餐额度</string>
     <string name="provider_usage_loading">读取中…</string>

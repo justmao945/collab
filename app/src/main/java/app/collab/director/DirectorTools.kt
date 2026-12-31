@@ -19,7 +19,6 @@ import app.collab.model.ProviderSchemaException
 import app.collab.model.ProviderTransportException
 import app.collab.model.ToolSpec
 import app.collab.model.WorkerCreateRequest
-import app.collab.model.WorkerSummary
 import app.collab.net.DirectorGateway
 import app.collab.net.NodeException
 import app.collab.net.NodeGateway
@@ -33,15 +32,9 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.encodeToJsonElement
-import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 
 private class MissingApiKeyException(providerName: String) :

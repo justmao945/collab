@@ -5,7 +5,6 @@ import app.collab.db.SettingEntity
 import app.collab.model.AgentSettings
 import app.collab.model.ChildAgentExecutorId
 import app.collab.model.ChildAgentExecutorPrefs
-import app.collab.model.ChildAgentTier
 import app.collab.model.DEFAULT_AGENT_PROMPT
 import app.collab.model.DEFAULT_THRESHOLD_PERCENT
 import app.collab.model.MAX_THRESHOLD_PERCENT

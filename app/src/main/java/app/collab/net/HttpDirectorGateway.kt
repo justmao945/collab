@@ -4,7 +4,6 @@ import app.collab.model.ModelCompletion
 import app.collab.model.ModelDelta
 import app.collab.model.ToolSpec
 import app.collab.provider.ModelCatalog
-import app.collab.provider.ModelSpec
 import app.collab.provider.ProviderCatalog
 import app.collab.provider.ProviderQuotaStore
 import app.collab.provider.ProviderSpec

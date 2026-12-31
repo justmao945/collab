@@ -7,12 +7,10 @@ import app.collab.model.NodeEndpoint
 import app.collab.model.NodeInfo
 import app.collab.model.ProjectInfo
 import app.collab.model.WorkerCreateRequest
-import app.collab.model.WorkerSummary
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest

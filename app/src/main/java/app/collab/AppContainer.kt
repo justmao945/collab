@@ -19,9 +19,7 @@ import app.collab.director.NodeSelectionConfirmationCoordinator
 import app.collab.director.TaskCancelConfirmationCoordinator
 import app.collab.model.AgentSettings
 import app.collab.model.NodeEndpoint
-import app.collab.model.PairedNode
 import app.collab.model.WallpaperIds
-import app.collab.model.WorkerSummary
 import app.collab.net.DirectorGateway
 import app.collab.net.HttpDirectorGateway
 import app.collab.net.ChannelNodeClient
@@ -76,7 +74,6 @@ class AppStores(
  */
 class AppContainer(private val app: Application) {
     private val appJob = SupervisorJob()
-    private val appScope = CoroutineScope(appJob + Dispatchers.Default)
     private val openMutex = Mutex()
     /** Serializes interrupt -> persist -> enqueue so rapid sends cannot reorder prompts. */
     private val promptMutex = Mutex()

@@ -1,6 +1,5 @@
 package app.collab.net
 
-import app.collab.model.ProviderHttpException
 import app.collab.model.ProviderSchemaException
 import app.collab.model.ProviderTransportException
 import app.collab.provider.ProviderCatalog

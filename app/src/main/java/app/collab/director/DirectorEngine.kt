@@ -4,9 +4,7 @@ import app.collab.data.ChatStore
 import app.collab.data.ContextStore
 import app.collab.data.SettingsStore
 import app.collab.model.AgentSettings
-import app.collab.model.ModelCompletion
 import app.collab.model.ModelMessage
-import app.collab.model.ModelToolCall
 import app.collab.model.ProviderSchemaException
 import app.collab.model.WorkerSummary
 import app.collab.net.DirectorGateway
@@ -20,16 +18,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.JsonArray
 /**
  * The single serialized Director. Triggers (user prompts, worker completion events) are queued
  * one at a time. The selected provider runs rounds with strict native tools, repairs incomplete

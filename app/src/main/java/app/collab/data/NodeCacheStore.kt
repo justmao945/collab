@@ -121,10 +121,6 @@ class NodeCacheStore(
     fun observePairedNodes(): Flow<List<PairedNode>> =
         settingsDao.observeAll().map(::pairedListFromSettings)
 
-    /** Single-node compatibility view: first paired node in stable order. */
-    fun observePaired(): Flow<PairedNode?> =
-        observePairedNodes().map { it.firstOrNull() }
-
     fun observeProjects(): Flow<List<ProjectInfo>> = catalog.observeProjects()
 
     fun observeAgents(): Flow<List<NodeAgent>> = catalog.observeAgents()

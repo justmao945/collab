@@ -1,6 +1,5 @@
 package app.collab
 
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
@@ -23,7 +22,6 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.collab.model.AgentSettings
 import app.collab.model.ChildAgentExecutorIds
-import app.collab.model.ChildAgentTier
 import app.collab.model.DEFAULT_AGENT_PROMPT
 import app.collab.model.ProjectInfo
 import app.collab.model.WorkerSummary
@@ -46,8 +44,6 @@ class SettingsRegressionUiTest {
     private lateinit var viewModel: CollabViewModel
     private var scenario: ActivityScenario<MainActivity>? = null
 
-    private val agent = fakeBuiltinAgent(ChildAgentTier.SMALL)
-    private val agentDetail = fakeAgentDetail(agent)
     private val project = ProjectInfo(id = "proj", name = "Collab App", root = "/work", activeWorkers = 1)
     private val worker = WorkerSummary(
         id = "w1",

@@ -24,28 +24,16 @@ import app.collab.db.TodoDao
 import app.collab.db.TodoEntity
 import app.collab.db.TransactionRunner
 import app.collab.model.NodeAgent
-import app.collab.model.NodeConnection
 import app.collab.model.NodeEndpoint
 import app.collab.model.NodeIdentity
-import app.collab.model.NodeInfo
-import app.collab.model.NodeProvider
 import app.collab.data.NodeCatalogStore
 import app.collab.data.trackedActiveKey
 import app.collab.model.PairedNode
-import app.collab.model.toConnection
 import app.collab.model.ProjectInfo
 import app.collab.model.RemoteNodeCachePolicy
-import app.collab.model.WorkerCreateRequest
-import app.collab.model.WorkerSummary
-import app.collab.net.NodeException
-import app.collab.model.NodeAgentDetail
-import app.collab.net.NodeGateway
-import app.collab.net.QrPayload
-import app.collab.net.WorkerPage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
-import kotlinx.serialization.json.JsonObject
 
 object InlineTestRunner : TransactionRunner {
     override suspend fun <T> run(block: suspend () -> T): T = block()
@@ -273,8 +261,6 @@ class FakeNodeDataStore(
         nodes.removeAll { it.nodeId == node.nodeId }
         nodes += node
     }
-
-    fun pairedNodesSnapshot(): List<PairedNode> = nodes.toList()
 
     override suspend fun listPaired(): List<PairedNode> = nodes.toList()
 

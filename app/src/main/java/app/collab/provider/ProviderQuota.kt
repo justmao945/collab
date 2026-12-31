@@ -74,8 +74,6 @@ data class ProviderQuota(val windows: List<ProviderQuotaWindow> = emptyList()) {
          * unknown headers produce an empty quota instead of guessed values.
          */
         fun parse(providerId: String, headers: Map<String, String>): ProviderQuota {
-            @Suppress("UNUSED_VARIABLE")
-            val ignoredProviderId = providerId
             val normalized = HashMap<String, String>()
             for ((rawName, rawValue) in headers) {
                 val name = rawName.trim().lowercase(Locale.ROOT).replace('_', '-')

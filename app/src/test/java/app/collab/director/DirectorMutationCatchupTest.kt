@@ -2,7 +2,6 @@ package app.collab.director
 
 import app.collab.TEST_CHANNEL_KEY
 import app.collab.testLanEndpoint
-import app.collab.FakeDocumentDao
 import app.collab.FakeNodeDataStore
 import app.collab.FakeNodeGateway
 import app.collab.FakePendingPromptDao
@@ -16,7 +15,6 @@ import app.collab.data.SettingsStore
 import app.collab.data.TodoStore
 import app.collab.data.WorkerSummaryStore
 import app.collab.model.ModelToolCall
-import app.collab.model.NodeAgent
 import app.collab.model.PairedNode
 import app.collab.model.ProjectInfo
 import app.collab.model.WorkerSummary
@@ -28,7 +26,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

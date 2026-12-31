@@ -1,6 +1,5 @@
 package app.collab.net
 
-import app.collab.model.ModelCompletion
 import app.collab.model.ModelDelta
 import app.collab.model.ProviderApiException
 import app.collab.model.ProviderHttpException
@@ -9,7 +8,6 @@ import app.collab.model.ProviderTransportException
 import app.collab.model.ToolSpec
 import app.collab.provider.ModelCatalog
 import app.collab.provider.ProviderCatalog
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -18,7 +16,6 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
@@ -30,72 +27,14 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Test
 
-class KimiClientTest {
-    private lateinit var server: MockWebServer
-
-    @Before
-    fun setUp() {
-        server = MockWebServer()
-        server.start()
-    }
-
-    @After
-    fun tearDown() {
-        runCatching { server.shutdown() }
-    }
-
-    private val kimiModel = ModelCatalog.require(ProviderCatalog.KIMI_CODE, "k3.1-pro")
-
-    private fun client(): ChatCompletionsClient = ChatCompletionsClient(
-        provider = ProviderCatalog.default,
-        baseClient = OkHttpClient.Builder().build(),
-        chatUrl = server.url("/coding/v1/chat/completions"),
-        retryBaseDelayMs = 5L,
-        maxTransportAttempts = 3,
-    )
-
-    private fun webAccess(): KimiWebAccess = KimiWebAccess(
-        baseClient = OkHttpClient.Builder().build(),
-        searchUrl = server.url("/coding/v1/search"),
-        fetchUrl = server.url("/coding/v1/fetch"),
-        retryBaseDelayMs = 5L,
-        maxTransportAttempts = 3,
-    )
-
-    private suspend fun chat(
-        client: ChatCompletionsClient,
-        apiKey: String,
-        messages: JsonArray,
-        tools: List<ToolSpec>,
-        reasoningEffort: String,
-        onDelta: (ModelDelta) -> Unit,
-    ): ModelCompletion = client.streamChat(
-        model = kimiModel,
-        apiKey = apiKey,
-        sessionId = "test-session",
-        messages = messages,
-        tools = tools,
-        reasoningEffort = reasoningEffort,
-        onDelta = onDelta,
-    )
-
-    private fun sse(headersAndBody: String): MockResponse =
-        MockResponse()
-            .setHeader("Content-Type", "text/event-stream")
-            .setBody(headersAndBody)
-
-    private fun sseJson(payload: String): MockResponse = sse("data: $payload\n\n")
-
+class KimiClientTest : KimiClientTestBase() {
     @Test
     fun streamChatSendsRequiredKimiContractAndCoalescesDeltas() = runTest {
         server.enqueue(
@@ -492,14 +431,5 @@ class KimiClientTest {
         val failure = runCatching { client().testApiKey(kimiModel, "bad", "test-session") }.exceptionOrNull()
         assertTrue(failure is ProviderHttpException)
         assertEquals(401, (failure as ProviderHttpException).status)
-    }
-
-    private fun buildWireMessages() = kotlinx.serialization.json.buildJsonArray {
-        add(
-            kotlinx.serialization.json.buildJsonObject {
-                put("role", "user")
-                put("content", "hello")
-            },
-        )
     }
 }

@@ -7,8 +7,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
- * Owns the child-agent detail fetch lifecycle and the phone-local per-tier executor preference.
- * Detail data stays in memory only; only the executor preference is persisted via SettingsStore.
+ * Owns the child-agent detail fetch lifecycle and the phone-local selected-executor preference
+ * (one executor for all tiers, with a legacy small-tier fallback when reading). Detail data stays
+ * in memory only; only the executor preference is persisted via SettingsStore.
  */
 internal class ChildAgentsController(
     private val scope: CoroutineScope,

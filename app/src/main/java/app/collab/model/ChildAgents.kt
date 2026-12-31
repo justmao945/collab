@@ -7,8 +7,6 @@ import app.collab.R
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 
 /** Child-agent tier in fixed runtime order: small, good, slow. */
 enum class ChildAgentTier(

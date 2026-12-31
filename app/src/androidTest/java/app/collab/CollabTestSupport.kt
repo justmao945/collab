@@ -1,12 +1,8 @@
 package app.collab
 
-import android.app.Activity
-import androidx.activity.ComponentActivity
-import android.app.Application
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
-import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import app.collab.model.ModelCompletion
 import app.collab.model.ModelDelta
@@ -80,14 +76,6 @@ object CollabTestSupport {
         assertTrue("Timed out waiting for $description", condition())
     }
 
-    fun viewModelOf(activity: ComponentActivity): CollabViewModel {
-        val ref = java.util.concurrent.atomic.AtomicReference<CollabViewModel>()
-        onMain {
-            ref.set(ViewModelProvider(activity)[CollabViewModel::class.java])
-        }
-        return requireNotNull(ref.get())
-    }
-
     fun pairedNode(
         nodeId: String = TEST_NODE_ID,
         nodeName: String = "Test Node",
@@ -121,9 +109,6 @@ object CollabTestSupport {
         }
         SystemClock.sleep(1200)
     }
-
-    fun isNight(activity: Activity): Boolean =
-        (activity.resources.configuration.uiMode and 0x30) == 0x20
 
     fun screenshotPixel(xFraction: Float, yFraction: Float): Int {
         val bitmap = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()

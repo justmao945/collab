@@ -154,7 +154,7 @@ internal fun hasFollowingContent(node: Node): Boolean {
  * Replaces Markwon's CorePlugin instead of layering another plugin beside it. This matters in
  * minified builds: R8 can merge plugin classes, and Markwon 4.6.2's RegistryImpl uses
  * CorePlugin.class.isAssignableFrom(...) while ordering plugins, which can otherwise run the
- * stock CorePlugin after our overrides and restore NBSP code padding/native code backgrounds.
+ * stock CorePlugin after our overrides and restore its own inline-code styling.
  */
 private class MarkdownCorePlugin(private val style: MarkdownStyle) : CorePlugin() {
     override fun configureParser(builder: Parser.Builder) {

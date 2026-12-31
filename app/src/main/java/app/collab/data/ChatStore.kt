@@ -29,8 +29,6 @@ class ChatStore(
 
     fun observeTimeline(): Flow<List<TimelineMessageEntity>> = timelineDao.observeAll()
 
-    fun observeUnconsumedTriggers(): Flow<Int> = triggerDao.observeUnconsumedCount()
-
     suspend fun timeline(): List<TimelineMessageEntity> = timelineDao.observeAll().first()
 
     suspend fun getMessage(id: String): TimelineMessageEntity? = timelineDao.getById(id)
@@ -80,18 +78,6 @@ class ChatStore(
             ),
         )
     }
-
-    suspend fun updateMessageStatus(id: String, status: String, content: String? = null) {
-        val existing = timelineDao.getById(id) ?: return
-        timelineDao.upsert(
-            existing.copy(
-                status = status,
-                content = content ?: existing.content,
-            ),
-        )
-    }
-
-    suspend fun deleteMessage(id: String) = timelineDao.deleteById(id)
 
     /**
      * Upserts one quiet task card using only WorkerSummary fields. The card stores no brief or

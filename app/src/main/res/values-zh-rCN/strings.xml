@@ -26,7 +26,6 @@
     <string name="composer_context_details_description">长按查看上下文构成</string>
     <string name="context_detail_title">上下文构成</string>
     <string name="context_detail_dismiss">关闭上下文构成</string>
-    <string name="context_detail_limits_label">服务商配额</string>
     <string name="context_detail_usage_caption">上下文已用 %1$s / 阈值 %2$s</string>
     <string name="context_detail_quota_requests">请求数</string>
     <string name="context_detail_quota_tokens">Token</string>

@@ -40,8 +40,8 @@ import org.junit.runner.RunWith
 /**
  * Regression coverage for the rendered Markdown spans and pixels, not just span geometry math.
  * It guards against stock CorePlugin code spans/visitors sneaking back in (for example after R8
- * class merging reorders Markwon plugins), and checks that inline code keeps monospace accent
- * styling plus reserved transparent padding while code blocks keep only their 1dp rounded border.
+ * class merging reorders Markwon plugins), and checks that inline code keeps the body typeface,
+ * accent ink and reserved transparent padding while code blocks keep only their 1dp rounded border.
  */
 @RunWith(AndroidJUnit4::class)
 class MarkdownRenderingIntegrationTest {

@@ -8,7 +8,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.collab.db.TimelineMessageEntity
 import app.collab.model.ModelToolCall
 import app.collab.model.NodeConnection
-import app.collab.model.NodeAgent
 import app.collab.model.NodeInfo
 import app.collab.model.NodeProvider
 import app.collab.model.WorkerSummary
@@ -23,10 +22,8 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After

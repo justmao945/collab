@@ -18,7 +18,6 @@ import app.collab.model.ModelToolCall
 import app.collab.model.PairedNode
 import app.collab.model.WorkerCounts
 import app.collab.model.WorkerSummary
-import app.collab.model.WorkerUsage
 import app.collab.net.NodeTransportException
 import app.collab.storage.JvmAesGcmCipher
 import app.collab.storage.SecretBox

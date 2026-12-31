@@ -35,9 +35,9 @@ import app.collab.model.ChildAgentTier
 import app.collab.model.agentsFor
 
 /**
- * Level 2 of child agents: one executor's Small/Good/Slow tiers on one node. A selection strip at
- * the top selects this executor for all tiers; each tier card shows the node's read-only
- * configuration and opens the read-only agent detail when tapped.
+ * Level 2 of child agents: one executor's Small/Good/Slow tiers on one node. An in-use pill or
+ * Use button at the top selects this executor for all tiers; each tier card shows the node's
+ * read-only configuration and opens the read-only agent detail when tapped.
  */
 @Composable
 fun ChildAgentGroupScreen(

@@ -41,8 +41,8 @@ data class NodeAgentTool(
 
 /**
  * Read-only child agent detail from GET /v1/agents/{id}; never persisted as a prompt cache.
- * `contextThresholdPercent` defaults to 50 because the built-in Node runtime compacts at 50% and
- * the currently deployed protocol omits the field; older/absent fields stay truthful at 50%.
+ * `contextThresholdPercent` defaults to 50 because the built-in Node runtime compacts at 50%;
+ * older payloads that omit the field (including omp detail rows) stay truthful at 50%.
  */
 @Serializable
 data class NodeAgentDetail(
@@ -178,11 +178,6 @@ data class AgentSettings(
     val thresholdTokens: Long
         get() = model.contextWindowTokens *
             contextThresholdPercent.coerceIn(MIN_THRESHOLD_PERCENT, MAX_THRESHOLD_PERCENT) / 100
-}
-
-enum class DocumentSaveResult {
-    SAVED,
-    CONFLICT,
 }
 
 const val DEFAULT_THRESHOLD_PERCENT = 50

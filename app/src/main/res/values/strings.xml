@@ -26,7 +26,6 @@
     <string name="composer_context_details_description">Long-press for context breakdown</string>
     <string name="context_detail_title">Context breakdown</string>
     <string name="context_detail_dismiss">Close context breakdown</string>
-    <string name="context_detail_limits_label">Provider quota</string>
     <string name="context_detail_usage_caption">Context %1$s of %2$s to threshold</string>
     <string name="context_detail_quota_requests">Requests</string>
     <string name="context_detail_quota_tokens">Tokens</string>

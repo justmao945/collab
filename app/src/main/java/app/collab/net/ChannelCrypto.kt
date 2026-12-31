@@ -19,12 +19,9 @@ import kotlinx.serialization.json.put
 object ChannelCloseCodes {
     const val BAD_FRAME = 4400
     const val AUTH_FAILED = 4401
-    const val UNKNOWN_NODE = 4404
     const val TOO_LARGE = 4409
     const val CRYPTO_FAILURE = 4410
-    const val TOO_MANY_CONNECTIONS = 4429
     const val NODE_OFFLINE = 4500
-    const val NODE_REPLACED = 4501
 }
 
 class ChannelFrameException(val closeCode: Int, message: String) : Exception(message)
@@ -40,7 +37,6 @@ object ChannelCrypto {
     const val NONCE_BYTES = 12
     const val TAG_BITS = 128
     const val TAG_BYTES = 16
-    const val HEADER_BYTES = 1 + 8 + NONCE_BYTES
     const val MAX_FRAME_BYTES = 8 * 1024 * 1024
     const val MAX_REQUEST_BODY_BYTES = 1024 * 1024
     const val ACCESS_KEY_INFO = "collab/channel-access"

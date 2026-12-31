@@ -110,8 +110,8 @@ private fun ChildAgentDetailContent(detail: NodeAgentDetail) {
 
 @Composable
 private fun BuiltinChildAgentDetailContent(detail: NodeAgentDetail) {
-    // Node currently reports a fixed runtime compaction threshold; the DTO default preserves the
-    // verified 50% behavior against the deployed protocol that does not send the field yet.
+    // Built-in Node tiers report a fixed 50% runtime compaction threshold; the DTO default keeps
+    // older payloads that omit the field truthful at 50%.
     val thresholdPercent = detail.contextThresholdPercent
         .takeIf { it in 1..100 }
         ?: DEFAULT_THRESHOLD_PERCENT

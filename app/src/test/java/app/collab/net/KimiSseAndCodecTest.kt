@@ -7,7 +7,6 @@ import app.collab.model.ModelMessage
 import app.collab.model.ModelToolCall
 import app.collab.provider.ProviderCatalog
 import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject

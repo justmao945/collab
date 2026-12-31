@@ -23,7 +23,7 @@ import app.collab.model.ChildAgentExecutorLabels
 import app.collab.model.shortNodeId
 import app.collab.provider.ProviderCatalog
 
-/** Agents hub: local Chat settings plus the read-only built-in child agent list. */
+/** Agents hub: local Chat settings plus the read-only cross-node child agent catalog. */
 @Composable
 fun AgentsSettingsScreen(
     state: CollabUiState,
