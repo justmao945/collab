@@ -244,7 +244,7 @@ func (a *workerRuntime) runOmp() error {
 	if err != nil {
 		return err
 	}
-	args, err := buildOmpLaunchArgs(cfg, rec, dir, rec.ProfilePrompt)
+	args, err := buildOmpLaunchArgs(rec, dir, rec.ProfilePrompt)
 	if err != nil {
 		return err
 	}

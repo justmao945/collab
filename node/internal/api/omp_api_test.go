@@ -36,11 +36,30 @@ func TestOmpProviderUnavailableCreate(t *testing.T) {
 	if !ompFound {
 		t.Fatalf("providers missing omp: %v", providers.Providers)
 	}
+	status, raw = env.do(http.MethodGet, "/v1/agents", nil, env.token)
+	if status != 200 {
+		t.Fatalf("agents list status=%d body=%s", status, raw)
+	}
+	ar := decodeBody[struct {
+		Agents []map[string]any `json:"agents"`
+	}](t, raw)
+	for _, a := range ar.Agents {
+		want := a["executor"] != "omp"
+		if a["configured"] != want {
+			t.Fatalf("agent %v configured=%v want %v", a["id"], a["configured"], want)
+		}
+	}
 	status, raw = env.do(http.MethodPost, "/v1/workers", map[string]any{
-		"requestId": "omp-missing-bin", "projectId": "demo", "profileId": "omp", "brief": "hello",
+		"requestId": "omp-missing-bin", "projectId": "demo", "profileId": "omp-good", "brief": "hello",
 	}, env.token)
 	if status != 409 || !strings.Contains(string(raw), "provider_not_configured") {
 		t.Fatalf("unavailable omp create = %d %s", status, raw)
+	}
+	status, raw = env.do(http.MethodPost, "/v1/workers", map[string]any{
+		"requestId": "omp-removed-id", "projectId": "demo", "profileId": "omp", "brief": "hello",
+	}, env.token)
+	if status != 404 || !strings.Contains(string(raw), "profile_not_found") {
+		t.Fatalf("removed omp profile = %d %s", status, raw)
 	}
 	status, raw = env.do(http.MethodGet, "/v1/workers", nil, env.token)
 	if status != 200 {
@@ -64,21 +83,26 @@ func writeDummyOmp(t *testing.T) string {
 }
 
 func TestOmpCreateRecordSkipsKeyPrecheck(t *testing.T) {
-	t.Run("configured model and thinking", func(t *testing.T) {
+	t.Run("tier override model and thinking", func(t *testing.T) {
 		ompPath := writeDummyOmp(t)
-		env := newAPIEnvWithOmp(t, map[string]string{}, &config.OmpConfig{
-			Path: ompPath, Model: "kimi-k3", Thinking: "high",
-		})
+		agents := &config.AgentsConfig{
+			Omp: &config.OmpAgentsConfig{
+				Good: config.OmpTierConfig{Model: "tier-model", Thinking: "max"},
+			},
+		}
+		env := newAPIEnvWithOmpAndAgents(t, map[string]string{}, &config.OmpConfig{
+			Path: ompPath, Model: "legacy-k3", Thinking: "low",
+		}, agents)
 		status, raw := env.do(http.MethodPost, "/v1/workers", map[string]any{
-			"requestId": "omp-create-1", "projectId": "demo", "profileId": "omp", "brief": "omp brief",
+			"requestId": "omp-create-1", "projectId": "demo", "profileId": "omp-good", "brief": "omp brief",
 		}, env.token)
 		if status != 201 {
 			t.Fatalf("omp create = %d %s", status, raw)
 		}
 		summary := assertSummaryBoundary(t, raw)
-		if summary["profileId"] != "omp" || summary["profileName"] != "omp Worker" ||
-			summary["profileRevision"] != float64(1) || summary["modelAlias"] != "omp" ||
-			summary["modelName"] != "kimi-k3" || summary["effort"] != "high" ||
+		if summary["profileId"] != "omp-good" || summary["profileName"] != "omp Good" ||
+			summary["profileRevision"] != float64(2) || summary["modelAlias"] != "omp" ||
+			summary["modelName"] != "tier-model" || summary["effort"] != "max" ||
 			summary["status"] != "queued" {
 			t.Fatalf("omp summary = %v", summary)
 		}
@@ -87,19 +111,64 @@ func TestOmpCreateRecordSkipsKeyPrecheck(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if rec.Executor != "omp" || rec.Provider != "omp" || rec.ModelID != "kimi-k3" ||
-			rec.ContextWindow != 0 || rec.ModelAlias != "omp" || rec.ModelName != "kimi-k3" || rec.Effort != "high" {
+		goodDef, _ := config.FindAgent(config.ResolveAgents(agents, nil), "omp-good")
+		if rec.Executor != "omp" || rec.Provider != "omp" || rec.ModelID != "tier-model" ||
+			rec.ContextWindow != 0 || rec.ModelAlias != "omp" || rec.ModelName != "tier-model" || rec.Effort != "max" ||
+			rec.ProfilePrompt != goodDef.Prompt {
 			t.Fatalf("omp record = %+v", rec)
 		}
 		if rec.SessionID != strings.ToLower(rec.SessionID) || len(rec.SessionID) != 36 {
 			t.Fatalf("omp session id = %q", rec.SessionID)
 		}
 	})
+	t.Run("tier thinking with legacy model fallback", func(t *testing.T) {
+		ompPath := writeDummyOmp(t)
+		agents := &config.AgentsConfig{
+			Omp: &config.OmpAgentsConfig{Small: config.OmpTierConfig{Thinking: "xhigh"}},
+		}
+		env := newAPIEnvWithOmpAndAgents(t, map[string]string{}, &config.OmpConfig{
+			Path: ompPath, Model: "legacy-k3", Thinking: "low",
+		}, agents)
+		status, raw := env.do(http.MethodPost, "/v1/workers", map[string]any{
+			"requestId": "omp-create-mixed", "projectId": "demo", "profileId": "omp-small", "brief": "mixed",
+		}, env.token)
+		if status != 201 {
+			t.Fatalf("omp mixed create = %d %s", status, raw)
+		}
+		summary := assertSummaryBoundary(t, raw)
+		if summary["profileId"] != "omp-small" || summary["profileName"] != "omp Small" ||
+			summary["modelName"] != "legacy-k3" || summary["effort"] != "xhigh" {
+			t.Fatalf("omp mixed summary = %v", summary)
+		}
+	})
+	t.Run("legacy global fallback", func(t *testing.T) {
+		ompPath := writeDummyOmp(t)
+		env := newAPIEnvWithOmp(t, map[string]string{}, &config.OmpConfig{
+			Path: ompPath, Model: "kimi-k3", Thinking: "high",
+		})
+		status, raw := env.do(http.MethodPost, "/v1/workers", map[string]any{
+			"requestId": "omp-create-legacy", "projectId": "demo", "profileId": "omp-slow", "brief": "legacy",
+		}, env.token)
+		if status != 201 {
+			t.Fatalf("omp legacy create = %d %s", status, raw)
+		}
+		summary := assertSummaryBoundary(t, raw)
+		if summary["profileName"] != "omp Slow" || summary["modelName"] != "kimi-k3" || summary["effort"] != "high" {
+			t.Fatalf("omp legacy summary = %v", summary)
+		}
+		rec, err := env.st.GetWorker(summary["id"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec.ModelID != "kimi-k3" || rec.Effort != "high" {
+			t.Fatalf("omp legacy record = %+v", rec)
+		}
+	})
 	t.Run("defaults", func(t *testing.T) {
 		ompPath := writeDummyOmp(t)
 		env := newAPIEnvWithOmp(t, map[string]string{}, &config.OmpConfig{Path: ompPath})
 		status, raw := env.do(http.MethodPost, "/v1/workers", map[string]any{
-			"requestId": "omp-create-2", "projectId": "demo", "profileId": "omp", "brief": "omp default brief",
+			"requestId": "omp-create-2", "projectId": "demo", "profileId": "omp-small", "brief": "omp default brief",
 		}, env.token)
 		if status != 201 {
 			t.Fatalf("omp default create = %d %s", status, raw)
@@ -112,7 +181,7 @@ func TestOmpCreateRecordSkipsKeyPrecheck(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if rec.Executor != "omp" || rec.Provider != "omp" || rec.ModelID != "" || rec.ContextWindow != 0 {
+		if rec.Executor != "omp" || rec.Provider != "omp" || rec.ModelID != "" || rec.ContextWindow != 0 || rec.Effort != "" {
 			t.Fatalf("omp default record = %+v", rec)
 		}
 	})
@@ -128,12 +197,12 @@ func TestOmpConcurrencyCap(t *testing.T) {
 	for i := range config.MaxConcurrentOmpWorkers {
 		rec := model.WorkerRecord{
 			Worker: model.Worker{
-				ID: fmt.Sprintf("seed-omp-%d", i), ProjectID: project.ID, ProfileID: "omp", ProfileRevision: 1,
+				ID: fmt.Sprintf("seed-omp-%d", i), ProjectID: project.ID, ProfileID: "omp-good", ProfileRevision: 2,
 				Name: "seed omp", ModelAlias: "omp", ModelName: "omp default", Brief: "seed brief",
 				Status: "queued", CreatedAt: now, UpdatedAt: now,
 				ChangedPaths: []string{}, TestEvidence: []string{},
 			},
-			ProjectName: project.Name(), ProjectRoot: project.Root, ProfileName: "omp Worker",
+			ProjectName: project.Name(), ProjectRoot: project.Root, ProfileName: "omp Good",
 			ProfilePrompt: "omp prompt", SessionID: idgen.UUID(),
 			Executor: "omp", Provider: "omp",
 		}
@@ -142,7 +211,7 @@ func TestOmpConcurrencyCap(t *testing.T) {
 		}
 	}
 	status, raw := env.do(http.MethodPost, "/v1/workers", map[string]any{
-		"requestId": "omp-cap-over", "projectId": "demo", "profileId": "omp", "brief": "one too many",
+		"requestId": "omp-cap-over", "projectId": "demo", "profileId": "omp-slow", "brief": "one too many",
 	}, env.token)
 	if status != 409 || !strings.Contains(string(raw), "worker_limit_reached") {
 		t.Fatalf("omp cap create = %d %s", status, raw)

@@ -81,12 +81,12 @@ func testWorkerRecord(id, status, brief string) model.WorkerRecord {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	return model.WorkerRecord{
 		Worker: model.Worker{
-			ID: id, ProjectID: "proj", ProfileID: "task", ProfileRevision: 1,
+			ID: id, ProjectID: "proj", ProfileID: "good", ProfileRevision: 2,
 			Name: id, ModelAlias: "deepseek-v4.1-flash", ModelName: "DeepSeek V4.1 Flash",
-			Effort: "max", Brief: brief, Status: status, CreatedAt: now, UpdatedAt: now,
+			Effort: "high", Brief: brief, Status: status, CreatedAt: now, UpdatedAt: now,
 			ChangedPaths: []string{}, TestEvidence: []string{},
 		},
-		ProjectName: "project", ProfileName: "General Worker", ProfilePrompt: "Be exact.",
+		ProjectName: "project", ProfileName: "Good Worker", ProfilePrompt: "Be exact.",
 		SessionID: "session-" + id, Provider: "opencode-go", ModelID: "deepseek-v4.1-flash",
 	}
 }

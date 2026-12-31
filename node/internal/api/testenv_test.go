@@ -38,6 +38,11 @@ func writeAPIConfig(t *testing.T, base, dataDir, project string, keys map[string
 
 func writeAPIConfigWithOmp(t *testing.T, base, dataDir, project string, keys map[string]string, projects []config.ProjectConfig, listen string, omp *config.OmpConfig) config.NodeConfig {
 	t.Helper()
+	return writeAPIConfigWithCatalog(t, base, dataDir, project, keys, projects, listen, omp, nil)
+}
+
+func writeAPIConfigWithCatalog(t *testing.T, base, dataDir, project string, keys map[string]string, projects []config.ProjectConfig, listen string, omp *config.OmpConfig, agents *config.AgentsConfig) config.NodeConfig {
+	t.Helper()
 	if keys == nil {
 		keys = map[string]string{"opencode-go": "fake-opencode-secret-key", "kimi-code": "fake-kimi-secret-key"}
 	}
@@ -50,7 +55,7 @@ func writeAPIConfigWithOmp(t *testing.T, base, dataDir, project string, keys map
 	}
 	cfg := config.NodeConfig{
 		Version: config.NodeConfigVersion, NodeID: idgen.UUID(), NodeName: "test node",
-		Listen: listen, Projects: projects, ProviderKeys: keys, Omp: omp,
+		Listen: listen, Projects: projects, ProviderKeys: keys, Agents: agents, Omp: omp,
 	}
 	if err := config.ValidateNodeConfig(&cfg, dataDir); err != nil {
 		t.Fatalf("validate test config: %v", err)
@@ -78,7 +83,19 @@ func newAPIEnvWithOmp(t *testing.T, keys map[string]string, omp *config.OmpConfi
 	return newAPIEnvWithStreamerAndOmp(t, keys, fakeprovider.New(), omp)
 }
 
+func newAPIEnvWithAgents(t *testing.T, keys map[string]string, agents *config.AgentsConfig) *apiEnv {
+	return newAPIEnvWithStreamerAndCatalog(t, keys, fakeprovider.New(), nil, agents)
+}
+
+func newAPIEnvWithOmpAndAgents(t *testing.T, keys map[string]string, omp *config.OmpConfig, agents *config.AgentsConfig) *apiEnv {
+	return newAPIEnvWithStreamerAndCatalog(t, keys, fakeprovider.New(), omp, agents)
+}
+
 func newAPIEnvWithStreamerAndOmp(t *testing.T, keys map[string]string, streamer provider.Streamer, omp *config.OmpConfig) *apiEnv {
+	return newAPIEnvWithStreamerAndCatalog(t, keys, streamer, omp, nil)
+}
+
+func newAPIEnvWithStreamerAndCatalog(t *testing.T, keys map[string]string, streamer provider.Streamer, omp *config.OmpConfig, agents *config.AgentsConfig) *apiEnv {
 	t.Helper()
 	base := t.TempDir()
 	dataDir := filepath.Join(base, "data")
@@ -91,7 +108,7 @@ func newAPIEnvWithStreamerAndOmp(t *testing.T, keys map[string]string, streamer 
 	if err := os.WriteFile(filepath.Join(project, "src", "main.go"), []byte("package main\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := writeAPIConfigWithOmp(t, base, dataDir, project, keys, []config.ProjectConfig{{ID: "demo", Root: project}}, "127.0.0.1:7443", omp)
+	cfg := writeAPIConfigWithCatalog(t, base, dataDir, project, keys, []config.ProjectConfig{{ID: "demo", Root: project}}, "127.0.0.1:7443", omp, agents)
 	st, err := store.Open(dataDir)
 	if err != nil {
 		t.Fatal(err)

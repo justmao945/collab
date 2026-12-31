@@ -28,21 +28,41 @@ type agentInfo struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
+	Tier        string `json:"tier"`
+	Executor    string `json:"executor"`
 	Provider    string `json:"provider"`
 	ModelAlias  string `json:"modelAlias"`
 	ModelName   string `json:"modelName"`
 	ModelID     string `json:"modelId"`
 	Effort      string `json:"effort"`
+	Role        string `json:"role"`
 	Revision    int    `json:"revision"`
+	Configured  bool   `json:"configured"`
+}
+
+func (s *Node) agentConfigured(agent config.AgentDef, providers map[string]bool, ompAvailable bool) bool {
+	if agent.Executor == "omp" {
+		return ompAvailable
+	}
+	return providers[agent.Provider]
+}
+
+func (s *Node) agentCatalogStatus() (map[string]bool, bool) {
+	providers := s.st.ProviderConfigured()
+	_, ompErr := config.ResolveOmpBinary(s.settings.Omp)
+	return providers, ompErr == nil
 }
 
 func (s *Node) handleListAgents(w http.ResponseWriter, r *http.Request) {
-	out := make([]agentInfo, 0)
-	for _, a := range config.BuiltinAgents() {
+	providers, ompAvailable := s.agentCatalogStatus()
+	agents := s.resolvedAgents()
+	out := make([]agentInfo, 0, len(agents))
+	for _, a := range agents {
 		out = append(out, agentInfo{
-			ID: a.ID, Name: a.Name, Description: a.IntendedUse, Provider: a.Provider,
-			ModelAlias: a.ModelAlias, ModelName: a.ModelName, ModelID: a.ModelID,
-			Effort: a.Effort, Revision: a.Revision,
+			ID: a.ID, Name: a.Name, Description: a.IntendedUse, Tier: a.Tier, Executor: a.Executor,
+			Provider: a.Provider, ModelAlias: a.ModelAlias, ModelName: a.ModelName, ModelID: a.ModelID,
+			Effort: a.Effort, Role: a.Role, Revision: a.Revision,
+			Configured: s.agentConfigured(a, providers, ompAvailable),
 		})
 	}
 	writeJSON(w, 200, map[string]any{"agents": out})
@@ -57,12 +77,16 @@ type agentDetail struct {
 	ID                      string          `json:"id"`
 	Name                    string          `json:"name"`
 	Description             string          `json:"description"`
+	Tier                    string          `json:"tier"`
+	Executor                string          `json:"executor"`
 	Provider                string          `json:"provider"`
 	ModelAlias              string          `json:"modelAlias"`
 	ModelName               string          `json:"modelName"`
 	ModelID                 string          `json:"modelId"`
 	Effort                  string          `json:"effort"`
+	Role                    string          `json:"role"`
 	Revision                int             `json:"revision"`
+	Configured              bool            `json:"configured"`
 	ContextWindow           int             `json:"contextWindow,omitempty"`
 	ContextThresholdPercent int             `json:"contextThresholdPercent,omitempty"`
 	Prompt                  string          `json:"prompt"`
@@ -70,14 +94,17 @@ type agentDetail struct {
 }
 
 func (s *Node) handleGetAgent(w http.ResponseWriter, r *http.Request, id string) {
-	agent, ok := config.LookupAgent(id)
+	agent, ok := config.FindAgent(s.resolvedAgents(), id)
 	if !ok {
 		writeError(w, 404, "agent_not_found", "agent not found")
 		return
 	}
+	providers, ompAvailable := s.agentCatalogStatus()
 	var contextWindow, threshold int
 	toolInfos := []agentToolInfo{}
-	if agent.Provider != "omp" {
+	if agent.Executor == "omp" {
+		contextWindow = agent.ContextWindow
+	} else {
 		spec, ok := provider.Lookup(agent.Provider, agent.ModelID)
 		if !ok {
 			writeError(w, 500, "internal_error", "built-in agent model is not supported")
@@ -94,11 +121,13 @@ func (s *Node) handleGetAgent(w http.ResponseWriter, r *http.Request, id string)
 		threshold = config.ContextCompactionPercent
 	}
 	writeJSON(w, 200, agentDetail{
-		ID: agent.ID, Name: agent.Name, Description: agent.IntendedUse, Provider: agent.Provider,
+		ID: agent.ID, Name: agent.Name, Description: agent.IntendedUse, Tier: agent.Tier,
+		Executor: agent.Executor, Provider: agent.Provider,
 		ModelAlias: agent.ModelAlias, ModelName: agent.ModelName, ModelID: agent.ModelID,
-		Effort: agent.Effort, Revision: agent.Revision, ContextWindow: contextWindow,
-		ContextThresholdPercent: threshold,
-		Prompt:                  agent.Prompt, Tools: toolInfos,
+		Effort: agent.Effort, Role: agent.Role, Revision: agent.Revision,
+		Configured:    s.agentConfigured(agent, providers, ompAvailable),
+		ContextWindow: contextWindow, ContextThresholdPercent: threshold,
+		Prompt: agent.Prompt, Tools: toolInfos,
 	})
 }
 

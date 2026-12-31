@@ -215,12 +215,12 @@ func (s *Node) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "internal_error", "failed to load project")
 		return
 	}
-	profileDef, ok := config.LookupAgent(req.ProfileID)
+	profileDef, ok := config.FindAgent(s.resolvedAgents(), req.ProfileID)
 	if !ok {
 		writeError(w, 404, "profile_not_found", "profile not found")
 		return
 	}
-	isOmp := profileDef.Provider == "omp"
+	isOmp := profileDef.Executor == "omp"
 	var spec provider.Spec
 	if isOmp {
 		if _, err := config.ResolveOmpBinary(s.settings.Omp); err != nil {
@@ -263,20 +263,15 @@ func (s *Node) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	modelAlias, modelName, effort, contextWindow := profileDef.ModelAlias, profileDef.ModelName, profileDef.Effort, spec.ContextWindow
+	modelAlias, modelName, effort := profileDef.ModelAlias, profileDef.ModelName, profileDef.Effort
 	providerID, modelID := profileDef.Provider, profileDef.ModelID
 	executor := ""
+	contextWindow := 0
 	if isOmp {
 		executor = "omp"
 		providerID = "omp"
-		modelID = config.OmpModel(s.settings.Omp)
-		modelAlias = "omp"
-		modelName = modelID
-		if modelName == "" {
-			modelName = "omp default"
-		}
-		effort = config.OmpThinking(s.settings.Omp)
-		contextWindow = 0
+	} else {
+		contextWindow = spec.ContextWindow
 	}
 	rec := model.WorkerRecord{
 		Worker: model.Worker{
@@ -297,14 +292,15 @@ func (s *Node) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 			ChangedPaths:    []string{},
 			TestEvidence:    []string{},
 		},
-		ProjectName:   project.Name(),
-		ProjectRoot:   project.Root,
-		ProfileName:   profileDef.Name,
-		ProfilePrompt: profileDef.Prompt,
-		SessionID:     idgen.UUID(),
-		Executor:      executor,
-		Provider:      providerID,
-		ModelID:       modelID,
+		ProjectName:      project.Name(),
+		ProjectRoot:      project.Root,
+		ProfileName:      profileDef.Name,
+		ProfilePrompt:    profileDef.Prompt,
+		SessionID:        idgen.UUID(),
+		Executor:         executor,
+		Provider:         providerID,
+		ModelID:          modelID,
+		OmpResolvedModel: profileDef.ModelResolved,
 	}
 	response, err := json.Marshal(rec.Summary(time.Now().UTC()))
 	if err != nil {

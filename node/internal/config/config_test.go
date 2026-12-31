@@ -210,43 +210,74 @@ func TestDeriveLANEndpoint(t *testing.T) {
 }
 
 func TestFixedBuiltins(t *testing.T) {
-	ag := BuiltinAgents()
-	if len(ag) != 3 {
+	ag := ResolveAgents(nil, nil)
+	if len(ag) != 6 {
 		t.Fatalf("agents = %+v", ag)
 	}
-	task, taskKimi, omp := ag[0], ag[1], ag[2]
-	if task.ID != "task" || task.Name != "General Worker" || task.Provider != "opencode-go" ||
-		task.ModelAlias != "deepseek-v4.1-flash" || task.ModelName != "DeepSeek V4.1 Flash" ||
-		task.Effort != "max" || task.Prompt == "" {
-		t.Fatalf("task agent = %+v", task)
+	wantOrder := []string{"small", "omp-small", "good", "omp-good", "slow", "omp-slow"}
+	for i, id := range wantOrder {
+		if ag[i].ID != id || ag[i].Revision != AgentRevision {
+			t.Fatalf("agent[%d] = %+v, want id %s", i, ag[i], id)
+		}
 	}
-	if taskKimi.ID != "task-kimi" || taskKimi.Name != "General Worker (Kimi K3.2 Flash)" ||
-		taskKimi.Provider != "kimi-code" || taskKimi.ModelAlias != "k3.2-flash" ||
-		taskKimi.ModelName != "Kimi K3.2 Flash" || taskKimi.ModelID != "k3.2-flash" ||
-		taskKimi.Effort != "high" || taskKimi.Prompt != task.Prompt ||
-		taskKimi.IntendedUse != task.IntendedUse {
-		t.Fatalf("task-kimi agent = %+v", taskKimi)
+	small, ompSmall, good, ompGood, slow, ompSlow := ag[0], ag[1], ag[2], ag[3], ag[4], ag[5]
+	if small.ID != "small" || small.Name != "Small Worker" || small.Tier != "small" || small.Executor != "builtin" ||
+		small.Provider != "opencode-go" || small.ModelAlias != "deepseek-v4.1-flash" ||
+		small.ModelName != "DeepSeek V4.1 Flash" || small.ModelID != "deepseek-v4.1-flash" ||
+		small.Effort != "low" || small.Role != "" || small.Prompt != smallPrompt ||
+		small.IntendedUse != "Quick mechanical tasks: renames, small fixes, boilerplate, and bounded lookups" {
+		t.Fatalf("small agent = %+v", small)
 	}
-	if omp.ID != "omp" || omp.Name != "omp Worker" || omp.Provider != "omp" ||
-		omp.ModelAlias != "omp" || omp.ModelName != "omp default" || omp.Prompt == "" {
-		t.Fatalf("omp agent = %+v", omp)
+	if good.Name != "Good Worker" || good.Tier != "good" || good.Executor != "builtin" ||
+		good.Provider != "opencode-go" || good.ModelAlias != "deepseek-v4.1-flash" ||
+		good.ModelName != "DeepSeek V4.1 Flash" || good.ModelID != "deepseek-v4.1-flash" ||
+		good.Effort != "high" || good.Role != "" || good.Prompt != goodPrompt ||
+		good.IntendedUse != "General coding: implementation, debugging, refactoring, tests, and docs" {
+		t.Fatalf("good agent = %+v", good)
 	}
-	if _, ok := LookupAgent("designer"); ok {
-		t.Fatal("removed designer agent still has an alias")
+	if slow.Name != "Slow Worker" || slow.Tier != "slow" || slow.Executor != "builtin" ||
+		slow.Provider != "kimi-code" || slow.ModelAlias != "k3.1-pro" ||
+		slow.ModelName != "Kimi K3.1 Pro" || slow.ModelID != "k3.1-pro" ||
+		slow.Effort != "max" || slow.Role != "" || slow.Prompt != slowPrompt ||
+		slow.IntendedUse != "Deep reasoning: architecture, tricky debugging, and cross-module analysis" {
+		t.Fatalf("slow agent = %+v", slow)
 	}
-	if _, ok := LookupAgent("missing"); ok {
-		t.Fatal("unknown agent lookup unexpectedly succeeded")
+	ompSuffix := "; run by omp with the desktop omp configuration, tools, skills, and MCP"
+	for _, tc := range []struct {
+		agent AgentDef
+		id    string
+		name  string
+		role  string
+		desc  string
+		prom  string
+	}{
+		{ompSmall, "omp-small", "omp Small", "smol", "Quick mechanical tasks: renames, small fixes, boilerplate, and bounded lookups" + ompSuffix, smallPrompt},
+		{ompGood, "omp-good", "omp Good", "task", "General coding: implementation, debugging, refactoring, tests, and docs" + ompSuffix, goodPrompt},
+		{ompSlow, "omp-slow", "omp Slow", "slow", "Deep reasoning: architecture, tricky debugging, and cross-module analysis" + ompSuffix, slowPrompt},
+	} {
+		a := tc.agent
+		if a.ID != tc.id || a.Name != tc.name || a.Role != tc.role || a.Executor != "omp" ||
+			a.Provider != "omp" || a.ModelAlias != "omp" || a.ModelName != "omp default" ||
+			a.ModelID != "" || a.Effort != "" || a.IntendedUse != tc.desc || a.Prompt != tc.prom {
+			t.Fatalf("omp agent = %+v", a)
+		}
+	}
+	for _, removed := range []string{"designer", "task", "task-kimi", "omp", "missing"} {
+		if _, ok := FindAgent(ag, removed); ok {
+			t.Fatalf("removed/unknown agent %q unexpectedly resolved", removed)
+		}
 	}
 	models := map[string]ModelDef{}
-	for _, m := range BuiltinModels() {
+	for _, m := range ModelCatalog() {
 		models[m.Alias] = m
 	}
-	if models["deepseek-v4.1-flash"].DefaultEffort != "max" || models["k3.1-pro"].DefaultEffort != "max" {
+	if models["deepseek-v4.1-flash"].DefaultEffort != "max" || models["k3.1-pro"].DefaultEffort != "max" ||
+		models["deepseek-v4.1-flash"].ContextWindow != 1_000_000 || models["k3.1-pro"].ContextWindow != 1_048_576 {
 		t.Fatalf("existing model defaults changed: %+v", models)
 	}
 	k32, ok := models["k3.2-flash"]
 	if !ok || k32.Provider != "kimi-code" || k32.ModelID != "k3.2-flash" ||
-		k32.Name != "Kimi K3.2 Flash" || k32.DefaultEffort != "high" ||
+		k32.Name != "Kimi K3.2 Flash" || k32.DefaultEffort != "high" || k32.ContextWindow != 1_048_576 ||
 		len(k32.Efforts) != 3 || k32.Efforts[0] != "low" || k32.Efforts[1] != "high" || k32.Efforts[2] != "max" {
 		t.Fatalf("k3.2-flash model = %+v ok=%v", k32, ok)
 	}

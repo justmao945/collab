@@ -146,7 +146,7 @@ func ompSessionDir(dataDir string) (string, error) {
 	return dir, nil
 }
 
-func buildOmpLaunchArgs(cfg *config.OmpConfig, rec model.WorkerRecord, sessionDir, prompt string) ([]string, error) {
+func buildOmpLaunchArgs(rec model.WorkerRecord, sessionDir, prompt string) ([]string, error) {
 	root := strings.TrimSpace(rec.ProjectRoot)
 	if root == "" {
 		return nil, errors.New("omp worker has no frozen project root")
@@ -163,9 +163,7 @@ func buildOmpLaunchArgs(cfg *config.OmpConfig, rec model.WorkerRecord, sessionDi
 		return nil, errors.New("omp worker has no session id")
 	}
 	if strings.TrimSpace(prompt) == "" {
-		if def, ok := config.LookupAgent("omp"); ok {
-			prompt = def.Prompt
-		}
+		prompt = config.PromptForProfileID(rec.ProfileID)
 	}
 	args := []string{
 		"--mode", "rpc", "--no-ui",
@@ -173,10 +171,12 @@ func buildOmpLaunchArgs(cfg *config.OmpConfig, rec model.WorkerRecord, sessionDi
 		"--session-id", sessionID,
 		"--session-dir", sessionDir,
 	}
-	if modelID := config.OmpModel(cfg); modelID != "" {
+	if modelID := strings.TrimSpace(rec.ModelID); modelID != "" && !rec.OmpResolvedModel {
 		args = append(args, "--model", modelID)
+	} else if role := config.OmpRoleForProfileID(rec.ProfileID); role != "" {
+		args = append(args, "--model", "@"+role)
 	}
-	if thinking := config.OmpThinking(cfg); thinking != "" {
+	if thinking := strings.TrimSpace(rec.Effort); thinking != "" {
 		args = append(args, "--thinking", thinking)
 	}
 	args = append(args, "--append-system-prompt", prompt)

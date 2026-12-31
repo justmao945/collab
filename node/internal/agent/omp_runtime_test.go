@@ -117,23 +117,25 @@ func (e *ompAgentEnv) logf(level, source, message string) {
 	e.logs = append(e.logs, level+" "+source+" "+message)
 }
 
+func ompGoodDef(settings config.Settings) config.AgentDef {
+	def, _ := config.FindAgent(config.ResolveAgents(settings.Agents, settings.Omp), "omp-good")
+	return def
+}
+
 func (e *ompAgentEnv) addOmpWorker(id, brief string) model.WorkerRecord {
 	e.t.Helper()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	prompt := ""
-	if def, ok := config.LookupAgent("omp"); ok {
-		prompt = def.Prompt
-	}
+	def := ompGoodDef(e.settings)
 	rec := model.WorkerRecord{
 		Worker: model.Worker{
-			ID: id, ProjectID: "proj", ProfileID: "omp", ProfileRevision: 1,
-			Name: id, ModelAlias: "omp", ModelName: "omp default", Effort: "",
+			ID: id, ProjectID: "proj", ProfileID: def.ID, ProfileRevision: def.Revision,
+			Name: id, ModelAlias: def.ModelAlias, ModelName: def.ModelName, Effort: def.Effort,
 			Brief: brief, Status: "queued", CreatedAt: now, UpdatedAt: now,
 			ChangedPaths: []string{}, TestEvidence: []string{},
 		},
-		ProjectName: "project", ProjectRoot: e.root, ProfileName: "omp Worker",
-		ProfilePrompt: prompt, SessionID: idgen.UUID(),
-		Executor: "omp", Provider: "omp", ModelID: "",
+		ProjectName: "project", ProjectRoot: e.root, ProfileName: def.Name,
+		ProfilePrompt: def.Prompt, SessionID: idgen.UUID(),
+		Executor: "omp", Provider: "omp", ModelID: def.ModelID,
 	}
 	if err := e.st.CreateWorker(&rec); err != nil {
 		e.t.Fatal(err)
@@ -282,7 +284,7 @@ func TestOmpNormalCompletionStateUsageEffectsAndLaunch(t *testing.T) {
 	if verifier, err := config.ResolveOmpBinary(env.settings.Omp); err != nil || verifier == "" {
 		t.Fatalf("fake omp did not resolve: %v", err)
 	}
-	def, _ := config.LookupAgent("omp")
+	def := ompGoodDef(env.settings)
 	wantArgs := []string{
 		"--mode", "rpc", "--no-ui", "--cwd", env.root,
 		"--session-id", strings.ToLower(rec.SessionID), "--session-dir", dir,
@@ -423,7 +425,7 @@ func TestOmpAbortErrorCrashShutdownAndRecovery(t *testing.T) {
 	t.Run("recovery", func(t *testing.T) {
 		env := newOmpAgentEnv(t)
 		running := env.addOmpWorker("omp-recover-running", "CRASH brief")
-		def, _ := config.LookupAgent("omp")
+		def := ompGoodDef(env.settings)
 		started, err := env.st.StartWorker(&running, initialWorkerMessages(def.Prompt, running.Brief, ""))
 		if err != nil || !started {
 			t.Fatalf("StartWorker running omp = %v err=%v", started, err)

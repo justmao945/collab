@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -85,6 +86,7 @@ func TestHistoricalDesignerWorkerSnapshotLoads(t *testing.T) {
 	rec.ProfileRevision = 1
 	rec.ModelAlias = "k3.1-pro"
 	rec.ModelName = "Kimi K3.1 Pro"
+	rec.Effort = "max"
 	rec.Provider = "kimi-code"
 	rec.ModelID = "k3.1-pro"
 	if err := env.st.CreateWorker(&rec); err != nil {
@@ -100,6 +102,55 @@ func TestHistoricalDesignerWorkerSnapshotLoads(t *testing.T) {
 		got.ProfileRevision != 1 || got.ModelAlias != "k3.1-pro" || got.ModelName != "Kimi K3.1 Pro" ||
 		got.Effort != "max" || got.Status != "idle" {
 		t.Fatalf("historical designer summary = %+v", got)
+	}
+}
+
+func TestHistoricalRemovedProfilesRemainReadable(t *testing.T) {
+	env := newTestStoreEnv(t, nil)
+	removed := []struct {
+		id, name, alias, modelName, provider, modelID, effort string
+		revision                                              int
+	}{
+		{"task", "General Worker", "deepseek-v4.1-flash", "DeepSeek V4.1 Flash", "opencode-go", "deepseek-v4.1-flash", "max", 1},
+		{"task-kimi", "General Worker (Kimi K3.2 Flash)", "k3.2-flash", "Kimi K3.2 Flash", "kimi-code", "k3.2-flash", "high", 1},
+		{"omp", "omp Worker", "omp", "omp default", "omp", "", "", 1},
+	}
+	for i, tc := range removed {
+		rec := testWorkerRecord("w-removed-"+tc.id, "idle", "historical brief")
+		rec.ID = fmt.Sprintf("w-removed-%d", i)
+		rec.ProfileID = tc.id
+		rec.ProfileName = tc.name
+		rec.ProfileRevision = tc.revision
+		rec.ModelAlias = tc.alias
+		rec.ModelName = tc.modelName
+		rec.Provider = tc.provider
+		rec.ModelID = tc.modelID
+		rec.Effort = tc.effort
+		if tc.id == "omp" {
+			rec.Executor = "omp"
+		}
+		if err := env.st.CreateWorker(&rec); err != nil {
+			t.Fatalf("write historical %s: %v", tc.id, err)
+		}
+	}
+	st := env.reopen()
+	summaries, _, err := st.ListWorkerSummaries(false, "", 10)
+	if err != nil || len(summaries) != len(removed) {
+		t.Fatalf("historical summaries = %+v err=%v", summaries, err)
+	}
+	byID := map[string]model.WorkerSummary{}
+	for _, summary := range summaries {
+		byID[summary.ProfileID] = summary
+	}
+	for _, tc := range removed {
+		got, ok := byID[tc.id]
+		if !ok {
+			t.Fatalf("historical %s summary missing: %+v", tc.id, summaries)
+		}
+		if got.ProfileID != tc.id || got.ProfileName != tc.name || got.ProfileRevision != tc.revision ||
+			got.ModelAlias != tc.alias || got.ModelName != tc.modelName || got.Effort != tc.effort {
+			t.Fatalf("historical %s summary = %+v", tc.id, got)
+		}
 	}
 }
 

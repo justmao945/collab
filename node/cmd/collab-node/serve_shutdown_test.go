@@ -47,12 +47,12 @@ func TestServeBindFailureShutsDownRecoveredWorkerBeforeStoreClose(t *testing.T) 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	rec := model.WorkerRecord{
 		Worker: model.Worker{
-			ID: "w-bind-failure", ProjectID: "demo", ProfileID: "task", ProfileRevision: 1,
+			ID: "w-bind-failure", ProjectID: "demo", ProfileID: "good", ProfileRevision: 2,
 			Name: "bind failure worker", ModelAlias: "deepseek-v4.1-flash", ModelName: "DeepSeek V4.1 Flash",
-			Effort: "max", Brief: "recovery must not outlive failed serve", Status: "queued",
+			Effort: "high", Brief: "recovery must not outlive failed serve", Status: "queued",
 			CreatedAt: now, UpdatedAt: now, ChangedPaths: []string{}, TestEvidence: []string{},
 		},
-		ProjectName: "project", ProjectRoot: project, ProfileName: "General Worker",
+		ProjectName: "project", ProjectRoot: project, ProfileName: "Good Worker",
 		ProfilePrompt: "test prompt", SessionID: "session-bind", Provider: "opencode-go",
 		ModelID: "deepseek-v4.1-flash",
 	}

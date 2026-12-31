@@ -62,6 +62,7 @@ type NodeConfig struct {
 	Listen       string            `json:"listen"`
 	Projects     []ProjectConfig   `json:"projects"`
 	ProviderKeys map[string]string `json:"providerKeys"`
+	Agents       *AgentsConfig     `json:"agents,omitempty"`
 	Omp          *OmpConfig        `json:"omp,omitempty"`
 	Relay        *RelayConfig      `json:"relay,omitempty"`
 }
@@ -70,6 +71,7 @@ type NodeConfig struct {
 type Settings struct {
 	Name   string
 	Limits LimitsConfig
+	Agents *AgentsConfig
 	Omp    *OmpConfig
 	Relay  *RelayConfig
 }
@@ -250,6 +252,9 @@ func ValidateNodeConfig(c *NodeConfig, dataDir string) error {
 		keys[id] = key
 	}
 	c.ProviderKeys = keys
+	if err := validateAgentsConfig(c.Agents); err != nil {
+		return err
+	}
 	if err := validateOmpConfig(c.Omp); err != nil {
 		return err
 	}

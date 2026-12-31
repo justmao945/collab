@@ -90,15 +90,16 @@ type Worker struct {
 // terminal history remain meaningful after Workspace deletion.
 type WorkerRecord struct {
 	Worker
-	ProjectName   string           `json:"projectName,omitempty"`
-	ProjectRoot   string           `json:"projectRoot,omitempty"`
-	ProfileName   string           `json:"profileName,omitempty"`
-	ProfilePrompt string           `json:"profilePrompt,omitempty"`
-	SessionID     string           `json:"sessionId,omitempty"`
-	Executor      string           `json:"executor,omitempty"`
-	Provider      string           `json:"provider,omitempty"`
-	ModelID       string           `json:"modelId,omitempty"`
-	UsageState    WorkerUsageState `json:"usageState"`
+	ProjectName      string           `json:"projectName,omitempty"`
+	ProjectRoot      string           `json:"projectRoot,omitempty"`
+	ProfileName      string           `json:"profileName,omitempty"`
+	ProfilePrompt    string           `json:"profilePrompt,omitempty"`
+	SessionID        string           `json:"sessionId,omitempty"`
+	Executor         string           `json:"executor,omitempty"`
+	Provider         string           `json:"provider,omitempty"`
+	ModelID          string           `json:"modelId,omitempty"`
+	OmpResolvedModel bool             `json:"ompResolvedModel,omitempty"`
+	UsageState       WorkerUsageState `json:"usageState"`
 }
 
 func (r *WorkerRecord) SyncUsage() {

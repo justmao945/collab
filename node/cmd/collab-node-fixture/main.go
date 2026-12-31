@@ -156,7 +156,7 @@ func run(readyFile, listenHost, projectRoot, dataDir, nodeName string) error {
 	if _, err := st.PlanWorkerRecovery(time.Now()); err != nil {
 		return fmt.Errorf("plan worker recovery: %w", err)
 	}
-	settings := config.Settings{Name: st.NodeName(), Limits: config.DefaultLimits()}
+	settings := config.Settings{Name: st.NodeName(), Limits: config.DefaultLimits(), Agents: cfg.Agents, Omp: cfg.Omp}
 	node = api.New(api.Runtime{DataDir: dataDir, DeviceListen: listenAddr, Streamer: fakeprovider.New()}, st, settings)
 	if err := node.RecoverWorkers(); err != nil {
 		return fmt.Errorf("recover workers: %w", err)
@@ -243,7 +243,7 @@ func run(readyFile, listenHost, projectRoot, dataDir, nodeName string) error {
 		Endpoints: payload.Endpoints, Listen: listenAddr, QRPayload: pairing.Payload,
 		PairingExpiresAt: pairing.ExpiresAt.UTC().Format(time.RFC3339),
 		NodeID:           cfg.NodeID, NodeName: nodeName, ProjectID: "fixture", ProjectRoot: canonicalRoot,
-		ProfileID: "task", ModelAlias: defaultModelAlias, DataDir: dataDir, FakeProvider: true,
+		ProfileID: "good", ModelAlias: defaultModelAlias, DataDir: dataDir, FakeProvider: true,
 		Note: "Test-only fixture for the trusted LAN; state is file-only and removed on exit.",
 	}
 	rawDesc, err := json.MarshalIndent(desc, "", "  ")
@@ -259,7 +259,7 @@ func run(readyFile, listenHost, projectRoot, dataDir, nodeName string) error {
 		line, _ := json.Marshal(desc)
 		fmt.Println(string(line))
 	}
-	fmt.Fprintf(os.Stderr, "collab-node-fixture: listen=%s endpoint=%s project=%s profile=task\n", listenAddr, wsEndpoint, "fixture")
+	fmt.Fprintf(os.Stderr, "collab-node-fixture: listen=%s endpoint=%s project=%s profile=good\n", listenAddr, wsEndpoint, "fixture")
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	defer signal.Stop(sigCh)

@@ -98,7 +98,7 @@ func TestFixtureServesSealedChannelAndReadyDescriptor(t *testing.T) {
 		t.Fatalf("decode descriptor: %v\n%s", err, rawDesc)
 	}
 	if desc.NodeID == "" || desc.NodeName != "fixture channel node" || desc.ProjectID != "fixture" ||
-		desc.ProfileID != "task" || desc.ModelAlias != defaultModelAlias || !desc.FakeProvider ||
+		desc.ProfileID != "good" || desc.ModelAlias != defaultModelAlias || !desc.FakeProvider ||
 		desc.Listen == "" || desc.PairingExpiresAt == "" || desc.DataDir == "" {
 		t.Fatalf("descriptor = %+v", desc)
 	}
@@ -179,6 +179,33 @@ func TestFixtureServesSealedChannelAndReadyDescriptor(t *testing.T) {
 	var nodePayload map[string]any
 	if err := json.Unmarshal(body, &nodePayload); err != nil || len(nodePayload) != 4 || nodePayload["nodeId"] != desc.NodeID {
 		t.Fatalf("node payload = %s", body)
+	}
+
+	status, _, body, err = client.Do(ctx, channel.Request{
+		Method: "GET", Path: "/v1/agents",
+		Headers: map[string]string{"Authorization": "Bearer " + paired.DeviceToken},
+	})
+	if err != nil || status != 200 {
+		t.Fatalf("GET /v1/agents = %d %s err=%v", status, body, err)
+	}
+	if strings.Contains(string(body), `"prompt"`) {
+		t.Fatalf("agents list exposed prompt: %s", body)
+	}
+	var catalog struct {
+		Agents []map[string]any `json:"agents"`
+	}
+	if err := json.Unmarshal(body, &catalog); err != nil || len(catalog.Agents) != 6 {
+		t.Fatalf("agents payload = %s err=%v", body, err)
+	}
+	wantIDs := []string{"small", "omp-small", "good", "omp-good", "slow", "omp-slow"}
+	for i, wantID := range wantIDs {
+		a := catalog.Agents[i]
+		if a["id"] != wantID || a["revision"] != float64(2) {
+			t.Fatalf("agent[%d] = %v, want id %s", i, a, wantID)
+		}
+		if a["executor"] == "builtin" && a["configured"] != true {
+			t.Fatalf("builtin agent %v not configured: %v", a["id"], a)
+		}
 	}
 
 	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {

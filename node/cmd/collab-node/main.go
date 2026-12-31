@@ -129,7 +129,7 @@ func serve(dataDirFlag string) error {
 		return fmt.Errorf("plan worker recovery: %w", err)
 	}
 	cfg := st.Config()
-	settings := config.Settings{Name: st.NodeName(), Limits: config.DefaultLimits(), Omp: cfg.Omp, Relay: cfg.Relay}
+	settings := config.Settings{Name: st.NodeName(), Limits: config.DefaultLimits(), Agents: cfg.Agents, Omp: cfg.Omp, Relay: cfg.Relay}
 	node := api.New(api.Runtime{DataDir: st.CanonicalDataDir(), DeviceListen: st.Listen(), Streamer: serveStreamer()}, st, settings)
 	nodeShutdown := false
 	defer func() {

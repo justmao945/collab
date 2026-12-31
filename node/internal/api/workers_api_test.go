@@ -53,7 +53,7 @@ func assertSummaryBoundary(t *testing.T, raw []byte) map[string]any {
 func TestWorkerCreateValidationPrecheckSummaryAndPolling(t *testing.T) {
 	noKeys := newAPIEnvWithKeys(t, map[string]string{"opencode-go": "", "kimi-code": "   "})
 	status, raw := noKeys.do(http.MethodPost, "/v1/workers", map[string]any{
-		"requestId": "r-precheck", "projectId": "demo", "profileId": "task", "brief": "hello",
+		"requestId": "r-precheck", "projectId": "demo", "profileId": "good", "brief": "hello",
 	}, noKeys.token)
 	if status != 409 || !strings.Contains(string(raw), "provider_not_configured") {
 		t.Fatalf("unconfigured provider create = %d %s", status, raw)
@@ -84,7 +84,7 @@ func TestWorkerCreateValidationPrecheckSummaryAndPolling(t *testing.T) {
 		"effort":     {"effort": "max"},
 		"unknown":    {"unexpected": true},
 	} {
-		body := map[string]any{"requestId": "r-" + name, "projectId": "demo", "profileId": "task", "brief": "hello"}
+		body := map[string]any{"requestId": "r-" + name, "projectId": "demo", "profileId": "good", "brief": "hello"}
 		for k, v := range extra {
 			body[k] = v
 		}
@@ -93,7 +93,7 @@ func TestWorkerCreateValidationPrecheckSummaryAndPolling(t *testing.T) {
 		}
 	}
 	if status, raw := env.do(http.MethodPost, "/v1/workers", map[string]any{
-		"requestId": "r-proj", "projectId": "missing", "profileId": "task", "brief": "hello",
+		"requestId": "r-proj", "projectId": "missing", "profileId": "good", "brief": "hello",
 	}, env.token); status != 404 || !strings.Contains(string(raw), "project_not_found") {
 		t.Fatalf("missing project = %d %s", status, raw)
 	}
@@ -102,21 +102,24 @@ func TestWorkerCreateValidationPrecheckSummaryAndPolling(t *testing.T) {
 	}, env.token); status != 404 || !strings.Contains(string(raw), "profile_not_found") {
 		t.Fatalf("missing profile = %d %s", status, raw)
 	}
-	if status, raw := env.do(http.MethodPost, "/v1/workers", map[string]any{
-		"requestId": "r-designer", "projectId": "demo", "profileId": "designer", "brief": "hello",
-	}, env.token); status != 404 || !strings.Contains(string(raw), "profile_not_found") {
-		t.Fatalf("removed designer profile = %d %s", status, raw)
+	for _, removed := range []string{"designer", "task", "task-kimi", "omp"} {
+		status, raw := env.do(http.MethodPost, "/v1/workers", map[string]any{
+			"requestId": "r-removed-" + removed, "projectId": "demo", "profileId": removed, "brief": "hello",
+		}, env.token)
+		if status != 404 || !strings.Contains(string(raw), "profile_not_found") {
+			t.Fatalf("removed %s profile = %d %s", removed, status, raw)
+		}
 	}
 
 	brief := "Secret result detail\nTOP-SECRET-BRIEF-DETAIL"
-	createBody := map[string]any{"requestId": "create-1", "projectId": "demo", "profileId": "task", "brief": brief}
+	createBody := map[string]any{"requestId": "create-1", "projectId": "demo", "profileId": "good", "brief": brief}
 	status, raw = env.do(http.MethodPost, "/v1/workers", createBody, env.token)
 	if status != 201 {
 		t.Fatalf("create status=%d body=%s", status, raw)
 	}
 	created := assertSummaryBoundary(t, raw)
-	if created["status"] != "queued" || created["projectName"] != "project" || created["profileName"] != "General Worker" ||
-		created["profileRevision"].(float64) != 1 || created["modelName"] != "DeepSeek V4.1 Flash" || created["effort"] != "max" {
+	if created["status"] != "queued" || created["projectName"] != "project" || created["profileName"] != "Good Worker" ||
+		created["profileRevision"].(float64) != 2 || created["modelName"] != "DeepSeek V4.1 Flash" || created["effort"] != "high" {
 		t.Fatalf("created summary = %v", created)
 	}
 	if strings.Contains(string(raw), "TOP-SECRET-BRIEF-DETAIL") || strings.Contains(string(raw), "fake-opencode-secret-key") {
@@ -129,7 +132,7 @@ func TestWorkerCreateValidationPrecheckSummaryAndPolling(t *testing.T) {
 		t.Fatalf("idempotent replay status=%d body=%s", status, raw2)
 	}
 	// Same requestId/different body conflicts.
-	diff := map[string]any{"requestId": "create-1", "projectId": "demo", "profileId": "task", "brief": "different"}
+	diff := map[string]any{"requestId": "create-1", "projectId": "demo", "profileId": "good", "brief": "different"}
 	if status, raw := env.do(http.MethodPost, "/v1/workers", diff, env.token); status != 409 || !strings.Contains(string(raw), "request_id_conflict") {
 		t.Fatalf("idempotency conflict = %d %s", status, raw)
 	}
@@ -157,7 +160,7 @@ func TestWorkerCreateValidationPrecheckSummaryAndPolling(t *testing.T) {
 
 	// NO_USAGE counts the successful round in requests but keeps token values null.
 	status, raw = env.do(http.MethodPost, "/v1/workers", map[string]any{
-		"requestId": "create-2", "projectId": "demo", "profileId": "task", "brief": "NO_USAGE display name\nsecond line",
+		"requestId": "create-2", "projectId": "demo", "profileId": "good", "brief": "NO_USAGE display name\nsecond line",
 	}, env.token)
 	if status != 201 {
 		t.Fatalf("create NO_USAGE = %d %s", status, raw)
@@ -220,7 +223,7 @@ func TestWorkerCreateValidationPrecheckSummaryAndPolling(t *testing.T) {
 func TestWorkerChangedFilesCountFromRealTools(t *testing.T) {
 	env := newAPIEnv(t)
 	status, raw := env.do(http.MethodPost, "/v1/workers", map[string]any{
-		"requestId": "write-1", "projectId": "demo", "profileId": "task", "brief": "Normal display title\nWRITE:src/written.txt",
+		"requestId": "write-1", "projectId": "demo", "profileId": "good", "brief": "Normal display title\nWRITE:src/written.txt",
 	}, env.token)
 	if status != 201 {
 		t.Fatalf("create = %d %s", status, raw)
@@ -240,7 +243,7 @@ func TestWorkerChangedFilesCountFromRealTools(t *testing.T) {
 func TestSteerAbortIdempotencyAndActivePolling(t *testing.T) {
 	env := newAPIEnv(t)
 	status, raw := env.do(http.MethodPost, "/v1/workers", map[string]any{
-		"requestId": "abort-create", "projectId": "demo", "profileId": "task", "brief": "WAIT_ABORT active task",
+		"requestId": "abort-create", "projectId": "demo", "profileId": "good", "brief": "WAIT_ABORT active task",
 	}, env.token)
 	if status != 201 {
 		t.Fatalf("create = %d %s", status, raw)
@@ -316,16 +319,16 @@ func TestWorkerSummaryCountsAreOnlyRealCounts(t *testing.T) {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	rec := model.WorkerRecord{
 		Worker: model.Worker{
-			ID: "summary-counts-worker", ProjectID: "demo", ProfileID: "task", ProfileRevision: 1,
+			ID: "summary-counts-worker", ProjectID: "demo", ProfileID: "good", ProfileRevision: 2,
 			Name: "counts worker", ModelAlias: "deepseek-v4.1-flash", ModelName: "DeepSeek V4.1 Flash",
-			Effort: "max", Brief: "internal brief", Status: "idle", Turn: 1,
+			Effort: "high", Brief: "internal brief", Status: "idle", Turn: 1,
 			CreatedAt: now, UpdatedAt: now, StartedAt: now, FinishedAt: now,
 			Result:       "SECRET RESULT MUST NOT LEAK",
 			Error:        "provider failed key=sk-secret-value-12345",
 			ChangedPaths: []string{"a.go", "b.go", "a.go"},
 			TestEvidence: []string{"go test ./...", "go vet ./..."},
 		},
-		ProjectName: "project", ProjectRoot: env.project, ProfileName: "General Worker",
+		ProjectName: "project", ProjectRoot: env.project, ProfileName: "Good Worker",
 		ProfilePrompt: "SECRET PROMPT", SessionID: "session-secret", Provider: "opencode-go", ModelID: "deepseek-v4.1-flash",
 	}
 	if err := env.st.CreateWorker(&rec); err != nil {

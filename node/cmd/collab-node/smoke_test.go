@@ -100,6 +100,21 @@ func TestSingleBinarySmokeWithFakeProvider(t *testing.T) {
 			t.Fatalf("GET %s = %d %s", path, res.status, res.body)
 		}
 	}
+	res = channelRequest(t, ctx, lan, "GET", "/v1/agents", nil, token)
+	var catalog struct {
+		Agents []map[string]any `json:"agents"`
+	}
+	if err := json.Unmarshal(res.body, &catalog); err != nil || len(catalog.Agents) != 6 {
+		t.Fatalf("agents catalog = %d %s err=%v", res.status, res.body, err)
+	}
+	wantAgentIDs := []string{"small", "omp-small", "good", "omp-good", "slow", "omp-slow"}
+	for i, wantID := range wantAgentIDs {
+		a := catalog.Agents[i]
+		if a["id"] != wantID || a["revision"] != float64(2) ||
+			(a["executor"] == "builtin" && a["configured"] != true) {
+			t.Fatalf("agent[%d] = %v, want id %s", i, a, wantID)
+		}
+	}
 	for _, path := range []string{"/v1/logs", "/v1/events", "/v1/ws", "/v1/models", "/v1/profiles", "/v1/devices"} {
 		if res := channelRequest(t, ctx, lan, "GET", path, nil, token); res.status != 404 && res.status != 405 {
 			t.Fatalf("removed GET %s status=%d body=%s", path, res.status, res.body)
@@ -116,12 +131,16 @@ func TestSingleBinarySmokeWithFakeProvider(t *testing.T) {
 
 	brief := "Normal display title\nWRITE:src/smoke.txt"
 	createRes := channelRequest(t, ctx, lan, "POST", "/v1/workers", map[string]any{
-		"requestId": "smoke-worker-1", "projectId": "demo", "profileId": "task", "brief": brief,
+		"requestId": "smoke-worker-1", "projectId": "demo", "profileId": "good", "brief": brief,
 	}, token)
 	if createRes.status != 201 {
 		t.Fatalf("create worker = %d %s", createRes.status, createRes.body)
 	}
 	created := decodeJSON[map[string]any](t, createRes.body)
+	if created["profileId"] != "good" || created["profileName"] != "Good Worker" ||
+		created["profileRevision"] != float64(2) || created["effort"] != "high" {
+		t.Fatalf("created worker = %v", created)
+	}
 	id := created["id"].(string)
 	var detail map[string]any
 	deadline := time.Now().Add(8 * time.Second)
@@ -153,7 +172,7 @@ func TestSingleBinarySmokeWithFakeProvider(t *testing.T) {
 		t.Fatalf("relay GET node = %d %s", res.status, res.body)
 	}
 	relayCreate := channelRequest(t, ctx, relayClient, "POST", "/v1/workers", map[string]any{
-		"requestId": "smoke-relay-1", "projectId": "demo", "profileId": "task", "brief": "relay worker",
+		"requestId": "smoke-relay-1", "projectId": "demo", "profileId": "good", "brief": "relay worker",
 	}, token)
 	if relayCreate.status != 201 {
 		t.Fatalf("relay create worker = %d %s", relayCreate.status, relayCreate.body)

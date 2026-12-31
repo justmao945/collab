@@ -88,44 +88,55 @@ func TestHealthPairCatalogsNodeAndRemovedRoutes(t *testing.T) {
 	ar := decodeBody[struct {
 		Agents []map[string]any `json:"agents"`
 	}](t, raw)
-	if len(ar.Agents) != 3 {
+	if len(ar.Agents) != 6 {
 		t.Fatalf("agents = %v", ar.Agents)
 	}
-	for _, a := range ar.Agents {
-		if len(a) != 9 {
+	listKeys := map[string]bool{
+		"id": true, "name": true, "description": true, "tier": true, "executor": true,
+		"provider": true, "modelAlias": true, "modelName": true, "modelId": true,
+		"effort": true, "role": true, "revision": true, "configured": true,
+	}
+	wantAgents := []struct {
+		id, name, desc, tier, exec, provider, alias, modelName, modelID, effort, role string
+	}{
+		{"small", "Small Worker", "Quick mechanical tasks: renames, small fixes, boilerplate, and bounded lookups", "small", "builtin", "opencode-go", "deepseek-v4.1-flash", "DeepSeek V4.1 Flash", "deepseek-v4.1-flash", "low", ""},
+		{"omp-small", "omp Small", "Quick mechanical tasks: renames, small fixes, boilerplate, and bounded lookups; run by omp with the desktop omp configuration, tools, skills, and MCP", "small", "omp", "omp", "omp", "omp default", "", "", "smol"},
+		{"good", "Good Worker", "General coding: implementation, debugging, refactoring, tests, and docs", "good", "builtin", "opencode-go", "deepseek-v4.1-flash", "DeepSeek V4.1 Flash", "deepseek-v4.1-flash", "high", ""},
+		{"omp-good", "omp Good", "General coding: implementation, debugging, refactoring, tests, and docs; run by omp with the desktop omp configuration, tools, skills, and MCP", "good", "omp", "omp", "omp", "omp default", "", "", "task"},
+		{"slow", "Slow Worker", "Deep reasoning: architecture, tricky debugging, and cross-module analysis", "slow", "builtin", "kimi-code", "k3.1-pro", "Kimi K3.1 Pro", "k3.1-pro", "max", ""},
+		{"omp-slow", "omp Slow", "Deep reasoning: architecture, tricky debugging, and cross-module analysis; run by omp with the desktop omp configuration, tools, skills, and MCP", "slow", "omp", "omp", "omp", "omp default", "", "", "slow"},
+	}
+	for i, a := range ar.Agents {
+		if len(a) != len(listKeys) {
 			t.Fatalf("agent list fields = %v", a)
 		}
-		if _, ok := a["contextThresholdPercent"]; ok {
-			t.Fatalf("agent list exposed threshold: %v", a)
+		for k := range listKeys {
+			if _, ok := a[k]; !ok {
+				t.Fatalf("agent list missing %q: %v", k, a)
+			}
 		}
-		if _, ok := a["prompt"]; ok {
-			t.Fatalf("agent list exposed prompt: %v", a)
+		for _, forbidden := range []string{"prompt", "tools", "contextWindow", "contextThresholdPercent"} {
+			if _, ok := a[forbidden]; ok {
+				t.Fatalf("agent list exposed %s: %v", forbidden, a)
+			}
 		}
-	}
-	task := ar.Agents[0]
-	if task["id"] != "task" || task["description"] != "General coding, debugging, refactoring, tests, and docs" ||
-		task["provider"] != "opencode-go" || task["modelAlias"] != "deepseek-v4.1-flash" ||
-		task["modelName"] != "DeepSeek V4.1 Flash" || task["modelId"] != "deepseek-v4.1-flash" ||
-		task["effort"] != "max" || task["revision"] != float64(1) {
-		t.Fatalf("task agent = %v", task)
-	}
-	taskKimi := ar.Agents[1]
-	if taskKimi["id"] != "task-kimi" || taskKimi["name"] != "General Worker (Kimi K3.2 Flash)" ||
-		taskKimi["description"] != "General coding, debugging, refactoring, tests, and docs" ||
-		taskKimi["provider"] != "kimi-code" || taskKimi["modelAlias"] != "k3.2-flash" ||
-		taskKimi["modelName"] != "Kimi K3.2 Flash" || taskKimi["modelId"] != "k3.2-flash" ||
-		taskKimi["effort"] != "high" || taskKimi["revision"] != float64(1) {
-		t.Fatalf("task-kimi agent = %v", taskKimi)
-	}
-	omp := ar.Agents[2]
-	if omp["id"] != "omp" || omp["name"] != "omp Worker" ||
-		omp["description"] != "omp RPC coding Worker using the desktop omp configuration, tools, skills, and MCP" ||
-		omp["provider"] != "omp" || omp["modelAlias"] != "omp" || omp["modelName"] != "omp default" ||
-		omp["modelId"] != "" || omp["effort"] != "" || omp["revision"] != float64(1) {
-		t.Fatalf("omp agent = %v", omp)
+		want := wantAgents[i]
+		if a["id"] != want.id || a["name"] != want.name || a["description"] != want.desc ||
+			a["tier"] != want.tier || a["executor"] != want.exec || a["provider"] != want.provider ||
+			a["modelAlias"] != want.alias || a["modelName"] != want.modelName || a["modelId"] != want.modelID ||
+			a["effort"] != want.effort || a["role"] != want.role || a["revision"] != float64(2) ||
+			a["configured"] != true {
+			t.Fatalf("agent[%d] = %v, want %+v", i, a, want)
+		}
 	}
 
-	status, raw = env.do(http.MethodGet, "/v1/agents/task", nil, env.token)
+	resolved := config.ResolveAgents(nil, nil)
+	smallDef, _ := config.FindAgent(resolved, "small")
+	goodDef, _ := config.FindAgent(resolved, "good")
+	slowDef, _ := config.FindAgent(resolved, "slow")
+	ompGoodDef, _ := config.FindAgent(resolved, "omp-good")
+
+	status, raw = env.do(http.MethodGet, "/v1/agents/small", nil, env.token)
 	if status != 200 {
 		t.Fatalf("agent detail status=%d body=%s", status, raw)
 	}
@@ -133,11 +144,12 @@ func TestHealthPairCatalogsNodeAndRemovedRoutes(t *testing.T) {
 	if config.ContextCompactionPercent != 50 {
 		t.Fatalf("ContextCompactionPercent = %d, want 50", config.ContextCompactionPercent)
 	}
-	detailKeys := map[string]bool{
-		"id": true, "name": true, "description": true, "provider": true,
-		"modelAlias": true, "modelName": true, "modelId": true, "effort": true,
-		"revision": true, "contextWindow": true, "contextThresholdPercent": true,
-		"prompt": true, "tools": true,
+	detailKeys := map[string]bool{}
+	for k := range listKeys {
+		detailKeys[k] = true
+	}
+	for _, k := range []string{"contextWindow", "contextThresholdPercent", "prompt", "tools"} {
+		detailKeys[k] = true
 	}
 	if len(detail) != len(detailKeys) {
 		t.Fatalf("agent detail fields = %v", detail)
@@ -147,15 +159,16 @@ func TestHealthPairCatalogsNodeAndRemovedRoutes(t *testing.T) {
 			t.Fatalf("agent detail missing %q: %v", k, detail)
 		}
 	}
-	if detail["id"] != "task" || detail["name"] != "General Worker" ||
-		detail["description"] != "General coding, debugging, refactoring, tests, and docs" ||
+	if detail["id"] != "small" || detail["name"] != "Small Worker" ||
+		detail["description"] != smallDef.IntendedUse || detail["tier"] != "small" || detail["executor"] != "builtin" ||
 		detail["provider"] != "opencode-go" || detail["modelAlias"] != "deepseek-v4.1-flash" ||
 		detail["modelName"] != "DeepSeek V4.1 Flash" || detail["modelId"] != "deepseek-v4.1-flash" ||
-		detail["effort"] != "max" || detail["revision"] != float64(1) ||
+		detail["effort"] != "low" || detail["role"] != "" || detail["revision"] != float64(2) ||
+		detail["configured"] != true ||
 		detail["contextWindow"] != float64(1000000) ||
 		detail["contextThresholdPercent"] != float64(config.ContextCompactionPercent) ||
-		detail["prompt"] != "You are a general-purpose coding worker. Follow the user's requested scope exactly. Inspect the relevant files and current project state before editing. Implement root-cause fixes rather than symptoms. Keep changes small, coherent, and maintainable. Run focused verification for the changes and report exact changes, commands run, and results. Do not commit or push unless the user explicitly requests it. Never expose secrets, credentials, or private data." {
-		t.Fatalf("agent detail = %v", detail)
+		detail["prompt"] != smallDef.Prompt {
+		t.Fatalf("small agent detail = %v", detail)
 	}
 	if strings.Contains(string(raw), "fake-opencode-secret-key") || strings.Contains(string(raw), "fake-kimi-secret-key") {
 		t.Fatalf("agent detail leaked provider key: %s", raw)
@@ -172,59 +185,56 @@ func TestHealthPairCatalogsNodeAndRemovedRoutes(t *testing.T) {
 		}
 	}
 
-	status, raw = env.do(http.MethodGet, "/v1/agents/task-kimi", nil, env.token)
+	status, raw = env.do(http.MethodGet, "/v1/agents/slow", nil, env.token)
 	if status != 200 {
-		t.Fatalf("task-kimi detail status=%d body=%s", status, raw)
+		t.Fatalf("slow detail status=%d body=%s", status, raw)
 	}
-	kimiDetail := decodeBody[map[string]any](t, raw)
-	if len(kimiDetail) != len(detailKeys) {
-		t.Fatalf("task-kimi detail fields = %v", kimiDetail)
+	slowDetail := decodeBody[map[string]any](t, raw)
+	if slowDetail["id"] != "slow" || slowDetail["name"] != "Slow Worker" ||
+		slowDetail["description"] != slowDef.IntendedUse || slowDetail["provider"] != "kimi-code" ||
+		slowDetail["modelAlias"] != "k3.1-pro" || slowDetail["modelName"] != "Kimi K3.1 Pro" ||
+		slowDetail["modelId"] != "k3.1-pro" || slowDetail["effort"] != "max" ||
+		slowDetail["revision"] != float64(2) || slowDetail["prompt"] != slowDef.Prompt ||
+		slowDetail["contextWindow"] != float64(1048576) ||
+		slowDetail["contextThresholdPercent"] != float64(config.ContextCompactionPercent) {
+		t.Fatalf("slow detail = %v", slowDetail)
 	}
-	for k := range detailKeys {
-		if _, ok := kimiDetail[k]; !ok {
-			t.Fatalf("task-kimi detail missing %q: %v", k, kimiDetail)
-		}
-	}
-	taskDef, ok := config.LookupAgent("task")
-	if !ok || kimiDetail["prompt"] != taskDef.Prompt {
-		t.Fatalf("task prompt missing or used by task-kimi: %v", kimiDetail)
-	}
-	if kimiDetail["id"] != "task-kimi" || kimiDetail["name"] != "General Worker (Kimi K3.2 Flash)" ||
-		kimiDetail["description"] != "General coding, debugging, refactoring, tests, and docs" ||
-		kimiDetail["provider"] != "kimi-code" || kimiDetail["modelAlias"] != "k3.2-flash" ||
-		kimiDetail["modelName"] != "Kimi K3.2 Flash" || kimiDetail["modelId"] != "k3.2-flash" ||
-		kimiDetail["effort"] != "high" || kimiDetail["revision"] != float64(1) ||
-		kimiDetail["contextWindow"] != float64(1048576) ||
-		kimiDetail["contextThresholdPercent"] != float64(config.ContextCompactionPercent) {
-		t.Fatalf("task-kimi detail = %v", kimiDetail)
-	}
-	kimiTools, ok := kimiDetail["tools"].([]any)
-	if !ok || len(kimiTools) != len(defs) {
-		t.Fatalf("task-kimi tools = %v", kimiDetail["tools"])
+	slowTools, ok := slowDetail["tools"].([]any)
+	if !ok || len(slowTools) != len(defs) {
+		t.Fatalf("slow tools = %v", slowDetail["tools"])
 	}
 
-	status, raw = env.do(http.MethodGet, "/v1/agents/omp", nil, env.token)
+	status, raw = env.do(http.MethodGet, "/v1/agents/omp-good", nil, env.token)
 	if status != 200 {
 		t.Fatalf("omp detail status=%d body=%s", status, raw)
 	}
-	ompDef, ok := config.LookupAgent("omp")
-	if !ok || ompDef.Prompt == "" {
-		t.Fatalf("omp built-in agent missing or prompt-free: %+v", ompDef)
-	}
 	ompDetail := decodeBody[map[string]any](t, raw)
-	if len(ompDetail) != 11 {
+	ompDetailKeys := map[string]bool{}
+	for k := range listKeys {
+		ompDetailKeys[k] = true
+	}
+	ompDetailKeys["prompt"] = true
+	ompDetailKeys["tools"] = true
+	if len(ompDetail) != len(ompDetailKeys) {
 		t.Fatalf("omp detail fields = %v", ompDetail)
+	}
+	for k := range ompDetailKeys {
+		if _, ok := ompDetail[k]; !ok {
+			t.Fatalf("omp detail missing %q: %v", k, ompDetail)
+		}
 	}
 	for _, key := range []string{"contextWindow", "contextThresholdPercent"} {
 		if _, ok := ompDetail[key]; ok {
 			t.Fatalf("omp detail exposed %q: %v", key, ompDetail)
 		}
 	}
-	if ompDetail["id"] != "omp" || ompDetail["name"] != "omp Worker" ||
-		ompDetail["description"] != ompDef.IntendedUse || ompDetail["provider"] != "omp" ||
+	if ompDetail["id"] != "omp-good" || ompDetail["name"] != "omp Good" ||
+		ompDetail["description"] != ompGoodDef.IntendedUse || ompDetail["tier"] != "good" ||
+		ompDetail["executor"] != "omp" || ompDetail["provider"] != "omp" ||
 		ompDetail["modelAlias"] != "omp" || ompDetail["modelName"] != "omp default" ||
-		ompDetail["modelId"] != "" || ompDetail["effort"] != "" ||
-		ompDetail["revision"] != float64(1) || ompDetail["prompt"] != ompDef.Prompt {
+		ompDetail["modelId"] != "" || ompDetail["effort"] != "" || ompDetail["role"] != "task" ||
+		ompDetail["revision"] != float64(2) || ompDetail["configured"] != true ||
+		ompDetail["prompt"] != goodDef.Prompt {
 		t.Fatalf("omp detail = %v", ompDetail)
 	}
 	ompTools, ok := ompDetail["tools"].([]any)
@@ -232,19 +242,26 @@ func TestHealthPairCatalogsNodeAndRemovedRoutes(t *testing.T) {
 		t.Fatalf("omp detail tools = %v", ompDetail["tools"])
 	}
 
-	for _, path := range []string{"/v1/agents/designer", "/v1/agents/missing", "/v1/agents/", "/v1/agents/task/extra", "/v1/agents/omp/extra"} {
+	for _, path := range []string{"/v1/agents/omp", "/v1/agents/task", "/v1/agents/task-kimi", "/v1/agents/designer", "/v1/agents/missing", "/v1/agents/", "/v1/agents/small/extra", "/v1/agents/omp-good/extra"} {
 		if status, raw := env.do(http.MethodGet, path, nil, env.token); status != 404 {
 			t.Fatalf("GET %s status=%d body=%s", path, status, raw)
 		}
 	}
-	for _, agentID := range []string{"task", "task-kimi", "omp"} {
+	for _, agentID := range []string{"small", "omp-small", "good", "slow", "omp-slow"} {
 		for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
 			if status, raw := env.do(method, "/v1/agents/"+agentID, map[string]any{}, env.token); status != 405 {
 				t.Fatalf("%s /v1/agents/%s status=%d body=%s", method, agentID, status, raw)
 			}
 		}
 	}
-	if status, _ := env.do(http.MethodGet, "/v1/agents/task", nil, ""); status != 401 {
+	for _, removed := range []string{"task", "task-kimi", "omp"} {
+		for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
+			if status, raw := env.do(method, "/v1/agents/"+removed, map[string]any{}, env.token); status != 405 {
+				t.Fatalf("%s /v1/agents/%s status=%d body=%s", method, removed, status, raw)
+			}
+		}
+	}
+	if status, _ := env.do(http.MethodGet, "/v1/agents/small", nil, ""); status != 401 {
 		t.Fatalf("unauthenticated agent detail status = %d", status)
 	}
 

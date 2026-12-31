@@ -116,6 +116,7 @@ func (s *Store) Config() config.NodeConfig {
 	for k, v := range s.cfg.ProviderKeys {
 		out.ProviderKeys[k] = v
 	}
+	out.Agents = config.CopyAgentsConfig(s.cfg.Agents)
 	if s.cfg.Omp != nil {
 		omp := *s.cfg.Omp
 		out.Omp = &omp

@@ -39,6 +39,7 @@ type Node struct {
 	started    time.Time
 	supervisor *agent.Supervisor
 	createMu   sync.Mutex
+	ompRoles   *ompRoleCache
 }
 
 func New(runtime Runtime, st *store.Store, settings config.Settings) *Node {
@@ -55,6 +56,9 @@ func New(runtime Runtime, st *store.Store, settings config.Settings) *Node {
 	if settings.Limits.MaxRequestBytes == 0 {
 		settings.Limits = config.DefaultLimits()
 	}
+	if settings.Agents == nil && cfg.Agents != nil {
+		settings.Agents = config.CopyAgentsConfig(cfg.Agents)
+	}
 	if settings.Omp == nil && cfg.Omp != nil {
 		omp := *cfg.Omp
 		settings.Omp = &omp
@@ -70,6 +74,9 @@ func New(runtime Runtime, st *store.Store, settings config.Settings) *Node {
 		}, nil)
 	}
 	n := &Node{runtime: runtime, st: st, settings: settings, started: time.Now().UTC()}
+	if path, err := config.ResolveOmpBinary(settings.Omp); err == nil {
+		n.ompRoles = newOmpRoleCache(agent.ExecOmpRoleResolver{Binary: path}, ompRoleCacheTTL, ompRoleResolveTimeout)
+	}
 	n.supervisor = agent.NewSupervisor(st, streamer, n.currentSettings, n.log)
 	return n
 }

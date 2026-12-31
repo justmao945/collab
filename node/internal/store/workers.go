@@ -37,7 +37,7 @@ func (s *Store) prepareNewWorkerLocked(rec *model.WorkerRecord) error {
 		rec.ProjectName = rec.ProjectID
 	}
 	if rec.ProfileName == "" {
-		if a, ok := config.LookupAgent(rec.ProfileID); ok {
+		if a, ok := config.FindAgent(config.ResolveAgents(s.cfg.Agents, s.cfg.Omp), rec.ProfileID); ok {
 			rec.ProfileName = a.Name
 		} else {
 			rec.ProfileName = rec.ProfileID
