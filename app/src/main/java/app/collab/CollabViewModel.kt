@@ -77,6 +77,7 @@ class CollabViewModel(
             setMessage = ::setMessage,
             errorText = ::uiErrorText,
             navigate = ::navigate,
+            replace = ::replaceRoute,
         )
     }
 
@@ -289,6 +290,14 @@ class CollabViewModel(
         val previousRoute = _uiState.value.route
         if (route == previousRoute) return
         writeBackStack(RouteStack.push(readBackStack(), previousRoute, route))
+        applyRoute(route, previousRoute)
+    }
+
+    /** Finishes a transient screen (e.g. pairing) and replaces it with [route] without keeping it in history. */
+    internal fun replaceRoute(route: AppRoute) {
+        val previousRoute = _uiState.value.route
+        if (route == previousRoute) return
+        writeBackStack(RouteStack.replace(readBackStack(), previousRoute, route))
         applyRoute(route, previousRoute)
     }
 

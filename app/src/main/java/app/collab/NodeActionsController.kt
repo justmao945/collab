@@ -19,6 +19,7 @@ class NodeActionsController(
     private val setMessage: (UiText) -> Unit,
     private val errorText: (Throwable?) -> UiText,
     private val navigate: (AppRoute) -> Unit,
+    private val replace: (AppRoute) -> Unit,
 ) {
     private val intentLock = Any()
 
@@ -46,7 +47,7 @@ class NodeActionsController(
                         message = UiText(R.string.node_pair_success, listOf(paired.nodeName)),
                     )
                 }
-                navigate(AppRoute.Node)
+                replace(AppRoute.Node)
             } else {
                 val error = result.exceptionOrNull()
                 update { it.copy(pairing = false, pairingError = pairingError(error)) }

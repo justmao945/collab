@@ -20,14 +20,24 @@ internal object RouteStack {
         return bounded(stack + current)
     }
 
-    /** Pops one entry; an empty stack or Chat falls back to the Chat root. */
+    /**
+     * Finishing a transient screen (e.g. pairing) in place of another screen: the finished screen is
+     * not kept in history.
+     */
+    fun replace(stack: List<AppRoute>, current: AppRoute, target: AppRoute): List<AppRoute> {
+        if (target == current) return stack
+        if (target == AppRoute.Chat) return emptyList()
+        return bounded(stack)
+    }
+
+    /** Pops one entry, skipping a duplicate of [current] left behind by [replace]; an empty stack or Chat falls back to the Chat root. */
     fun pop(stack: List<AppRoute>, current: AppRoute): BackResult {
-        if (current == AppRoute.Chat || stack.isEmpty()) {
-            return BackResult(emptyList(), AppRoute.Chat)
-        }
-        val route = stack.last()
-        val remaining = bounded(stack.dropLast(1))
-        return BackResult(remaining, if (route == current) AppRoute.Chat else route)
+        if (current == AppRoute.Chat) return BackResult(emptyList(), AppRoute.Chat)
+        val behind = stack.dropLastWhile { it == current }
+        if (behind.isEmpty()) return BackResult(emptyList(), AppRoute.Chat)
+        val route = behind.last()
+        val remaining = bounded(behind.dropLast(1))
+        return BackResult(remaining, route)
     }
 
     fun encode(stack: List<AppRoute>): ArrayList<String> = ArrayList(stack.map(RouteCodec::encode))

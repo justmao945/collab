@@ -45,6 +45,33 @@ class RouteStackTest {
     }
 
     @Test
+    fun replaceFinishesTransientScreenWithoutKeepingItInHistory() {
+        val stack = listOf(AppRoute.Chat, AppRoute.Settings, AppRoute.Node)
+        val replaced = RouteStack.replace(stack, AppRoute.PairScanner, AppRoute.Node)
+        assertEquals(stack, replaced)
+        val back = RouteStack.pop(replaced, AppRoute.Node)
+        assertEquals(AppRoute.Settings, back.route)
+        assertEquals(listOf(AppRoute.Chat), back.stack)
+        assertEquals(emptyList<AppRoute>(), RouteStack.replace(stack, AppRoute.PairScanner, AppRoute.Chat))
+        assertEquals(stack, RouteStack.replace(stack, AppRoute.PairScanner, AppRoute.PairScanner))
+    }
+
+    @Test
+    fun pairingSuccessReplaceThenBackNeverReturnsToPairScanner() {
+        val toSettings = RouteStack.push(emptyList(), AppRoute.Chat, AppRoute.Settings)
+        val toNode = RouteStack.push(toSettings, AppRoute.Settings, AppRoute.Node)
+        val toScanner = RouteStack.push(toNode, AppRoute.Node, AppRoute.PairScanner)
+        val afterPairing = RouteStack.replace(toScanner, AppRoute.PairScanner, AppRoute.Node)
+        assertEquals(listOf(AppRoute.Chat, AppRoute.Settings, AppRoute.Node), afterPairing)
+        val back = RouteStack.pop(afterPairing, AppRoute.Node)
+        assertEquals(AppRoute.Settings, back.route)
+        assertEquals(listOf(AppRoute.Chat), back.stack)
+        val secondBack = RouteStack.pop(back.stack, back.route)
+        assertEquals(AppRoute.Chat, secondBack.route)
+        assertEquals(emptyList<AppRoute>(), secondBack.stack)
+    }
+
+    @Test
     fun popUnwindsOneLevelAtATimeAndFallsBackToChat() {
         assertEquals(
             RouteStack.BackResult(listOf(AppRoute.Chat), AppRoute.Tasks),
