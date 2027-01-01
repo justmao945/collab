@@ -28,7 +28,6 @@ import androidx.compose.ui.unit.sp
 import app.collab.R
 import app.collab.TimelineItem
 import app.collab.director.DirectorPhase
-import dev.chrisbanes.haze.HazeState
 
 @Composable
 internal fun DirectorActivityIndicator(
@@ -89,9 +88,8 @@ internal fun RetryRow(item: TimelineItem, onRetry: (String) -> Unit) {
 }
 
 @Composable
-internal fun ErrorMessage(text: String, spec: GlassSpec, hazeState: HazeState?) {
+internal fun ErrorMessage(text: String, spec: GlassSpec) {
     GlassCard(
-        hazeState = hazeState,
         spec = spec,
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth(),

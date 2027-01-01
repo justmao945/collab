@@ -62,7 +62,6 @@ import app.collab.director.DirectorPhase
 import app.collab.model.WorkerDisplay
 import app.collab.model.WorkerSummary
 import app.collab.showsStatusBar
-import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 
@@ -107,16 +106,14 @@ internal fun TimelineRow(
     workerNodeLabel: String? = null,
     onOpenWorker: (String, String?) -> Unit,
     onRetry: (String) -> Unit = {},
-    hazeState: HazeState? = null,
-    glassReduced: Boolean = false,
 ) {
     when (item.role) {
-        ChatStore.ROLE_USER -> UserBubble(item, hazeState, glassReduced)
+        ChatStore.ROLE_USER -> UserBubble(item)
         ChatStore.ROLE_TASK -> TaskCard(
-            item, worker, workerNodeId, workerNodeLabel, onOpenWorker, hazeState, glassReduced,
+            item, worker, workerNodeId, workerNodeLabel, onOpenWorker,
         )
         ChatStore.ROLE_EVENT -> WorkerEventRow(item)
-        else -> AssistantRow(item, onRetry, hazeState, glassReduced)
+        else -> AssistantRow(item, onRetry)
     }
 }
 
@@ -141,12 +138,9 @@ private fun WorkerEventRow(item: TimelineItem) {
 }
 
 @Composable
-private fun UserBubble(item: TimelineItem, hazeState: HazeState?, glassReduced: Boolean) {
+private fun UserBubble(item: TimelineItem) {
     val palette = LocalCollabColors.current
-    val spec = GlassSpec.forStreaming(
-        GlassSpec.userBubble(isSystemInDarkTheme(), palette.userBubble),
-        glassReduced,
-    )
+    val spec = GlassSpec.userBubble(isSystemInDarkTheme(), palette.userBubble)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -162,7 +156,6 @@ private fun UserBubble(item: TimelineItem, hazeState: HazeState?, glassReduced: 
             )
         }
         GlassCard(
-            hazeState = hazeState,
             spec = spec,
             shape = RoundedCornerShape(
                 topStart = 20.dp,
@@ -191,14 +184,9 @@ private fun UserBubble(item: TimelineItem, hazeState: HazeState?, glassReduced: 
 private fun AssistantRow(
     item: TimelineItem,
     onRetry: (String) -> Unit,
-    hazeState: HazeState?,
-    glassReduced: Boolean,
 ) {
     val dark = isSystemInDarkTheme()
-    val errorSpec = GlassSpec.forStreaming(
-        GlassSpec.error(dark, MaterialTheme.colorScheme.errorContainer),
-        glassReduced,
-    )
+    val errorSpec = GlassSpec.error(dark, MaterialTheme.colorScheme.errorContainer)
     val hasBody = when (item.status) {
         ChatStore.STATUS_ERROR_NO_KEY, ChatStore.STATUS_ERROR, ChatStore.STATUS_STOPPED -> true
         else -> item.content.isNotBlank()
@@ -226,7 +214,6 @@ private fun AssistantRow(
                 item.status == ChatStore.STATUS_ERROR_NO_KEY -> ErrorMessage(
                     text = stringResource(R.string.error_no_api_key),
                     spec = errorSpec,
-                    hazeState = hazeState,
                 )
 
                 item.status == ChatStore.STATUS_ERROR -> ErrorMessage(
@@ -236,7 +223,6 @@ private fun AssistantRow(
                         stringResource(R.string.message_error_label, item.content)
                     },
                     spec = errorSpec,
-                    hazeState = hazeState,
                 )
 
                 item.status == ChatStore.STATUS_STOPPED -> {
@@ -284,8 +270,6 @@ private fun TaskCard(
     workerNodeId: String?,
     workerNodeLabel: String?,
     onOpenWorker: (String, String?) -> Unit,
-    hazeState: HazeState?,
-    glassReduced: Boolean,
 ) {
     val workerId = item.refId
     val title = worker?.let { WorkerDisplay.title(it) }?.takeIf { it.isNotBlank() }
@@ -296,7 +280,7 @@ private fun TaskCard(
     val activity = worker?.currentActivity?.takeIf { it.isNotBlank() }
     val error = worker?.error?.takeIf { it.isNotBlank() }
     val tier = worker?.let { WorkerCardLogic.tier(it) }
-    val spec = GlassSpec.forStreaming(GlassSpec.card(isSystemInDarkTheme()), glassReduced)
+    val spec = GlassSpec.card(isSystemInDarkTheme())
     // Legacy persisted task rows can contain old brief/result in item.content; always ignore it.
     val summary = when {
         error != null -> stringResource(R.string.worker_error_label, error)
@@ -311,7 +295,6 @@ private fun TaskCard(
         Modifier
     }
     GlassCard(
-        hazeState = hazeState,
         spec = spec,
         shape = shape,
         modifier = Modifier

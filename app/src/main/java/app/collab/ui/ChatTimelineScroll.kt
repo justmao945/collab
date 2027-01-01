@@ -19,13 +19,10 @@ import app.collab.TimelineFollow
 import app.collab.TimelineItem
 import kotlin.coroutines.resume
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
-
-internal const val GLASS_SETTLE_DELAY_MS = 150L
 
 internal val FollowStateSaver = Saver<TimelineChipState, Boolean>(
     save = { it == TimelineChipState.AtBottom },
@@ -46,26 +43,6 @@ internal data class FollowFrame(
     val userScrolling: Boolean,
     val scrolling: Boolean,
 )
-
-/** Cards draw the solid fallback while scrolling and for a short settle delay afterwards. */
-@Composable
-internal fun GlassScrollPhaseEffect(
-    listState: LazyListState,
-    glassSolid: MutableState<Boolean>,
-) {
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.isScrollInProgress }
-            .distinctUntilChanged()
-            .collectLatest { scrolling ->
-                if (scrolling) {
-                    glassSolid.value = true
-                } else {
-                    delay(GLASS_SETTLE_DELAY_MS)
-                    glassSolid.value = false
-                }
-            }
-    }
-}
 
 /**
  * Stable follow/chip state machine. Only user movement toward older rows flips the chip to

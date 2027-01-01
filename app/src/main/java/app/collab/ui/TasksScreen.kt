@@ -56,8 +56,6 @@ import app.collab.CollabViewModel
 import app.collab.FunctionItem
 import app.collab.R
 import app.collab.UiLogic
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.haze
 
 private const val TASKS_MODE_TASKS = "tasks"
 private const val TASKS_MODE_SCHEDULES = "schedules"
@@ -73,7 +71,6 @@ fun TasksScreen(
     val pageCount = UiLogic.historyPageCount(historyWorkers)
     var historyPage by rememberSaveable { mutableIntStateOf(1) }
     var selectedMode by rememberSaveable { mutableStateOf(TASKS_MODE_TASKS) }
-    val hazeState = remember { HazeState() }
     val currentPage = historyPage.coerceIn(1, pageCount)
     LaunchedEffect(pageCount) {
         if (historyPage != currentPage) historyPage = currentPage
@@ -88,11 +85,7 @@ fun TasksScreen(
             .background(MaterialTheme.colorScheme.background)
             .testTag("tasks_screen"),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .haze(hazeState),
-        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize()) {
                 CollabBackBar(
                     title = stringResource(R.string.tasks_title),
@@ -219,7 +212,6 @@ fun TasksScreen(
             onSelect = { selectedMode = it },
             workerCount = totalWorkers,
             scheduleCount = state.schedules.size,
-            hazeState = hazeState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
@@ -234,7 +226,6 @@ private fun TasksModePill(
     onSelect: (String) -> Unit,
     workerCount: Int,
     scheduleCount: Int,
-    hazeState: HazeState,
     modifier: Modifier = Modifier,
 ) {
     val indicatorOffset by animateDpAsState(
@@ -242,7 +233,6 @@ private fun TasksModePill(
         label = "tasks_mode_indicator",
     )
     GlassCard(
-        hazeState = hazeState,
         spec = GlassSpec.card(isSystemInDarkTheme()),
         shape = RoundedCornerShape(50),
         modifier = modifier

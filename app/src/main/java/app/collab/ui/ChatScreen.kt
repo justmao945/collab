@@ -61,8 +61,6 @@ import app.collab.R
 import app.collab.TimelineChipState
 import app.collab.UiLogic
 import app.collab.provider.ProviderCatalog
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.haze
 import kotlinx.coroutines.launch
 
 @Composable
@@ -80,8 +78,6 @@ fun ChatScreen(
     val contextDismissDescription = stringResource(R.string.context_detail_dismiss)
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val hazeState = remember { HazeState() }
-    val glassSolid = remember { mutableStateOf(false) }
     val userScrollActive = remember { mutableStateOf(false) }
     val timeline = state.timeline
     val latestTimeline = rememberUpdatedState(timeline)
@@ -113,7 +109,6 @@ fun ChatScreen(
         }
     }
 
-    GlassScrollPhaseEffect(listState, glassSolid)
     TimelineFollowEffect(
         listState = listState,
         latestTimeline = latestTimeline,
@@ -122,20 +117,17 @@ fun ChatScreen(
         userScrollActive = userScrollActive,
     )
 
-    CompositionLocalProvider(LocalGlassSolid provides glassSolid) {
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .testTag("chat_screen"),
     ) {
-        Box(modifier = Modifier.fillMaxSize().haze(hazeState)) {
-            WallpaperBackdrop(
-                wallpaperId = state.wallpaper,
-                customAvailable = state.customWallpaperAvailable,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
+        WallpaperBackdrop(
+            wallpaperId = state.wallpaper,
+            customAvailable = state.customWallpaperAvailable,
+            modifier = Modifier.fillMaxSize(),
+        )
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -186,8 +178,6 @@ fun ChatScreen(
                                         workerNodeLabel = state.nodeLabel(workerNodeId),
                                         onOpenWorker = openWorker,
                                         onRetry = retryPrompt,
-                                        hazeState = hazeState,
-                                        glassReduced = state.directorActive,
                                     )
                                 }
                             }
@@ -350,7 +340,6 @@ fun ChatScreen(
                 )
             }
         }
-    }
     }
 }
 

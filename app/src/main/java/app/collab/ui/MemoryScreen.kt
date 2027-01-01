@@ -185,7 +185,6 @@ private fun MemoryEntryCard(
         entry.key,
     )
     GlassCard(
-        hazeState = null,
         spec = GlassSpec.card(isSystemInDarkTheme()),
         shape = RoundedCornerShape(18.dp),
         modifier = Modifier

@@ -23,7 +23,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Captures v2 glass surfaces over DEFAULT/MIST/AURORA and the FAB Stop state in both themes. */
+/** Captures v2 card surfaces over DEFAULT/MIST/AURORA and the FAB Stop state in both themes. */
 @RunWith(AndroidJUnit4::class)
 class RedesignScreenshotsTest {
     @get:Rule
@@ -47,7 +47,7 @@ class RedesignScreenshotsTest {
     }
 
     @Test
-    fun glassCardsOverDefaultMistAuroraInLightAndDark() {
+    fun cardsOverDefaultMistAuroraAreOpaqueInLightAndDark() {
         val interiorPixels = mutableListOf<Int>()
         try {
             for ((theme, night) in listOf("light" to "no", "dark" to "yes")) {
@@ -66,7 +66,7 @@ class RedesignScreenshotsTest {
                     composeRule.waitForIdle()
                     SystemClock.sleep(600)
                     composeRule.waitForIdle()
-                    RedesignScreens.capture("glass_${theme}_${wallpaper}")
+                    RedesignScreens.capture("cards_${theme}_${wallpaper}")
                     val task = bounds("timeline_task")
                     val screenHeight = bounds("chat_screen").height
                     val sampleY = ((task.bottom - 4f * composeRule.density.density) / screenHeight)
@@ -74,9 +74,9 @@ class RedesignScreenshotsTest {
                     themePixels += cardPixel
                 }
                 assertTrue(
-                    "glass is translucent over wallpapers in $theme: " +
+                    "cards stay opaque over wallpapers in $theme: " +
                         themePixels.joinToString { Integer.toHexString(it) },
-                    themePixels.distinct().size >= 2,
+                    themePixels.distinct().size == 1,
                 )
                 interiorPixels += themePixels
             }
@@ -84,7 +84,7 @@ class RedesignScreenshotsTest {
             closeScenario()
             CollabTestSupport.setNightMode("no")
         }
-        assertTrue("light and dark glass differ", interiorPixels.distinct().size >= 2)
+        assertTrue("light and dark cards differ", interiorPixels.distinct().size >= 2)
     }
 
     @Test

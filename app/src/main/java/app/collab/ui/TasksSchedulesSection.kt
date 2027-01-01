@@ -94,7 +94,6 @@ private fun ScheduleCard(schedule: ScheduleEntry) {
     var promptExpanded by rememberSaveable(schedule.id) { mutableStateOf(false) }
     var reportExpanded by rememberSaveable(schedule.id) { mutableStateOf(false) }
     GlassCard(
-        hazeState = null,
         spec = GlassSpec.card(isSystemInDarkTheme()),
         shape = RoundedCornerShape(18.dp),
         modifier = Modifier
