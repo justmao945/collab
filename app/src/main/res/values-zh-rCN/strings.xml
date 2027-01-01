@@ -72,7 +72,7 @@
     <string name="database_reset_confirm_action">重置</string>
 
     <string name="tasks_title">任务</string>
-    <string name="tasks_tab_tasks">任务</string>
+    <string name="tasks_tab_tasks">开发</string>
     <string name="tasks_tab_schedules">定时</string>
     <string name="schedules_empty_hint">还没有定时任务。在对话里让智能体添加。</string>
     <string name="tasks_current_section_title">进行中</string>
