@@ -35,6 +35,8 @@ import app.collab.model.ChildAgentExecutorId
 import app.collab.model.ChildAgentExecutorIds
 import app.collab.model.ChildAgentExecutorLabels
 import app.collab.model.ChildAgentTier
+import app.collab.model.ChildTierModelOverride
+import app.collab.model.ChildTierModelOverrides
 import app.collab.model.NodeAgentItem
 import app.collab.model.agentsFor
 import app.collab.model.distinctModelNames
@@ -266,6 +268,7 @@ internal fun ChildAgentGroupTierCard(
     executorId: ChildAgentExecutorId,
     item: NodeAgentItem?,
     onOpenDetail: (NodeAgentItem) -> Unit,
+    override: ChildTierModelOverride? = null,
 ) {
     val accent = tierAccent(tier)
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -318,7 +321,7 @@ internal fun ChildAgentGroupTierCard(
             val chips = if (item == null) {
                 listOf(TierConfigChip(stringResource(R.string.child_agent_tier_unavailable_here)))
             } else {
-                childAgentConfigChips(item, executorId)
+                childAgentConfigChips(item, executorId, override)
             }
             TierSummaryChips(tierId = tier.id, chips = chips)
         }
@@ -367,26 +370,35 @@ private fun TierSummaryChips(
 internal fun childAgentConfigChips(
     item: NodeAgentItem,
     executor: ChildAgentExecutorId,
+    override: ChildTierModelOverride? = null,
 ): List<TierConfigChip> {
     if (!item.configured) return listOf(TierConfigChip(stringResource(R.string.child_agent_unconfigured)))
     val model = item.modelName.ifBlank { item.modelAlias }.trim()
-    val effort = item.effort.takeIf { it.isNotBlank() }?.let { effortLabel(it) }
-    val effortChip = effort?.let {
-        TierConfigChip(stringResource(R.string.child_agent_summary_effort, it))
-    }
     return when (executor) {
         ChildAgentExecutorIds.BUILTIN -> {
+            val activeOverride = ChildTierModelOverrides.validOverride(override)
+            val overrideModel = ChildTierModelOverrides.modelSpec(activeOverride)
+            val effectiveModel = overrideModel?.name ?: model
+            val effectiveEffort = activeOverride?.effort ?: item.effort
             val modelChip = TierConfigChip(
-                model.ifEmpty { stringResource(R.string.worker_none) },
+                effectiveModel.ifEmpty { stringResource(R.string.worker_none) },
                 flexible = true,
             )
-            val contextChip = ModelCatalog.find(item.provider, item.modelId)
-                ?.contextWindowTokens
+            val effortChip = effectiveEffort.takeIf { it.isNotBlank() }
+                ?.let { effortLabel(it) }
+                ?.let { TierConfigChip(stringResource(R.string.child_agent_summary_effort, it)) }
+            val contextTokens = overrideModel?.contextWindowTokens
+                ?: ModelCatalog.find(item.provider, item.modelId)?.contextWindowTokens
+            val contextChip = contextTokens
                 ?.let { contextWindowText(it) }
                 ?.let { TierConfigChip(stringResource(R.string.child_agent_summary_context, it)) }
             listOfNotNull(modelChip, effortChip, contextChip)
         }
         else -> {
+            val effort = item.effort.takeIf { it.isNotBlank() }?.let { effortLabel(it) }
+            val effortChip = effort?.let {
+                TierConfigChip(stringResource(R.string.child_agent_summary_effort, it))
+            }
             val role = item.role.trim()
             val roleChip = role.takeIf { it.isNotEmpty() }
                 ?.let { TierConfigChip(stringResource(R.string.child_agent_role_summary, it)) }

@@ -154,6 +154,11 @@ fun CollabApp(viewModel: CollabViewModel) {
                                 state = state,
                                 viewModel = viewModel,
                             )
+                            is AppRoute.ChildAgentTierModel -> AgentModelPickerScreen(
+                                state = state,
+                                viewModel = viewModel,
+                                target = ModelPickerTarget.ChildTier(route.tierId, route.nodeId),
+                            )
                             AppRoute.LargeModels -> LargeModelsScreen(state = state, viewModel = viewModel)
                             is AppRoute.ProviderDetail -> ProviderDetailScreen(
                                 providerId = route.providerId,

@@ -176,7 +176,7 @@
     <string name="child_agent_group_use">使用此智能体</string>
     <string name="child_agent_summary_effort">思考强度 %1$s</string>
     <string name="child_agent_summary_context">%1$s 上下文</string>
-    <string name="child_agent_group_desc_builtin">节点内置的原生智能体循环，模型与思考强度在电脑端 config.json 的 agents 中配置</string>
+    <string name="child_agent_group_desc_builtin">节点内置的原生智能体循环。默认跟随电脑端配置，点进档位可在手机端指定模型与思考强度</string>
     <string name="child_agent_group_desc_omp">由桌面 omp 执行，沿用其模型、工具与技能</string>
     <string name="child_agent_group_desc_unknown">来自节点目录的执行器</string>
     <string name="child_agent_group_tiers">%1$d 档</string>
@@ -191,6 +191,13 @@
     <string name="child_agent_role_summary">角色 %1$s</string>
     <string name="child_agent_context_window_label">上下文窗口</string>
     <string name="child_agent_default">默认</string>
+    <string name="child_agent_model_customized">已自定义</string>
+    <string name="child_agent_model_choose">点击更换模型</string>
+    <string name="child_agent_effort_override_hint">在手机端为该档位指定，创建子任务时生效；恢复默认后跟随 Node 配置。</string>
+    <string name="child_agent_reset_model_override">恢复默认配置</string>
+    <string name="child_agent_tier_model_picker_hint">子智能体在 Node 上运行，使用 Node 的模型密钥；模型与思考强度保存在本机，对该档位后续创建的子任务生效。</string>
+    <string name="child_agent_provider_node_configured">Node 已配置密钥</string>
+    <string name="child_agent_provider_node_missing">Node 未配置密钥</string>
     <string name="node_title">能力</string>
     <string name="node_add_action">添加节点</string>
     <string name="node_status_label">状态</string>

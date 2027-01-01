@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -20,10 +21,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.collab.AppRoute
 import app.collab.CollabUiState
 import app.collab.CollabViewModel
 import app.collab.R
 import app.collab.model.ChildAgentExecutorIds
+import app.collab.model.ChildAgentTier
+import app.collab.model.ChildTierModelOverrides
 import app.collab.model.ContextUsage
 import app.collab.model.DEFAULT_THRESHOLD_PERCENT
 import app.collab.model.MAX_THRESHOLD_PERCENT
@@ -31,6 +35,7 @@ import app.collab.model.MIN_THRESHOLD_PERCENT
 import app.collab.model.NodeAgentDetail
 import app.collab.model.isResolvedModelName
 import app.collab.provider.ProviderCatalog
+import app.collab.saveBuiltinTierModelOverride
 import java.text.NumberFormat
 
 /** Read-only detail for one child agent fetched from the paired Node on entry. */
@@ -66,7 +71,7 @@ fun ChildAgentDetailScreen(
                 )
             }
             when {
-                detail != null -> ChildAgentDetailContent(detail)
+                detail != null -> ChildAgentDetailContent(detail, state, viewModel, nodeId)
                 state.childAgentDetailLoading -> Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -104,11 +109,16 @@ fun ChildAgentDetailScreen(
 }
 
 @Composable
-private fun ChildAgentDetailContent(detail: NodeAgentDetail) {
+private fun ChildAgentDetailContent(
+    detail: NodeAgentDetail,
+    state: CollabUiState,
+    viewModel: CollabViewModel,
+    nodeId: String?,
+) {
     if (ChildAgentExecutorIds.resolve(detail.executor, detail.id) == ChildAgentExecutorIds.OMP) {
         OmpChildAgentDetailContent(detail)
     } else {
-        BuiltinChildAgentDetailContent(detail)
+        BuiltinChildAgentDetailContent(detail, state, viewModel, nodeId)
     }
 }
 
@@ -122,23 +132,40 @@ internal fun childAgentTriggerTokens(contextWindow: Int, thresholdPercent: Int):
     contextWindow.coerceAtLeast(0).toLong() * childAgentThresholdPercent(thresholdPercent) / 100
 
 @Composable
-private fun BuiltinChildAgentDetailContent(detail: NodeAgentDetail) {
+private fun BuiltinChildAgentDetailContent(
+    detail: NodeAgentDetail,
+    state: CollabUiState,
+    viewModel: CollabViewModel,
+    nodeId: String?,
+) {
     // The Node reports its configurable compaction threshold; older/omp payloads omit it and
     // decode to the 50% default. Display clamps it to the phone-local 10..95 range.
     val thresholdPercent = childAgentThresholdPercent(detail.contextThresholdPercent)
     val triggerTokens = childAgentTriggerTokens(detail.contextWindow, thresholdPercent)
     val tokenFormatter = remember { NumberFormat.getIntegerInstance() }
-    val provider = ProviderCatalog.resolve(detail.provider)
-    val providerLabel = ProviderCatalog.find(detail.provider)?.name
+    val tierId = ChildAgentTier.resolve(detail.tier, detail.id)?.id ?: detail.id
+    val effective = ChildTierModelOverrides.resolveEffective(
+        tierId = tierId,
+        nodeModelName = detail.modelName,
+        nodeModelId = detail.modelId,
+        nodeProvider = detail.provider,
+        nodeEffort = detail.effort,
+        overrides = state.builtinTierModelOverrides,
+    )
+    val override = effective.override
+    val overrideSpec = ChildTierModelOverrides.modelSpec(override)
+    val provider = overrideSpec?.let { ProviderCatalog.require(it.providerId) }
+        ?: ProviderCatalog.resolve(detail.provider)
+    val providerLabel = overrideSpec?.let { ProviderCatalog.require(it.providerId).name }
+        ?: ProviderCatalog.find(detail.provider)?.name
         ?: detail.provider.ifBlank { stringResource(R.string.worker_none) }
-    val modelName = listOf(detail.modelName, detail.modelAlias, detail.modelId)
-        .firstOrNull { it.isNotBlank() }
+    val modelName = overrideSpec?.name
+        ?: listOf(detail.modelName, detail.modelAlias, detail.modelId)
+            .firstOrNull { it.isNotBlank() }
         ?: stringResource(R.string.worker_none)
-    val effortText = if (detail.effort.isBlank()) {
-        stringResource(R.string.worker_none)
-    } else {
-        effortLabel(detail.effort)
-    }
+    val contextWindowTokens = overrideSpec?.contextWindowTokens
+        ?: detail.contextWindow.takeIf { it > 0 }?.toLong()
+    val effectiveEffort = effective.effort
 
     SettingsPageHint(detail.description.ifBlank { stringResource(R.string.worker_none) })
 
@@ -147,23 +174,40 @@ private fun BuiltinChildAgentDetailContent(detail: NodeAgentDetail) {
         provider = provider,
         providerLabel = providerLabel,
         modelName = modelName,
-        contextWindowTokens = detail.contextWindow.takeIf { it > 0 }?.toLong(),
-        statusText = stringResource(R.string.agent_read_only_status),
-        statusHighlighted = false,
+        contextWindowTokens = contextWindowTokens,
+        statusText = stringResource(
+            if (override != null) R.string.child_agent_model_customized
+            else R.string.child_agent_model_choose,
+        ),
+        statusHighlighted = override != null,
         statusTag = "child_agent_status",
         contentTag = "child_agent_detail_summary",
-        onClick = null,
+        onClick = {
+            viewModel.navigate(AppRoute.ChildAgentTierModel(tierId, nodeId))
+        },
     )
 
     AgentPreferencesCard(
         effortContent = {
             AgentPreferenceHeader(
                 title = stringResource(R.string.agent_effort_label),
-                hint = stringResource(R.string.agent_effort_hint),
+                hint = stringResource(R.string.child_agent_effort_override_hint),
             )
-            ReadOnlyPreferenceValue(
-                text = effortText,
-                valueTag = "child_agent_effort_value",
+            SegmentedChoice(
+                options = ProviderCatalog.EFFORTS.map { it to effortLabel(it) },
+                selected = effectiveEffort.takeIf { it in ProviderCatalog.EFFORTS },
+                onSelect = { selectedEffort ->
+                    viewModel.saveBuiltinTierModelOverride(
+                        tierId = tierId,
+                        modelId = ChildTierModelOverrides.effortSelectionModelId(
+                            detailModelId = detail.modelId,
+                            tierId = tierId,
+                            override = override,
+                        ),
+                        effort = selectedEffort,
+                    )
+                },
+                tagPrefix = "child_agent_effort",
             )
         },
         thresholdContent = {
@@ -189,6 +233,17 @@ private fun BuiltinChildAgentDetailContent(detail: NodeAgentDetail) {
             )
         },
     )
+
+    if (override != null) {
+        OutlinedButton(
+            onClick = { viewModel.saveBuiltinTierModelOverride(tierId, null, null) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("child_agent_reset_model_override"),
+        ) {
+            Text(text = stringResource(R.string.child_agent_reset_model_override))
+        }
+    }
 
     AgentContextCard(
         prompt = detail.prompt.ifBlank { stringResource(R.string.worker_none) },

@@ -7,7 +7,9 @@ import app.collab.data.WorkerBriefStore
 import app.collab.data.WorkerSummaryStore
 import app.collab.data.trackWorkerMutation
 import app.collab.model.ACTIVE_WORKER_STATUSES
+import app.collab.model.ChildAgentExecutorIds
 import app.collab.model.ChildAgentTier
+import app.collab.model.ChildTierModelOverrides
 import app.collab.model.agentFor
 import app.collab.model.ModelToolCall
 import app.collab.model.NodeConnection
@@ -91,13 +93,25 @@ internal class DirectorNodeTools(
     suspend fun agentListTool(): String {
         val paired = nodes.pairedNodes()
         val executor = settings.getChildAgentExecutor()
+        val overrides = if (executor == ChildAgentExecutorIds.BUILTIN) {
+            settings.getBuiltinTierModelOverrides()
+        } else {
+            emptyMap()
+        }
         val entries = ArrayList<JsonObject>()
         for (node in paired) {
             nodes.ensureCatalog(node)
             val catalogAgents = cache.catalog.agents(node.nodeId)
             for (tier in ChildAgentTier.ordered) {
                 val agent = catalogAgents.agentFor(tier, executor)
-                entries += tierAgentJson(node, tier, executor, agent?.id.orEmpty(), agent)
+                entries += tierAgentJson(
+                    node = node,
+                    tier = tier,
+                    executor = executor,
+                    profileId = agent?.id.orEmpty(),
+                    agent = agent,
+                    modelOverride = ChildTierModelOverrides.effectiveOverrideFor(tier.id, overrides),
+                )
             }
         }
         return buildJsonObject {
@@ -117,6 +131,11 @@ internal class DirectorNodeTools(
             "Unknown tier '$tierId'; use small, good, or slow.",
         )
         val executor = settings.getChildAgentExecutor()
+        val tierOverride = if (executor == ChildAgentExecutorIds.BUILTIN) {
+            settings.getBuiltinTierModelOverride(tier.id)
+        } else {
+            null
+        }
         val nodeFilter = args.optionalNodeId()
         val name = args.optionalString("name")?.trim().orEmpty()
         if (name.isEmpty() || name.length > 80) {
@@ -174,6 +193,8 @@ internal class DirectorNodeTools(
                     profileId = profileId,
                     title = name,
                     brief = brief,
+                    model = tierOverride?.modelId,
+                    effort = tierOverride?.effort,
                 ),
             )
         }

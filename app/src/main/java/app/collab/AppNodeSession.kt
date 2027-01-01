@@ -9,6 +9,7 @@ import app.collab.data.WorkerSummaryStore
 import app.collab.data.trackWorkerMutation
 import app.collab.model.NodeAgentDetail
 import app.collab.model.NodeConnection
+import app.collab.model.NodeProvider
 import app.collab.model.PairedNode
 import app.collab.model.RemoteNodeCachePolicy
 import app.collab.model.WorkerSummary
@@ -66,6 +67,16 @@ class AppNodeSession(
             val connection = paired.toConnection(endpoint)
             gateway.connect(connection)
             gateway.getAgent(connection, agentId)
+        }
+    }
+
+    /** Provider key configuration reported by the Node (never the phone-local key state). */
+    suspend fun getProviders(nodeId: String? = null): List<NodeProvider> {
+        val paired = resolvePaired(nodeId)
+        return router.run(paired.nodeId, paired.endpoints) { endpoint ->
+            val connection = paired.toConnection(endpoint)
+            gateway.connect(connection)
+            gateway.getProviders(connection)
         }
     }
 

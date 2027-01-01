@@ -153,6 +153,8 @@ data class WorkerCreateRequest(
     val profileId: String,
     val title: String,
     val brief: String,
+    val model: String? = null,
+    val effort: String? = null,
 )
 
 /** New Node result digest endpoint; bounded to 8 KiB result and 64 changed paths. */

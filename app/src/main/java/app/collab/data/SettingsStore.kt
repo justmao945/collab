@@ -5,6 +5,9 @@ import app.collab.db.SettingEntity
 import app.collab.model.AgentSettings
 import app.collab.model.ChildAgentExecutorId
 import app.collab.model.ChildAgentExecutorPrefs
+import app.collab.model.ChildAgentTier
+import app.collab.model.ChildTierModelOverride
+import app.collab.model.ChildTierModelOverrides
 import app.collab.model.DEFAULT_AGENT_PROMPT
 import app.collab.model.DEFAULT_THRESHOLD_PERCENT
 import app.collab.model.MAX_THRESHOLD_PERCENT
@@ -42,6 +45,45 @@ class SettingsStore(
         childAgentMutex.withLock {
             val next = ChildAgentExecutorPrefs.executor(executor)
             dao.put(SettingEntity(KEY_CHILD_AGENT_EXECUTOR, ChildAgentExecutorPrefs.encode(next)))
+        }
+    }
+
+    /** Phone-local built-in tier model/effort overrides; absent tiers follow the Node config. */
+    fun observeBuiltinTierModelOverrides(): Flow<Map<String, ChildTierModelOverride>> =
+        observeSetting(ChildTierModelOverrides.KEY).map(ChildTierModelOverrides::decodeOverrides)
+
+    suspend fun getBuiltinTierModelOverrides(): Map<String, ChildTierModelOverride> =
+        ChildTierModelOverrides.decodeOverrides(dao.get(ChildTierModelOverrides.KEY))
+
+    suspend fun getBuiltinTierModelOverride(tierId: String): ChildTierModelOverride? {
+        val tier = ChildAgentTier.fromId(tierId) ?: return null
+        return getBuiltinTierModelOverrides()[tier.id]
+    }
+
+    suspend fun saveBuiltinTierModelOverride(
+        tierId: String,
+        override: ChildTierModelOverride?,
+    ) {
+        val tier = ChildAgentTier.fromId(tierId)
+            ?: throw IllegalArgumentException("Unsupported child agent tier: $tierId")
+        val normalized = if (override == null) {
+            null
+        } else {
+            val model = ModelCatalog.models.firstOrNull { it.modelId == override.modelId.trim() }
+                ?: throw IllegalArgumentException("Unsupported model: ${override.modelId}")
+            val effort = override.effort.trim()
+            require(effort in model.efforts) { "Unsupported thinking effort: $effort" }
+            ChildTierModelOverride(model.modelId, effort)
+        }
+        childAgentMutex.withLock {
+            val next = getBuiltinTierModelOverrides().toMutableMap()
+            if (normalized == null) next.remove(tier.id) else next[tier.id] = normalized
+            dao.put(
+                SettingEntity(
+                    ChildTierModelOverrides.KEY,
+                    ChildTierModelOverrides.encodeOverrides(next),
+                ),
+            )
         }
     }
 
@@ -221,6 +263,7 @@ class SettingsStore(
         const val KEY_CHAT_WALLPAPER = "chat_wallpaper"
         const val KEY_CHILD_AGENT_EXECUTOR = ChildAgentExecutorPrefs.KEY
         const val KEY_CHILD_AGENT_EXECUTORS_LEGACY = ChildAgentExecutorPrefs.LEGACY_KEY
+        const val KEY_BUILTIN_TIER_MODEL_OVERRIDES = ChildTierModelOverrides.KEY
 
         /**
          * Legacy key for a user-edited Director prompt. It is never written and always ignored:

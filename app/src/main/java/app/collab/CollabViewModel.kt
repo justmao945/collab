@@ -262,6 +262,11 @@ class CollabViewModel(
                 _uiState.update { it.copy(scheduledAgentModel = config) }
             }
         }
+        launchCollector {
+            stores.settings.observeBuiltinTierModelOverrides().collect { overrides ->
+                _uiState.update { it.copy(builtinTierModelOverrides = overrides) }
+            }
+        }
     }
 
     fun onDraftChange(value: String) = updateDraftValue(value)

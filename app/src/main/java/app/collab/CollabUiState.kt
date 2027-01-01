@@ -13,6 +13,7 @@ import app.collab.model.ACTIVE_WORKER_STATUSES
 import app.collab.model.AgentSettings
 import app.collab.model.ChildAgentExecutorId
 import app.collab.model.ChildAgentExecutorPrefs
+import app.collab.model.ChildTierModelOverride
 import app.collab.model.NodeAgent
 import app.collab.model.NodeAgentDetail
 import app.collab.model.NodeAgentItem
@@ -50,6 +51,7 @@ sealed interface AppRoute {
         val nodeId: String? = null,
     ) : AppRoute
     data class ChildAgentDetail(val agentId: String, val nodeId: String? = null) : AppRoute
+    data class ChildAgentTierModel(val tierId: String, val nodeId: String? = null) : AppRoute
     data object LargeModels : AppRoute
     data class ProviderDetail(val providerId: String) : AppRoute
     data object Agent : AppRoute
@@ -77,6 +79,9 @@ object RouteCodec {
         is AppRoute.ChildAgentDetail -> route.nodeId?.let {
             "settings:agents:children:$it:${route.agentId}"
         } ?: "settings:agents:children:${route.agentId}"
+        is AppRoute.ChildAgentTierModel -> route.nodeId?.let {
+            "settings:agents:children-model:$it:${route.tierId}"
+        } ?: "settings:agents:children-model:${route.tierId}"
         AppRoute.LargeModels -> "settings:models"
         is AppRoute.ProviderDetail -> "settings:provider:${route.providerId}"
         AppRoute.Agent -> "settings:agent"
@@ -102,6 +107,14 @@ object RouteCodec {
             raw == "settings" -> AppRoute.Settings
             raw == "settings:agents" -> AppRoute.Agents
             raw == "settings:agents:children" -> AppRoute.ChildAgents
+            raw.startsWith("settings:agents:children-model:") -> {
+                val rest = raw.removePrefix("settings:agents:children-model:")
+                val split = rest.indexOf(':')
+                if (split > 0) AppRoute.ChildAgentTierModel(
+                    rest.substring(split + 1),
+                    rest.substring(0, split),
+                ) else AppRoute.ChildAgentTierModel(rest)
+            }
             raw.startsWith("settings:agents:children:group:") -> {
                 val rest = raw.removePrefix("settings:agents:children:group:")
                 val split = rest.indexOf(':')
@@ -155,6 +168,7 @@ object RouteCodec {
         AppRoute.ChildAgents -> AppRoute.Agents
         is AppRoute.ChildAgentGroup -> AppRoute.ChildAgents
         is AppRoute.ChildAgentDetail -> AppRoute.ChildAgents
+        is AppRoute.ChildAgentTierModel -> AppRoute.ChildAgentDetail(route.tierId, route.nodeId)
         AppRoute.LargeModels -> AppRoute.Settings
         is AppRoute.ProviderDetail -> AppRoute.LargeModels
         AppRoute.Agent -> AppRoute.Agents
@@ -385,6 +399,8 @@ data class CollabUiState(
     val workerBriefs: Map<String, String> = emptyMap(),
     val agents: List<NodeAgentItem> = emptyList(),
     val childAgentExecutor: ChildAgentExecutorId = ChildAgentExecutorPrefs.default(),
+    val builtinTierModelOverrides: Map<String, ChildTierModelOverride> = emptyMap(),
+    val nodeModelProviders: Map<String, Boolean> = emptyMap(),
     val projects: List<NodeProjectItem> = emptyList(),
     val pairedNodes: List<PairedNode> = emptyList(),
     val syncStatusByNode: Map<String, SyncStatus> = emptyMap(),

@@ -176,7 +176,7 @@
     <string name="child_agent_group_use">Use this agent</string>
     <string name="child_agent_summary_effort">Thinking %1$s</string>
     <string name="child_agent_summary_context">%1$s context</string>
-    <string name="child_agent_group_desc_builtin">The node\'s native agent loop; models and thinking levels are configured in the desktop config.json agents section.</string>
+    <string name="child_agent_group_desc_builtin">The node\'s native agent loop. Defaults come from Node config; tap a tier to choose its model and thinking on this phone.</string>
     <string name="child_agent_group_desc_omp">Runs through desktop omp with its own model, tools and skills.</string>
     <string name="child_agent_group_desc_unknown">Executor from the node catalog.</string>
     <string name="child_agent_group_tiers" tools:ignore="PluralsCandidate">%1$d tiers</string>
@@ -191,6 +191,13 @@
     <string name="child_agent_role_summary">Role %1$s</string>
     <string name="child_agent_context_window_label">Context window</string>
     <string name="child_agent_default">default</string>
+    <string name="child_agent_model_customized">Customized</string>
+    <string name="child_agent_model_choose">Tap to change model</string>
+    <string name="child_agent_effort_override_hint">Set on this phone for this tier; applies when new subtasks are created. Restore defaults to follow the Node config.</string>
+    <string name="child_agent_reset_model_override">Restore defaults</string>
+    <string name="child_agent_tier_model_picker_hint">Child agents run on the Node using its model keys. Model and thinking effort are saved on this phone and apply to new subtasks for this tier.</string>
+    <string name="child_agent_provider_node_configured">Node key configured</string>
+    <string name="child_agent_provider_node_missing">Node key not configured</string>
     <string name="node_title">Capabilities</string>
     <string name="node_add_action">Add Agent Node</string>
     <string name="node_status_label">Status</string>

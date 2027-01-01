@@ -1,6 +1,7 @@
 package app.collab
 
 import app.collab.model.NodeAgentDetail
+import app.collab.model.NodeProvider
 import app.collab.model.PairedNode
 import app.collab.model.WorkerSummary
 
@@ -29,6 +30,12 @@ suspend fun AppContainer.fetchAgentDetail(
 ): Result<NodeAgentDetail> = runSuspending {
     requireNodeSession().getAgent(agentId, nodeId)
 }
+
+/** Provider key status from the Node, used by the child-tier model picker. */
+suspend fun AppContainer.fetchNodeProviders(nodeId: String? = null): Result<List<NodeProvider>> =
+    runSuspending {
+        requireNodeSession().getProviders(nodeId)
+    }
 
 suspend fun AppContainer.steerWorker(
     workerId: String,

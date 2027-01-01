@@ -240,7 +240,7 @@ class ChildAgentsUiTest : ChildAgentComposeTestBase() {
         composeRule.onNodeWithText("omp Good").assertIsDisplayed()
         val detailTags = listOf(
             "child_agent_detail_summary", "child_agent_prompt_toggle",
-            "child_agent_tools_toggle", "child_agent_threshold_value", "child_agent_effort_value",
+            "child_agent_tools_toggle", "child_agent_threshold_value", "child_agent_effort_low",
             "child_agent_threshold_label",
         )
         assertTrue(

@@ -126,6 +126,11 @@ fun ChildAgentGroupScreen(
             ) {
                 for (tier in ChildAgentTier.ordered) {
                     val item = nodeItems.agentsFor(tier, executorId).firstOrNull()
+                    val override = if (executorId == ChildAgentExecutorIds.BUILTIN) {
+                        state.builtinTierModelOverrides[tier.id]
+                    } else {
+                        null
+                    }
                     ChildAgentGroupTierCard(
                         tier = tier,
                         executorId = executorId,
@@ -135,6 +140,7 @@ fun ChildAgentGroupScreen(
                                 AppRoute.ChildAgentDetail(row.agent.id, row.nodeId),
                             )
                         },
+                        override = override,
                     )
                 }
             }

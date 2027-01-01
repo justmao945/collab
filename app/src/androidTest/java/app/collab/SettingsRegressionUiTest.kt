@@ -169,8 +169,9 @@ class SettingsRegressionUiTest {
         waitForText("Quick mechanical", substring = true)
         waitForText("Compacts older context at 50%", substring = true)
         waitForText("Fixed by the Node runtime for child agents at 50%", substring = true)
-        composeRule.onNodeWithTag("child_agent_status").assertIsDisplayed()
-        composeRule.onNodeWithTag("child_agent_effort_value").assertTextEquals("low")
+        composeRule.onNodeWithTag("child_agent_status", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("child_agent_effort_low").assertIsSelected()
         composeRule.onNodeWithTag("child_agent_threshold_value").assertTextEquals("50%")
         composeRule.onNodeWithTag("child_agent_prompt_toggle").performClick()
         waitForText("Built-in read-only child agent prompt.")
@@ -225,7 +226,7 @@ class SettingsRegressionUiTest {
                 "child_agent_prompt_toggle",
                 "child_agent_tools_toggle",
                 "child_agent_threshold_value",
-                "child_agent_effort_value",
+                "child_agent_effort_low", "child_agent_reset_model_override",
             ).all { tag -> composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty() },
         )
         composeRule.onNodeWithTag("top_bar_back").performClick()

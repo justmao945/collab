@@ -3,6 +3,8 @@ package app.collab.director
 import app.collab.db.TodoEntity
 import app.collab.model.ChildAgentExecutorId
 import app.collab.model.ChildAgentTier
+import app.collab.model.ChildTierModelOverride
+import app.collab.model.ChildTierModelOverrides
 import app.collab.model.NodeAgent
 import app.collab.model.PairedNode
 import app.collab.model.ProjectInfo
@@ -37,7 +39,10 @@ internal fun tierAgentJson(
     executor: ChildAgentExecutorId,
     profileId: String,
     agent: NodeAgent?,
+    modelOverride: ChildTierModelOverride? = null,
 ): JsonObject = buildJsonObject {
+    val override = ChildTierModelOverrides.validOverride(modelOverride)
+    val overrideSpec = ChildTierModelOverrides.modelSpec(override)
     put("nodeId", node.nodeId)
     put("nodeName", node.nodeName)
     put("tier", tier.id)
@@ -45,9 +50,9 @@ internal fun tierAgentJson(
     put("profileId", profileId)
     put("profileName", agent?.name?.takeIf { it.isNotBlank() } ?: profileId)
     put("configured", agent?.configured ?: false)
-    put("provider", agent?.provider.orEmpty())
-    put("modelName", agent?.modelName.orEmpty())
-    put("effort", agent?.effort.orEmpty())
+    put("provider", overrideSpec?.providerId ?: agent?.provider.orEmpty())
+    put("modelName", if (overrideSpec != null && override != null) overrideSpec.name else agent?.modelName.orEmpty())
+    put("effort", if (override != null) override.effort else agent?.effort.orEmpty())
     put("role", agent?.role.orEmpty())
 }
 

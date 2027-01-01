@@ -44,12 +44,57 @@ import app.collab.AppRoute
 import app.collab.CollabUiState
 import app.collab.CollabViewModel
 import app.collab.R
+import app.collab.loadNodeProvidersForModelPicker
+import app.collab.model.ChildAgentExecutorIds
+import app.collab.model.ChildAgentTier
+import app.collab.model.ChildTierModelOverride
+import app.collab.model.ChildTierModelOverrides
+import app.collab.model.NodeAgentItem
 import app.collab.provider.ModelCatalog
 import app.collab.provider.ModelSpec
 import app.collab.provider.ProviderCatalog
+import app.collab.saveBuiltinTierModelOverride
 import app.collab.saveScheduledAgentModel
 
-enum class ModelPickerTarget { Director, ScheduledTask }
+sealed interface ModelPickerTarget {
+    data object Director : ModelPickerTarget
+    data object ScheduledTask : ModelPickerTarget
+    data class ChildTier(val tierId: String, val nodeId: String? = null) : ModelPickerTarget
+}
+
+internal fun childTierAgentItem(
+    state: CollabUiState,
+    tierId: String,
+    nodeId: String?,
+): NodeAgentItem? {
+    val tier = ChildAgentTier.fromId(tierId) ?: return null
+    val wantedNode = nodeId?.trim().orEmpty()
+    return state.agents.firstOrNull { item ->
+        (wantedNode.isEmpty() || item.nodeId == wantedNode) &&
+            ChildAgentExecutorIds.resolve(item.agent.executor, item.id) == ChildAgentExecutorIds.BUILTIN &&
+            ChildAgentTier.resolve(item.agent.tier, item.id) == tier
+    }
+}
+
+internal fun childTierModelFor(
+    override: ChildTierModelOverride?,
+    item: NodeAgentItem?,
+    tierId: String,
+): ModelSpec {
+    val overrideSpec = ChildTierModelOverrides.modelSpec(
+        ChildTierModelOverrides.validOverride(override),
+    )
+    if (overrideSpec != null) return overrideSpec
+    val itemModel = item?.let {
+        ModelCatalog.find(it.agent.provider, it.agent.modelId)
+            ?: ModelCatalog.models.firstOrNull { model -> model.modelId == it.agent.modelId.trim() }
+    }
+    return itemModel
+        ?: ModelCatalog.models.firstOrNull {
+            it.modelId == ChildTierModelOverrides.tierDefaultModelId(tierId)
+        }
+        ?: ModelCatalog.default
+}
 
 @Composable
 fun AgentModelPickerScreen(
@@ -57,17 +102,30 @@ fun AgentModelPickerScreen(
     viewModel: CollabViewModel,
     target: ModelPickerTarget = ModelPickerTarget.Director,
 ) {
+    val childTierTarget = target as? ModelPickerTarget.ChildTier
+    val childOverride = childTierTarget?.let {
+        ChildTierModelOverrides.effectiveOverrideFor(it.tierId, state.builtinTierModelOverrides)
+    }
+    val childAgent = childTierTarget?.let { childTierAgentItem(state, it.tierId, it.nodeId) }
+    val childModel = childTierTarget?.let { childTierModelFor(childOverride, childAgent, it.tierId) }
     val selectedModelKey = when (target) {
         ModelPickerTarget.Director -> state.agentSettings.model.key
         ModelPickerTarget.ScheduledTask -> state.scheduledAgentModel.resolvedModel().key
+        is ModelPickerTarget.ChildTier -> childModel?.key ?: ModelCatalog.default.key
     }
     val currentEffort = when (target) {
         ModelPickerTarget.Director -> state.agentSettings.effort
         ModelPickerTarget.ScheduledTask -> state.scheduledAgentModel.effort
+        is ModelPickerTarget.ChildTier -> childOverride?.effort
+            ?: childAgent?.agent?.effort?.takeIf { effort ->
+                effort in (childModel ?: ModelCatalog.default).efforts
+            }
+            ?: (childModel ?: ModelCatalog.default).defaultEffort
     }
     val targetTitleRes = when (target) {
         ModelPickerTarget.Director -> R.string.settings_agent_title
         ModelPickerTarget.ScheduledTask -> R.string.scheduled_agent_title
+        is ModelPickerTarget.ChildTier -> R.string.agent_model_picker_title
     }
     var selectedKey by rememberSaveable { mutableStateOf(selectedModelKey) }
     var saveState by remember { mutableStateOf(AgentSaveState.IDLE) }
@@ -75,6 +133,11 @@ fun AgentModelPickerScreen(
     var lastEffort by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(selectedModelKey) {
         selectedKey = selectedModelKey
+    }
+    LaunchedEffect(target) {
+        if (target is ModelPickerTarget.ChildTier) {
+            viewModel.loadNodeProvidersForModelPicker(target.nodeId)
+        }
     }
     fun persist(
         model: ModelSpec,
@@ -96,6 +159,12 @@ fun AgentModelPickerScreen(
             )
             ModelPickerTarget.ScheduledTask -> viewModel.saveScheduledAgentModel(
                 providerId = model.providerId,
+                modelId = model.modelId,
+                effort = effort,
+                onResult = onResult,
+            )
+            is ModelPickerTarget.ChildTier -> viewModel.saveBuiltinTierModelOverride(
+                tierId = target.tierId,
                 modelId = model.modelId,
                 effort = effort,
                 onResult = onResult,
@@ -123,10 +192,14 @@ fun AgentModelPickerScreen(
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(14.dp),
         ) {
             Text(
-                text = stringResource(
-                    R.string.agent_model_picker_hint,
-                    stringResource(targetTitleRes),
-                ),
+                text = if (target is ModelPickerTarget.ChildTier) {
+                    stringResource(R.string.child_agent_tier_model_picker_hint)
+                } else {
+                    stringResource(
+                        R.string.agent_model_picker_hint,
+                        stringResource(targetTitleRes),
+                    )
+                },
                 style = MaterialTheme.typography.bodySmall,
                 fontSize = 12.sp,
                 lineHeight = 18.sp,
@@ -143,7 +216,9 @@ fun AgentModelPickerScreen(
             )
             ProviderCatalog.providers.forEach { provider ->
                 val prefix = providerPrefix(provider.id)
-                val ready = state.providerKeyPresent[provider.id] == true
+                val childMode = target is ModelPickerTarget.ChildTier
+                val localReady = state.providerKeyPresent[provider.id] == true
+                val nodeReady = state.nodeModelProviders[provider.id]
                 val models = ModelCatalog.modelsFor(provider.id)
                 Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
                     Row(
@@ -166,27 +241,52 @@ fun AgentModelPickerScreen(
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
-                            CollabStatusPill(
-                                text = stringResource(
-                                    if (ready) {
-                                        R.string.provider_api_key_saved_state
+                            if (childMode) {
+                                if (nodeReady != null) {
+                                    CollabStatusPill(
+                                        text = stringResource(
+                                            if (nodeReady) {
+                                                R.string.child_agent_provider_node_configured
+                                            } else {
+                                                R.string.child_agent_provider_node_missing
+                                            },
+                                        ),
+                                        containerColor = if (nodeReady) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceVariant
+                                        },
+                                        contentColor = if (nodeReady) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.testTag("picker_node_key_$prefix"),
+                                    )
+                                }
+                            } else {
+                                CollabStatusPill(
+                                    text = stringResource(
+                                        if (localReady) {
+                                            R.string.provider_api_key_saved_state
+                                        } else {
+                                            R.string.provider_api_key_missing_state
+                                        },
+                                    ),
+                                    containerColor = if (localReady) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
                                     } else {
-                                        R.string.provider_api_key_missing_state
+                                        MaterialTheme.colorScheme.surfaceVariant
                                     },
-                                ),
-                                containerColor = if (ready) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
-                                },
-                                contentColor = if (ready) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
+                                    contentColor = if (localReady) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                            }
                         }
-                        if (!ready) {
+                        if (!childMode && !localReady) {
                             TextButton(
                                 onClick = { viewModel.navigate(AppRoute.ProviderDetail(provider.id)) },
                                 modifier = Modifier
@@ -208,12 +308,22 @@ fun AgentModelPickerScreen(
                             ModelOptionCard(
                                 model = model,
                                 selected = model.key == selectedKey,
+                                currentEffortLabel = if (target is ModelPickerTarget.ChildTier) {
+                                    val previewEffort = ModelCatalog.normalizeEffort(model, currentEffort)
+                                    effortLabel(previewEffort)
+                                } else {
+                                    null
+                                },
                                 onClick = {
                                     if (model.key != selectedKey) {
                                         selectedKey = model.key
                                         persist(
-                                            model,
-                                            ModelCatalog.effortForModelPick(model, currentEffort),
+                                            model = model,
+                                            effort = if (target is ModelPickerTarget.ChildTier) {
+                                                ModelCatalog.normalizeEffort(model, currentEffort)
+                                            } else {
+                                                ModelCatalog.effortForModelPick(model, currentEffort)
+                                            },
                                         )
                                     }
                                 },
@@ -232,6 +342,7 @@ internal fun ModelOptionCard(
     model: ModelSpec,
     selected: Boolean,
     onClick: () -> Unit,
+    currentEffortLabel: String? = null,
 ) {
     val provider = ProviderCatalog.require(model.providerId)
     val shape = RoundedCornerShape(18.dp)
@@ -288,10 +399,15 @@ internal fun ModelOptionCard(
                     }
                 }
                 Text(
-                    text = model.modelId,
+                    text = "${provider.name} · " + stringResource(
+                        R.string.agent_context_window,
+                        contextWindowText(model.contextWindowTokens),
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     fontSize = 11.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 val descriptionRes = when (model.modelId) {
                     ProviderCatalog.KIMI_MODEL -> R.string.agent_model_desc_k3_1_pro
@@ -302,25 +418,23 @@ internal fun ModelOptionCard(
                     Text(
                         text = stringResource(descriptionRes),
                         style = MaterialTheme.typography.bodySmall,
-                        fontSize = 12.sp,
+                        fontSize = 11.5.sp,
                         lineHeight = 16.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.9f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Text(
-                    text = "${provider.name} · " + stringResource(
-                        R.string.agent_context_window,
-                        contextWindowText(model.contextWindowTokens),
-                    ),
+                    text = if (currentEffortLabel != null) {
+                        stringResource(R.string.child_agent_summary_effort, currentEffortLabel)
+                    } else {
+                        stringResource(R.string.effort_default) + " · " + effortLabel(model.defaultEffort)
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     fontSize = 11.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = stringResource(R.string.effort_default) + " · " + effortLabel(model.defaultEffort),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontSize = 11.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
                 )
             }
             Box(

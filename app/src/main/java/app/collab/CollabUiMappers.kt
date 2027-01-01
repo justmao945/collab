@@ -62,6 +62,8 @@ internal fun CollabUiState.clearedAfterReset(customWallpaperAvailable: Boolean):
     agents = emptyList(),
     providerQuotas = emptyMap(),
     childAgentExecutor = ChildAgentExecutorPrefs.default(),
+    builtinTierModelOverrides = emptyMap(),
+    nodeModelProviders = emptyMap(),
     projects = emptyList(),
     pairedNodes = emptyList(),
     syncStatusByNode = emptyMap(),
