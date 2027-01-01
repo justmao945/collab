@@ -154,21 +154,24 @@ internal fun directorToolSpecs(): List<ToolSpec> = listOf(
     ToolSpec(
         name = "task",
         description = "Create and manage child agent workers on paired Agent Nodes. Actions: " +
-            "start (projectId, tier, brief, optional nodeId); list (optional projectId, status, " +
-            "limit 1..100 default 20); status (workerId); steer (workerId, message); cancel " +
-            "(workerId; user confirmation still applies); wait (taskIds 1..20, optional " +
+            "start (projectId, tier, name, brief, optional nodeId); list (optional projectId, " +
+            "status, limit 1..100 default 20); status (workerId); steer (workerId, message); " +
+            "cancel (workerId; user confirmation still applies); wait (taskIds 1..20, optional " +
             "timeoutSeconds 1..120 default $TASK_WAIT_DEFAULT_TIMEOUT_SECONDS). start acts " +
-            "immediately. Tier guidance: good is the default for nearly everything (implementation, " +
-            "multi-file or cross-module work, routine reading and exploration); small only for " +
-            "trivial single-step mechanical or lookup subtasks; slow only for architecture, design, " +
-            "plan or diff review, or complex analysis - never routine reading or implementation. " +
-            "Briefs must be self-contained with objective, starting paths or symbols, constraints, " +
-            "read/write scope, acceptance criteria and required evidence; exploration-only briefs " +
-            "forbid edits.",
+            "immediately. name must be a concise imperative title of what the task does " +
+            "(e.g. 'Add login form validation'), never a restatement of the brief. Tier guidance: " +
+            "good is the default for nearly everything (implementation, multi-file or cross-module " +
+            "work, routine reading and exploration); small only for trivial single-step mechanical " +
+            "or lookup subtasks; slow only for architecture, design, plan or diff review, or " +
+            "complex analysis - never routine reading or implementation. Briefs must be " +
+            "self-contained with objective, starting paths or symbols, constraints, read/write " +
+            "scope, acceptance criteria and required evidence; always supply name; " +
+            "exploration-only briefs forbid edits.",
         parameters = objectSchema(
             properties = buildJsonObject {
                 put("action", actionProp("One of start, list, status, steer, cancel, wait.", TASK_ACTIONS))
                 put("projectId", stringProp("Project id (start, list filter)."))
+                put("name", stringProp("Short task name, 1..80 characters, shown in the task list (required for start)."))
                 put("nodeId", stringProp("Optional pairing node id to select when several nodes match."))
                 put(
                     "tier",

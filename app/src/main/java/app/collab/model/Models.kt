@@ -103,7 +103,10 @@ data class WorkerCounts(
 @Serializable
 data class WorkerSummary(
     val id: String = "",
+    /** Profile display name, e.g. "Small Worker". */
     val name: String = "",
+    /** Task title supplied by the Node; blank falls back to the profile name on cards. */
+    val title: String = "",
     val projectId: String = "",
     val projectName: String = "",
     val profileId: String = "",
@@ -148,6 +151,7 @@ data class WorkerCreateRequest(
     val requestId: String,
     val projectId: String,
     val profileId: String,
+    val title: String,
     val brief: String,
 )
 
@@ -161,6 +165,7 @@ data class WorkerTestEvidence(
 data class WorkerResult(
     val requestId: String = "",
     val workerId: String = "",
+    val title: String = "",
     val status: String = "",
     val result: String = "",
     val changedPaths: List<String> = emptyList(),

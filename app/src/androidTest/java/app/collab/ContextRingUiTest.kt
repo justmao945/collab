@@ -410,6 +410,7 @@ class ContextRingUiTest {
                 WorkerSummary(
                     id = "w-running",
                     name = "Runner",
+                    title = "Runner",
                     status = "running",
                     createdAt = 1,
                     updatedAt = 1,

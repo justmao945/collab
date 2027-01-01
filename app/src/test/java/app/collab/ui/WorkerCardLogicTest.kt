@@ -1,6 +1,7 @@
 package app.collab.ui
 
 import app.collab.model.ChildAgentTier
+import app.collab.model.WorkerDisplay
 import app.collab.model.WorkerSummary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -63,6 +64,24 @@ class WorkerCardLogicTest {
                 WorkerCardLogic.phase(WorkerSummary(id = "w", status = status)),
             )
         }
+    }
+
+    @Test
+    fun displayTitlePrefersTitleAndFallsBackToProfileName() {
+        val worker = WorkerSummary(
+            id = "w1",
+            name = "Small Worker",
+            title = "Small Worker",
+            profileName = "Small Worker",
+            modelName = "DeepSeek V4.1 Flash",
+        )
+        assertEquals("Small Worker", WorkerDisplay.title(worker))
+        assertEquals("Small Worker · DeepSeek V4.1 Flash", WorkerDisplay.cardMeta(worker))
+        assertEquals("Fix login flow", WorkerDisplay.title(worker.copy(title = "Fix login flow")))
+        assertEquals("Fix login flow", WorkerDisplay.title(worker.copy(title = "  Fix login flow  ")))
+        assertEquals("Fix task", WorkerDisplay.title(worker.copy(title = "Fix task", name = "Small Worker")))
+        assertEquals("w1", WorkerDisplay.title(worker.copy(title = "", name = "")))
+        assertEquals("Small Worker", WorkerDisplay.cardMeta(worker.copy(modelName = "")))
     }
 
     @Test

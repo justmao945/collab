@@ -123,7 +123,7 @@ class ChatUiTest {
 
         composeRule.onNodeWithTag("function_item_tasks").performClick()
         waitForTag("tasks_screen")
-        composeRule.onNodeWithText("Tasks").assertIsDisplayed()
+        composeRule.onNodeWithTag("tasks_mode_pill").assertIsDisplayed()
         composeRule.onNodeWithText("No tasks yet").assertIsDisplayed()
         composeRule.onNodeWithTag("top_bar_back").performClick()
         waitForTag("chat_screen")
@@ -161,6 +161,7 @@ class ChatUiTest {
             WorkerSummary(
                 id = "w-running",
                 name = "Runner",
+                title = "Runner",
                 status = "running",
                 createdAt = 1,
                 updatedAt = 1,
@@ -168,6 +169,7 @@ class ChatUiTest {
             WorkerSummary(
                 id = "w-queued",
                 name = "Queued",
+                title = "Queued",
                 status = "queued",
                 createdAt = 2,
                 updatedAt = 2,

@@ -32,6 +32,7 @@ class WorkerRetryUiTest {
 
     private val worker = WorkerSummary(
         id = "w1",
+        title = "Builder",
         projectId = "proj",
         profileId = "p1",
         profileRevision = 1,

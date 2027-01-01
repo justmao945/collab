@@ -87,6 +87,7 @@ class FakeNodeGateway : NodeGateway {
             projectId = request.projectId,
             profileId = request.profileId,
             name = "Worker",
+            title = request.title,
             status = "queued",
             createdAt = 1000,
             updatedAt = 1000,

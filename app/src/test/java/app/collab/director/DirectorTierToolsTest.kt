@@ -99,7 +99,7 @@ class DirectorTierToolsTest {
         tiers.forEach { tier ->
             val raw = tool(
                 "task",
-                """{"action":"start","projectId":"p1","tier":"$tier","brief":"Builtin $tier"}""",
+                """{"action":"start","projectId":"p1","tier":"$tier","name":"Builtin $tier","brief":"Builtin $tier"}""",
                 "t-builtin-$tier",
             )
             assertTrue(parse(raw).containsKey("id"))
@@ -114,7 +114,7 @@ class DirectorTierToolsTest {
         tiers.forEach { tier ->
             val raw = tool(
                 "task",
-                """{"action":"start","projectId":"p1","tier":"$tier","brief":"Omp $tier"}""",
+                """{"action":"start","projectId":"p1","tier":"$tier","name":"Omp $tier","brief":"Omp $tier"}""",
                 "t-omp-$tier",
             )
             assertTrue(parse(raw).containsKey("id"))
@@ -125,7 +125,7 @@ class DirectorTierToolsTest {
         )
         assertEquals(3, gateway.workerCreateRequests.size)
 
-        val invalid = tool("task", """{"action":"start","projectId":"p1","tier":"huge","brief":"Bad"}""", "t-bad")
+        val invalid = tool("task", """{"action":"start","projectId":"p1","tier":"huge","name":"Bad","brief":"Bad"}""", "t-bad")
         assertEquals("invalid_tier", errorCode(invalid))
         assertEquals(3, gateway.workerCreateRequests.size)
     }
@@ -175,7 +175,7 @@ class DirectorTierToolsTest {
 
         val created = tool(
             "task",
-            """{"action":"start","projectId":"p1","tier":"small","brief":"Claude small"}""",
+            """{"action":"start","projectId":"p1","tier":"small","name":"Claude small","brief":"Claude small"}""",
             "t-claude",
         )
         assertTrue(parse(created).containsKey("id"))
@@ -199,7 +199,7 @@ class DirectorTierToolsTest {
 
         val absent = tool(
             "task",
-            """{"action":"start","projectId":"p1","tier":"good","brief":"No claude good"}""",
+            """{"action":"start","projectId":"p1","tier":"good","name":"No claude good","brief":"No claude good"}""",
             "t-good-claude",
         )
         assertEquals("no_such_agent_or_project", errorCode(absent))

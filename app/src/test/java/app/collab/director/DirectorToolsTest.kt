@@ -319,13 +319,13 @@ class DirectorToolsTest {
         val delegateCall = ModelToolCall(
             "call_delegate",
             "task",
-            """{"action":"start","projectId":"p1","tier":"small","brief":"Build the app"}""",
+            """{"action":"start","projectId":"p1","tier":"small","name":"Build the app","brief":"Build the app"}""",
         )
         val missingProject = tools.execute(
             ModelToolCall(
                 "call_missing_project",
                 "task",
-                """{"action":"start","tier":"small","brief":"Build the app"}""",
+                """{"action":"start","tier":"small","name":"Build the app","brief":"Build the app"}""",
             ),
             "assistant:prompt-1:1",
         )
@@ -334,7 +334,7 @@ class DirectorToolsTest {
             ModelToolCall(
                 "call_missing_tier",
                 "task",
-                """{"action":"start","projectId":"p1","brief":"Build the app"}""",
+                """{"action":"start","projectId":"p1","name":"Build the app","brief":"Build the app"}""",
             ),
             "assistant:prompt-1:1",
         )
@@ -349,7 +349,7 @@ class DirectorToolsTest {
         assertEquals("Identical active brief is deduplicated before create", 1, createCalls.size)
         val requestIdFromCall = createCalls[0].split(":")[1]
         val createRequest = nodeGateway.workerCreateRequests.last()
-        assertEquals(WorkerCreateRequest(requestIdFromCall, "p1", "small", "Build the app"), createRequest)
+        assertEquals(WorkerCreateRequest(requestIdFromCall, "p1", "small", "Build the app", "Build the app"), createRequest)
         val delegated = workers.get(firstWorker["id"]!!.jsonPrimitive.content)
         assertNotNull(delegated)
         assertTrue(
@@ -451,6 +451,62 @@ class DirectorToolsTest {
     }
 
     @Test
+    fun taskStartRequiresNameAndPassesTrimmedTitleToCreateWorker() = runTest {
+        nodeGateway.projects = listOf(ProjectInfo("p1", "App", "/work", 2))
+        nodeGateway.agents = app.collab.fakeNodeAgents()
+        val missing = tools.execute(
+            ModelToolCall(
+                "name-missing",
+                "task",
+                """{"action":"start","projectId":"p1","tier":"small","brief":"Build it"}""",
+            ),
+            "assistant:1",
+        )
+        assertEquals("invalid_name", errorCode(missing))
+        val blank = tools.execute(
+            ModelToolCall(
+                "name-blank",
+                "task",
+                """{"action":"start","projectId":"p1","tier":"small","name":"   ","brief":"Build it"}""",
+            ),
+            "assistant:1",
+        )
+        assertEquals("invalid_name", errorCode(blank))
+        val tooLong = tools.execute(
+            ModelToolCall(
+                "name-long",
+                "task",
+                """{"action":"start","projectId":"p1","tier":"small","name":"${"x".repeat(81)}","brief":"Build it"}""",
+            ),
+            "assistant:1",
+        )
+        assertEquals("invalid_name", errorCode(tooLong))
+        assertTrue(nodeGateway.workerCreateRequests.isEmpty())
+        assertTrue(nodeGateway.calls.none { it.startsWith("createWorker:") })
+
+        val valid = tools.execute(
+            ModelToolCall(
+                "name-ok",
+                "task",
+                """{"action":"start","projectId":"p1","tier":"small","name":"  Add login form validation  ","brief":"Build it"}""",
+            ),
+            "assistant:1",
+        )
+        val request = nodeGateway.workerCreateRequests.single()
+        assertEquals("Add login form validation", request.title)
+        assertEquals("Add login form validation", parseObject(valid)["title"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun taskSpecDeclaresNameParameterWithDescription() {
+        val spec = tools.specs().first { it.name == "task" }
+        val properties = spec.parameters["properties"]!!.jsonObject
+        val name = properties["name"]!!.jsonObject
+        assertEquals("string", name["type"]!!.jsonPrimitive.content)
+        assertTrue(name["description"]!!.jsonPrimitive.content.isNotBlank())
+    }
+
+    @Test
     fun unpairedNodeToolsReturnStructuredNotPairedErrors() = runTest {
         nodeData.paired = null
         val results = listOf(
@@ -460,7 +516,7 @@ class DirectorToolsTest {
                 ModelToolCall(
                     "3",
                     "task",
-                    """{"action":"start","projectId":"p","tier":"small","brief":"b"}""",
+                    """{"action":"start","projectId":"p","tier":"small","name":"B","brief":"b"}""",
                 ),
                 "assistant:1",
             ),

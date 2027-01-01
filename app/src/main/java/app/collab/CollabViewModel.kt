@@ -283,14 +283,6 @@ class CollabViewModel(
 
     fun deleteMemory(projectId: String?, key: String) = directorActions.deleteMemory(projectId, key)
 
-    fun setScheduleEnabled(id: String, enabled: Boolean) =
-        directorActions.setScheduleEnabled(id, enabled)
-
-    fun deleteSchedule(id: String) = directorActions.deleteSchedule(id)
-
-    fun updateScheduleTime(id: String, localTime: String) =
-        directorActions.updateScheduleTime(id, localTime)
-
     fun navigate(route: AppRoute) {
         val previousRoute = _uiState.value.route
         if (route == previousRoute) return

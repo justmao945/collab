@@ -49,14 +49,14 @@ class ForegroundServiceUiTest {
 
         val workers = app.container.stores!!.workers
         workers.replaceAuthoritative("node-1", 
-            listOf(WorkerSummary(id = "w-service", name = "Runner", status = "running", createdAt = 1, updatedAt = 1)),
+            listOf(WorkerSummary(id = "w-service", name = "Runner", title = "Runner", status = "running", createdAt = 1, updatedAt = 1)),
         )
         CollabTestSupport.waitFor("Director foreground service started") {
             CollabTestSupport.shell("dumpsys activity services app.collab")
                 .contains("DirectorForegroundService")
         }
         workers.replaceAuthoritative("node-1", 
-            listOf(WorkerSummary(id = "w-service", name = "Runner", status = "idle", createdAt = 1, updatedAt = 2)),
+            listOf(WorkerSummary(id = "w-service", name = "Runner", title = "Runner", status = "idle", createdAt = 1, updatedAt = 2)),
         )
         CollabTestSupport.waitFor("Director foreground service stopped when idle") {
             !CollabTestSupport.shell("dumpsys activity services app.collab")

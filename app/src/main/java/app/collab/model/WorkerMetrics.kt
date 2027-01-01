@@ -81,6 +81,22 @@ object WorkerMetrics {
 
 /** Worker display uses only frozen fields carried by WorkerSummary; never fabricates fallbacks. */
 object WorkerDisplay {
+    /** Primary card line: task title when present, otherwise the profile name. */
+    fun title(worker: WorkerSummary): String =
+        worker.title.trim().takeIf { it.isNotEmpty() }
+            ?: worker.name.ifBlank { worker.id }
+
+    /** Secondary card line: profile name followed by model, e.g. "Small Worker · DeepSeek V4.1 Flash". */
+    fun cardMeta(worker: WorkerSummary): String {
+        val profile = worker.name.trim().takeIf { it.isNotEmpty() }
+            ?: worker.profileName.trim()
+        val model = worker.modelName.trim()
+        return listOfNotNull(
+            profile.takeIf { it.isNotEmpty() },
+            model.takeIf { it.isNotEmpty() },
+        ).joinToString(" · ")
+    }
+
     fun projectName(worker: WorkerSummary): String =
         worker.projectName.ifBlank { worker.projectId.ifBlank { WorkerMetrics.UNAVAILABLE } }
 

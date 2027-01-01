@@ -54,6 +54,7 @@ class ScreenshotFixtureTest {
     private val workers = listOf(
         WorkerSummary(
             id = "w-builder",
+            title = "Builder",
             projectId = "proj-collab",
             projectName = "Collab App",
             profileId = "p-builder",
@@ -82,6 +83,7 @@ class ScreenshotFixtureTest {
         ),
         WorkerSummary(
             id = "w-research",
+            title = "Researcher",
             projectId = "proj-collab",
             projectName = "Collab App",
             profileId = "p-research",
@@ -151,7 +153,7 @@ class ScreenshotFixtureTest {
 
         composeRule.onNodeWithTag("function_item_tasks").performClick()
         waitForTag("tasks_screen")
-        waitForText("Chat plan")
+        waitForTag("worker_card_open_w-builder")
         capture("04-tasks-light")
         composeRule.onNodeWithTag("worker_card_open_w-builder").performClick()
         waitForTag("worker_detail_screen")

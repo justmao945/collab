@@ -61,6 +61,7 @@ class PolishRegressionUiTest {
     private val worker = WorkerSummary(
         id = "w1",
         name = "Builder",
+        title = "Builder",
         projectId = "proj",
         projectName = "Collab App",
         profileId = "p1",
@@ -222,7 +223,7 @@ class PolishRegressionUiTest {
 
         composeRule.onNodeWithTag("function_item_tasks").performClick()
         waitForTag("tasks_screen")
-        waitForText("Chat plan")
+        waitForTag("tasks_mode_pill")
         assertTrue(
             "manual todo input must be removed",
             composeRule.onAllNodesWithTag("todo_add_input").fetchSemanticsNodes().isEmpty(),

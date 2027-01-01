@@ -29,27 +29,6 @@ suspend fun AppContainer.deleteMemoryEntry(projectId: String?, key: String): Res
         stores.memory.forget(key, projectId)
     }
 
-suspend fun AppContainer.setScheduleEnabled(id: String, enabled: Boolean): Result<Unit> =
-    runSuspending {
-        val stores = stores ?: throw ClientError("not_ready", "Local collab data is not ready.")
-        stores.schedules.setEnabled(id, enabled)
-            ?: throw ClientError("not_found", "Schedule was not found.")
-    }
-
-suspend fun AppContainer.deleteSchedule(id: String): Result<Unit> = runSuspending {
-    val stores = stores ?: throw ClientError("not_ready", "Local collab data is not ready.")
-    val existing = stores.schedules.get(id) ?: throw ClientError("not_found", "Schedule was not found.")
-    if (existing.builtin) throw ClientError("invalid_input", "builtin schedule cannot be deleted")
-    if (!stores.schedules.cancel(id)) throw ClientError("not_found", "Schedule was not found.")
-}
-
-suspend fun AppContainer.updateScheduleTime(id: String, localTime: String): Result<Unit> = runSuspending {
-    val stores = stores ?: throw ClientError("not_ready", "Local collab data is not ready.")
-    stores.schedules.update(id) { current -> current.copy(localTime = localTime.trim()) }
-        ?: throw ClientError("not_found", "Schedule was not found.")
-    Unit
-}
-
 suspend fun AppContainer.runScheduledPrompt(scheduleId: String): Result<Boolean> = runSuspending {
     val engine = director ?: throw ClientError("not_ready", "Director is not ready.")
     engine.runScheduledPrompt(scheduleId)

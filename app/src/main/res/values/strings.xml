@@ -72,9 +72,11 @@
     <string name="database_reset_confirm_action">Reset</string>
 
     <string name="tasks_title">Tasks</string>
+    <string name="tasks_tab_tasks">Tasks</string>
+    <string name="tasks_tab_schedules">Schedules</string>
+    <string name="schedules_empty_hint">No scheduled tasks yet. Ask the agent in chat to add one.</string>
     <string name="tasks_current_section_title">Active</string>
     <string name="tasks_history_section_title">Completed</string>
-    <string name="todo_section_title">Chat plan</string>
     <string name="workers_refresh_description">Refresh workers</string>
     <string name="worker_detail_title">Worker</string>
     <string name="worker_status_queued">Queued</string>
@@ -227,7 +229,6 @@
     <string name="settings_models_summary" tools:ignore="PluralsCandidate">%1$d/%2$d signed in</string>
     <string name="settings_node_paired_summary">Paired · %1$s</string>
     <string name="settings_node_unpaired_summary">Not paired · add agent node</string>
-    <string name="agent_not_signed_in">Not signed in — this agent cannot run</string>
     <string name="agent_sign_in">Sign in</string>
     <string name="agent_save_failed">Could not save. Tap Retry.</string>
     <string name="agent_retry">Retry</string>
@@ -237,17 +238,7 @@
     <string name="agent_model_desc_deepseek_v4_1_flash">1M-context effective model balancing speed and cost</string>
     <string name="agent_tools_toggle">Available tools</string>
     <string name="agent_tools_count" tools:ignore="PluralsCandidate">%1$d tools</string>
-    <string name="agent_tool_todo">Read or update the persistent Chat to-do plan</string>
-    <string name="agent_tool_web_search">Search the web through the selected provider</string>
-    <string name="agent_tool_fetch">Fetch a web page as readable Markdown</string>
-    <string name="agent_tool_project_list">List projects across all paired nodes</string>
-    <string name="agent_tool_project_read">Read a bounded directory or file range on a node</string>
-    <string name="agent_tool_agent_list">List built-in child agents across all paired nodes</string>
-    <string name="agent_tool_task">Assign a self-contained task to a child agent on a node</string>
-    <string name="agent_tool_task_wait">Wait for child-agent tasks across nodes and read status/stats</string>
-    <string name="agent_tool_task_status">Read a worker\'s status, usage and counts</string>
-    <string name="agent_tool_task_steer">Send steering to a running worker on its node</string>
-    <string name="agent_tool_task_cancel">Abort a worker through its node</string>
+    <string name="agent_tool_param_required">required</string>
     <string name="agent_threshold_invalid">Enter a whole number from %1$d to %2$d</string>
     <string name="agent_threshold_hint_extra">Shared by Chat runs; each run compacts at this share of the model context window.</string>
     <string name="agent_threshold_hint_child">Fixed by the Node runtime for child agents at %1$d%% of the model context window.</string>
@@ -272,12 +263,6 @@
     <string name="child_agent_not_found">This child agent no longer exists on the node.</string>
     <string name="child_agent_load_failed">Could not load this child agent: %1$s</string>
     <string name="child_agent_offline">The node is offline. Connect and retry to load this child agent.</string>
-    <string name="tasks_summary_eyebrow">Overview</string>
-    <string name="tasks_summary_active" tools:ignore="PluralsCandidate">%1$d active</string>
-    <string name="tasks_summary_all_done">All caught up</string>
-    <string name="tasks_summary_todo">Todo %1$d/%2$d</string>
-    <string name="tasks_summary_completed" tools:ignore="PluralsCandidate">%1$d completed</string>
-    <string name="tasks_summary_queued" tools:ignore="PluralsCandidate">%1$d queued</string>
     <string name="tasks_summary_prev">Previous</string>
     <string name="tasks_summary_next">Next</string>
     <string name="tasks_summary_page">Page %1$d of %2$d</string>
@@ -348,42 +333,36 @@
     <string name="about_node_version">Version %1$s</string>
 
     <string name="director_memory_section">Memory</string>
-    <string name="director_memory_hint">Durable facts and preferences shared with Chat; saved on this device only.</string>
     <string name="director_memory_global">Global</string>
     <string name="director_memory_project">Project %1$s</string>
-    <string name="director_memory_count">%1$d entries</string>
-    <string name="director_memory_empty">No saved memories yet.</string>
+    <string name="director_memory_count" tools:ignore="PluralsCandidate">%1$d entries</string>
     <string name="director_memory_delete_description">Delete memory %1$s</string>
-    <string name="director_memory_tool_write">Save a durable fact, decision or preference</string>
-    <string name="director_memory_tool_list">List saved memories</string>
-    <string name="director_memory_tool_forget">Delete a saved memory</string>
+    <string name="memory_total_count" tools:ignore="PluralsCandidate">Total %1$d</string>
+    <string name="memory_empty">No memories yet. They are extracted automatically from chat.</string>
+    <string name="memory_empty_subtitle">Empty</string>
+    <string name="memory_importance">Importance %1$d</string>
+    <string name="memory_time_just_now">Just now</string>
+    <string name="memory_time_minutes">%1$d min ago</string>
+    <string name="memory_time_hours">%1$d h ago</string>
+    <string name="memory_time_days">%1$d d ago</string>
     <string name="schedule_section_title">Scheduled tasks</string>
     <string name="schedule_badge">Scheduled · %1$s</string>
     <string name="schedule_builtin_consolidate_name">Consolidate memory</string>
     <string name="schedule_builtin_badge">Built-in</string>
-    <string name="schedule_edit_time">Edit time</string>
-    <string name="schedule_time_dialog_title">Edit schedule time</string>
-    <string name="schedule_time_input_label">Time (HH:MM)</string>
-    <string name="schedule_time_invalid">Use HH:MM in 24-hour time.</string>
+    <string name="schedule_paused">Paused</string>
+    <string name="schedule_prompt_expand">Expand</string>
+    <string name="schedule_prompt_collapse">Collapse</string>
+    <string name="schedule_last_run_title">Last run</string>
     <string name="schedule_kind_interval">Every %1$d min</string>
     <string name="schedule_kind_daily">Daily %1$s</string>
-    <string name="schedule_next_run">Next: %1$s</string>
+    <string name="schedule_next_run">Next %1$s</string>
     <string name="schedule_not_scheduled">Not scheduled</string>
-    <string name="schedule_enabled_description">Enable schedule %1$s</string>
-    <string name="schedule_delete_description">Delete schedule %1$s</string>
     <string name="schedule_status_running">Running</string>
     <string name="schedule_status_success">Succeeded</string>
     <string name="schedule_status_error">Failed</string>
     <string name="schedule_status_stopped">Stopped</string>
-    <string name="schedule_last_status">Last run: %1$s</string>
-    <string name="schedule_tool_add">Create a scheduled prompt</string>
-    <string name="schedule_tool_list">List scheduled tasks</string>
-    <string name="schedule_tool_cancel">Delete a scheduled task</string>
     <string name="director_stop_description">Stop the current reply</string>
     <string name="director_retry_action">Retry</string>
     <string name="director_retry_description">Retry this message</string>
     <string name="director_retry_failed">Could not retry this message.</string>
-    <string name="agent_tool_task_list">List worker summaries across all paired nodes</string>
-    <string name="agent_tool_project_grep">Search file contents inside a project on a node</string>
-    <string name="agent_tool_project_glob">List project files matching a glob on a node</string>
 </resources>

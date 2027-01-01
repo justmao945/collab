@@ -259,11 +259,11 @@ class EncryptedDatabaseTest {
         stores.database.timelineDao().upsert(
             TimelineMessageEntity(id = "local-chat", role = "user", content = "Keep local chat", createdAt = 1, status = "complete"),
         )
-        val first = WorkerSummary(id = "w-z", name = "First", status = "queued", createdAt = 1000)
-        val second = WorkerSummary(id = "w-a", name = "Second", status = "running", createdAt = 1000)
+        val first = WorkerSummary(id = "w-z", name = "First", title = "First", status = "queued", createdAt = 1000)
+        val second = WorkerSummary(id = "w-a", name = "Second", title = "Second", status = "running", createdAt = 1000)
         stores.workers.replaceAuthoritative(paired.nodeId, listOf(first, second))
         assertEquals(listOf("w-z", "w-a"), stores.workers.snapshot().map { it.id })
-        stores.workers.mergeMutation(paired.nodeId, WorkerSummary(id = "w-new", status = "queued"))
+        stores.workers.mergeMutation(paired.nodeId, WorkerSummary(id = "w-new", title = "New task", status = "queued"))
         assertEquals(listOf("w-z", "w-a", "w-new"), stores.workers.snapshot().map { it.id })
         stores.workers.replaceAuthoritative(paired.nodeId, listOf(second, first))
         assertTrue(stores.database.workerDao().getAll().isEmpty())

@@ -118,6 +118,10 @@ internal class DirectorNodeTools(
         )
         val executor = settings.getChildAgentExecutor()
         val nodeFilter = args.optionalNodeId()
+        val name = args.optionalString("name")?.trim().orEmpty()
+        if (name.isEmpty() || name.length > 80) {
+            return toolError("invalid_name", "Task name is required (1..80 characters).")
+        }
         val brief = args.requireString("brief").trim()
         require(brief.isNotEmpty() && brief.length <= 8000) { "Brief must be 1..8000 characters." }
 
@@ -168,6 +172,7 @@ internal class DirectorNodeTools(
                     requestId = requestId,
                     projectId = projectId,
                     profileId = profileId,
+                    title = name,
                     brief = brief,
                 ),
             )

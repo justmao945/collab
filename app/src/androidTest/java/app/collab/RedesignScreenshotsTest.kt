@@ -130,6 +130,7 @@ class RedesignScreenshotsTest {
                 WorkerSummary(
                     id = "w-builder",
                     name = "Builder",
+                    title = "Builder",
                     projectId = "proj",
                     projectName = "Collab App",
                     profileId = "good",

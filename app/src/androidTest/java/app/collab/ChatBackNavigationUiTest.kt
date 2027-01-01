@@ -112,8 +112,8 @@ class ChatBackNavigationUiTest {
     private fun seed() {
         val gateway = FakeUiNodeGateway().apply {
             workers = listOf(
-                WorkerSummary(id = "w1", name = "Builder", status = "running", currentActivity = "Editing"),
-                WorkerSummary(id = "w2", name = "Reviewer", status = "running", currentActivity = "Reading"),
+                WorkerSummary(id = "w1", name = "Builder", title = "Builder", status = "running", currentActivity = "Editing"),
+                WorkerSummary(id = "w2", name = "Reviewer", title = "Reviewer", status = "running", currentActivity = "Reading"),
             )
         }
         assertTrue(runBlocking { app.container.resetForTests(gateway, FakeUiKimiGateway()) })

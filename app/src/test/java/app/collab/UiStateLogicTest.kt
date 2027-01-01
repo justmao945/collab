@@ -100,6 +100,7 @@ class UiStateLogicTest {
             AppRoute.Agent,
             AppRoute.AgentModel,
             AppRoute.Wallpaper,
+            AppRoute.Memory,
             AppRoute.Node,
             AppRoute.PairScanner,
         )
@@ -117,6 +118,7 @@ class UiStateLogicTest {
         assertEquals(AppRoute.Agents, RouteCodec.parent(AppRoute.Agent))
         assertEquals(AppRoute.Agent, RouteCodec.parent(AppRoute.AgentModel))
         assertEquals(AppRoute.Settings, RouteCodec.parent(AppRoute.Wallpaper))
+        assertEquals(AppRoute.Settings, RouteCodec.parent(AppRoute.Memory))
         assertEquals(AppRoute.Settings, RouteCodec.parent(AppRoute.Node))
         assertEquals(AppRoute.Node, RouteCodec.parent(AppRoute.PairScanner))
         assertEquals(AppRoute.Chat, RouteCodec.decode("unknown-route"))
@@ -135,6 +137,8 @@ class UiStateLogicTest {
         )
         assertEquals(AppRoute.ChildAgentDetail("small"), RouteCodec.decode("settings:agents:children:small"))
         assertEquals(AppRoute.Wallpaper, RouteCodec.decode("settings:wallpaper"))
+        assertEquals(AppRoute.Memory, RouteCodec.decode("settings:memory"))
+        assertEquals("settings:memory", RouteCodec.encode(AppRoute.Memory))
         assertEquals(AppRoute.Node, RouteCodec.decode("settings:node-config"))
         assertEquals(AppRoute.Node, RouteCodec.decode("settings:node-projects"))
         assertEquals(AppRoute.Node, RouteCodec.decode("settings:node-project:p1"))

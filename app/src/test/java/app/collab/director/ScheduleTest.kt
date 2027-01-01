@@ -129,8 +129,12 @@ class ScheduleTest {
         assertEquals(ScheduleEntry.STATUS_RUNNING, started.lastStatus)
         assertEquals(now + 30 * 60_000L, started.nextRunAt)
         assertFalse(reloaded.due(now).any { it.id == added.id })
-        reloaded.markStatus(added.id, ScheduleEntry.STATUS_SUCCESS)
+        reloaded.markStatus(added.id, ScheduleEntry.STATUS_SUCCESS, "All good.")
         assertEquals(ScheduleEntry.STATUS_SUCCESS, reloaded.get(added.id)?.lastStatus)
+        assertEquals("All good.", reloaded.get(added.id)?.lastReport)
+        reloaded.markStatus(added.id, ScheduleEntry.STATUS_ERROR, "x".repeat(5_000))
+        assertEquals(ScheduleEntry.MAX_REPORT_CHARS, reloaded.get(added.id)?.lastReport?.length)
+        reloaded.markStatus(added.id, ScheduleEntry.STATUS_SUCCESS, "All good.")
 
         val disabled = reloaded.setEnabled(added.id, false)!!
         assertFalse(disabled.enabled)
@@ -240,6 +244,7 @@ class ScheduleTest {
             val updated = fixture.schedules.get(schedule.id)!!
             assertEquals(fixture.now, updated.lastRunAt)
             assertEquals(ScheduleEntry.STATUS_SUCCESS, updated.lastStatus)
+            assertEquals("Reviewed.", updated.lastReport)
             assertNotNull(updated.nextRunAt)
 
             val timeline = fixture.chat.timeline()
@@ -275,6 +280,8 @@ class ScheduleTest {
             assertTrue(fixture.engine.runScheduledPrompt(schedule.id))
             awaitScheduleStatus(fixture.schedules, schedule.id, ScheduleEntry.STATUS_ERROR)
             assertTrue("model must not be called when target is unavailable", fixture.kimi.requests.isEmpty())
+            val failed = fixture.schedules.get(schedule.id)!!
+            assertTrue(failed.lastReport.orEmpty().contains("unavailable"))
             val timeline = fixture.chat.timeline()
             val promptRow = timeline.first { it.kind == ChatStore.KIND_SCHEDULE }
             val errorRow = timeline.firstOrNull { it.id == "error:${promptRow.id}" }

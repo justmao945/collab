@@ -281,7 +281,7 @@ private fun TaskCard(
     glassReduced: Boolean,
 ) {
     val workerId = item.refId
-    val title = worker?.name?.takeIf { it.isNotBlank() }
+    val title = worker?.let { WorkerDisplay.title(it) }?.takeIf { it.isNotBlank() }
         ?: item.title?.takeIf { it.isNotBlank() }
         ?: workerId
         ?: stringResource(R.string.task_card_title)

@@ -168,6 +168,7 @@ class WorkerCardsBriefUiTest {
     ): WorkerSummary = WorkerSummary(
         id = id,
         name = name,
+        title = name,
         projectId = "proj",
         projectName = "Collab App",
         profileId = "profile-$tier",

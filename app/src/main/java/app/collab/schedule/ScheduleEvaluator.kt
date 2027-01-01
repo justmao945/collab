@@ -22,6 +22,8 @@ data class ScheduleEntry(
     val lastRunAt: Long? = null,
     val nextRunAt: Long? = null,
     val lastStatus: String? = null,
+    /** Final assistant text or error message of the last run, capped at [MAX_REPORT_CHARS]. */
+    val lastReport: String? = null,
     val createdAt: Long = 0,
 ) {
     companion object {
@@ -31,6 +33,7 @@ data class ScheduleEntry(
         const val STATUS_SUCCESS = "success"
         const val STATUS_ERROR = "error"
         const val STATUS_STOPPED = "stopped"
+        const val MAX_REPORT_CHARS = 4000
     }
 }
 

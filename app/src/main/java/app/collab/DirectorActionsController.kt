@@ -58,18 +58,6 @@ class DirectorActionsController(
         scope.launch { container.deleteMemoryEntry(projectId, key).onFailure(::report) }
     }
 
-    fun setScheduleEnabled(id: String, enabled: Boolean) {
-        scope.launch { container.setScheduleEnabled(id, enabled).onFailure(::report) }
-    }
-
-    fun deleteSchedule(id: String) {
-        scope.launch { container.deleteSchedule(id).onFailure(::report) }
-    }
-
-    fun updateScheduleTime(id: String, localTime: String) {
-        scope.launch { container.updateScheduleTime(id, localTime).onFailure(::report) }
-    }
-
     private fun report(error: Throwable) {
         setMessage(uiErrorText(error))
     }

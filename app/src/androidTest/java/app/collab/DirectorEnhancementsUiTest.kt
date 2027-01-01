@@ -2,6 +2,7 @@ package app.collab
 
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.longClick
@@ -164,7 +165,7 @@ class DirectorEnhancementsUiTest {
     }
 
     @Test
-    fun tasksScreenListsTogglesAndDeletesSchedules() {
+    fun tasksScreenSplitsWorkersAndSchedulesIntoReadOnlyTabs() {
         assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), FakeUiKimiGateway()) })
         val ids = runBlocking {
             val schedules = app.container.stores!!.schedules
@@ -194,28 +195,47 @@ class DirectorEnhancementsUiTest {
         waitForTag("function_sheet")
         composeRule.onNodeWithTag("function_item_tasks").performClick()
         waitForTag("tasks_screen")
+
+        // Default mode is 任务: schedules are not mixed into the worker list.
+        waitForTag("tasks_empty")
+        composeRule.onNodeWithTag("tasks_mode_tasks").assertIsSelected()
+        assertTrue(
+            "worker mode must not render schedule cards",
+            composeRule.onAllNodesWithTag("schedule_row_${ids.first}").fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithTag("schedules_section").fetchSemanticsNodes().isEmpty(),
+        )
+
+        composeRule.onNodeWithTag("tasks_mode_schedules").performClick()
+        waitForTag("schedules_section")
+        composeRule.onNodeWithTag("tasks_mode_schedules").assertIsSelected()
         composeRule.onNodeWithTag("tasks_list").performScrollToNode(hasTestTag("schedule_row_${ids.first}"))
-        composeRule.onNodeWithTag("schedules_section").assertIsDisplayed()
         composeRule.onNodeWithTag("schedule_row_${ids.first}").assertIsDisplayed()
         composeRule.onNodeWithText("Morning audit").assertIsDisplayed()
+        composeRule.onNodeWithTag("schedule_prompt_${ids.first}").assertIsDisplayed()
+        composeRule.onNodeWithTag("tasks_list").performScrollToNode(hasTestTag("schedule_row_${ids.second}"))
+        composeRule.onNodeWithTag("schedule_row_${ids.second}").assertIsDisplayed()
         composeRule.onNodeWithText("Hourly check").assertIsDisplayed()
+        assertTrue(
+            "schedule cards must have no toggle/edit/delete controls",
+            listOf(
+                "schedule_switch_${ids.first}",
+                "schedule_time_edit_${ids.first}",
+                "schedule_delete_${ids.first}",
+                "schedule_switch_${ids.second}",
+                "schedule_delete_${ids.second}",
+            ).all { tag -> composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty() },
+        )
 
-        composeRule.onNodeWithTag("schedule_switch_${ids.first}").performClick()
-        CollabTestSupport.waitFor("schedule disabled") {
-            runBlocking { app.container.stores!!.schedules.get(ids.first)?.enabled == false }
-        }
-        composeRule.onNodeWithTag("schedule_delete_${ids.second}").performClick()
-        CollabTestSupport.waitFor("schedule deleted") {
-            runBlocking { app.container.stores!!.schedules.get(ids.second) == null }
-        }
-        composeRule.waitUntil(10_000) {
-            composeRule.onAllNodesWithTag("schedule_row_${ids.second}").fetchSemanticsNodes().isEmpty()
-        }
-        composeRule.onNodeWithTag("schedule_row_${ids.first}").assertIsDisplayed()
+        composeRule.onNodeWithTag("tasks_mode_tasks").performClick()
+        waitForTag("tasks_empty")
+        assertTrue(
+            "switching back to 任务 hides schedule cards",
+            composeRule.onAllNodesWithTag("schedule_row_${ids.first}").fetchSemanticsNodes().isEmpty(),
+        )
     }
 
     @Test
-    fun agentSettingsShowsMemorySectionWithoutApprovalControls() {
+    fun memoryScreenListsDeletesAndReplacesAgentSettingsSection() {
         assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), FakeUiKimiGateway()) })
         runBlocking {
             val stores = app.container.stores!!
@@ -224,7 +244,7 @@ class DirectorEnhancementsUiTest {
             stores.memory.write("billing", "uses cents", "proj-a")
         }
         launch()
-        CollabTestSupport.waitFor("memory and prefs loaded") {
+        CollabTestSupport.waitFor("memory loaded") {
             val state = viewModel.uiState.value
             state.memory.global.isNotEmpty() && state.memory.projects.isNotEmpty()
         }
@@ -232,19 +252,11 @@ class DirectorEnhancementsUiTest {
         waitForTag("function_sheet")
         composeRule.onNodeWithTag("function_item_settings").performClick()
         waitForTag("settings_screen")
-        composeRule.onNodeWithTag("settings_agent").performClick()
-        waitForTag("settings_agents_screen")
-        composeRule.onNodeWithTag("agent_row_director").performClick()
-        waitForTag("settings_agent_screen")
-
-        assertTrue(
-            "approval toggle and token-budget field are removed",
-            listOf("agent_auto_approve_switch", "agent_token_budget_field", "agent_token_budget_text")
-                .all { tag -> composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty() },
-        )
-
-        composeRule.onNodeWithTag("director_memory_section").performScrollTo()
-        composeRule.onNodeWithTag("memory_entry_global_coding-style").performScrollTo().assertIsDisplayed()
+        waitForTag("settings_memory")
+        composeRule.onNodeWithTag("settings_memory").performClick()
+        waitForTag("memory_screen")
+        waitForTag("memory_entry_global_coding-style")
+        composeRule.onNodeWithTag("memory_entry_global_coding-style").assertIsDisplayed()
         composeRule.onNodeWithTag("memory_entry_proj-a_billing").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("memory_delete_global_coding-style").performScrollTo().performClick()
         CollabTestSupport.waitFor("memory entry deleted") {
@@ -254,6 +266,22 @@ class DirectorEnhancementsUiTest {
             composeRule.onAllNodesWithTag("memory_entry_global_coding-style").fetchSemanticsNodes().isEmpty()
         }
         composeRule.onNodeWithTag("memory_entry_proj-a_billing").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("top_bar_back").performClick()
+        waitForTag("settings_screen")
+        composeRule.onNodeWithTag("settings_agent").performClick()
+        waitForTag("settings_agents_screen")
+        composeRule.onNodeWithTag("agent_row_director").performClick()
+        waitForTag("settings_agent_screen")
+        assertTrue(
+            "approval toggle, token-budget field and memory section moved off agent settings",
+            listOf(
+                "agent_auto_approve_switch",
+                "agent_token_budget_field",
+                "agent_token_budget_text",
+                "director_memory_section",
+            ).all { tag -> composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty() },
+        )
     }
 
     private fun CollabUiState.pendingTriggersZero(): Boolean =

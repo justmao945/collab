@@ -31,10 +31,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.collab.R
 
-/** One read-only tool row rendered by the shared prompt/tools card. */
+/** One parameter parsed from a registered tool's JSON schema. */
+internal data class ToolParam(
+    val name: String,
+    val type: String,
+    val description: String,
+    val required: Boolean,
+    val enum: List<String>? = null,
+)
+
+/** One read-only tool rendered by the shared prompt/tools card. */
 internal data class AgentContextTool(
     val name: String,
-    val description: String,
+    val summary: String,
+    val actions: List<String>,
+    val params: List<ToolParam>,
 )
 
 /**
@@ -147,7 +158,7 @@ internal fun AgentContextCard(
                         .fillMaxWidth()
                         .padding(bottom = 12.dp)
                         .testTag("${tagPrefix}_tools_list"),
-                    verticalArrangement = Arrangement.spacedBy(9.dp),
+                    verticalArrangement = Arrangement.spacedBy(11.dp),
                 ) {
                     if (tools.isEmpty()) {
                         Text(
@@ -157,32 +168,118 @@ internal fun AgentContextCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     } else {
-                        tools.forEach { tool ->
-                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text(
-                                    text = tool.name,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(7.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
-                                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                                )
-                                Text(
-                                    text = tool.description,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontSize = 11.5.sp,
-                                    lineHeight = 16.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
+                        tools.forEach { tool -> AgentToolRow(tool, tagPrefix) }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AgentToolRow(tool: AgentContextTool, tagPrefix: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("${tagPrefix}_tool_${tool.name}"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = tool.name,
+                style = MaterialTheme.typography.labelMedium,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+            if (tool.actions.isNotEmpty()) {
+                Text(
+                    text = tool.actions.joinToString(" · "),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.5.sp,
+                    lineHeight = 14.sp,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("${tagPrefix}_tool_actions_${tool.name}"),
+                )
+            }
+        }
+        Text(
+            text = tool.summary,
+            style = MaterialTheme.typography.bodySmall,
+            fontSize = 11.5.sp,
+            lineHeight = 16.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("${tagPrefix}_tool_summary_${tool.name}"),
+        )
+        if (tool.params.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                for (param in tool.params) {
+                    AgentToolParamRow(tool.name, tagPrefix, param)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgentToolParamRow(toolName: String, tagPrefix: String, param: ToolParam) {
+    Column(
+        modifier = Modifier.testTag("${tagPrefix}_tool_param_${toolName}_${param.name}"),
+        verticalArrangement = Arrangement.spacedBy(1.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = param.name,
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = ": ${param.type}",
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (param.required) {
+                Text(
+                    text = stringResource(R.string.agent_tool_param_required),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                )
+            }
+        }
+        Text(
+            text = param.description,
+            style = MaterialTheme.typography.bodySmall,
+            fontSize = 10.5.sp,
+            lineHeight = 15.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }

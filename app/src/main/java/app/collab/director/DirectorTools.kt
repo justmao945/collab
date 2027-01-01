@@ -241,7 +241,7 @@ class DirectorTools(
     ): String {
         val action = args.requireAction(TASK_ACTIONS)
         val allowed = when (action) {
-            TASK_ACTION_START -> setOf("action", "projectId", "nodeId", "tier", "brief")
+            TASK_ACTION_START -> setOf("action", "projectId", "nodeId", "tier", "name", "brief")
             TASK_ACTION_LIST -> setOf("action", "projectId", "status", "limit")
             TASK_ACTION_STATUS -> setOf("action", "workerId")
             TASK_ACTION_STEER -> setOf("action", "workerId", "message")

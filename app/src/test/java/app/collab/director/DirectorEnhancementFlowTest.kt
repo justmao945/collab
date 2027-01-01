@@ -144,7 +144,7 @@ class DirectorEnhancementFlowTest {
             }
             val workers = WorkerSummaryStore()
             val tools = fixture.tools(FakeKimiGateway(), workers)
-            val args = """{"action":"start","projectId":"p1","tier":"small","brief":"Implement the widget"}"""
+            val args = """{"action":"start","projectId":"p1","tier":"small","name":"Implement widget","brief":"Implement the widget"}"""
             val first = parse(tools.execute(ModelToolCall("c1", "task", args), "assistant:prompt-1:0"))
             val second = parse(tools.execute(ModelToolCall("c2", "task", args), "assistant:prompt-1:1"))
             assertEquals("w-1", first["id"]!!.jsonPrimitive.content)

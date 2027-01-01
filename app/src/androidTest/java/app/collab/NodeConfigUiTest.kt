@@ -40,6 +40,7 @@ class NodeConfigUiTest {
     private val worker = WorkerSummary(
         id = "w1",
         name = "Small Worker",
+        title = "Small Worker",
         projectId = "fixture",
         projectName = "Fixture",
         profileId = "small",

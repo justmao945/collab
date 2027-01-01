@@ -385,29 +385,6 @@ internal fun AgentListCard(
     }
 }
 
-internal val directorToolSpecs: List<Pair<String, Int>> = listOf(
-    "todo" to R.string.agent_tool_todo,
-    "web_search" to R.string.agent_tool_web_search,
-    "fetch" to R.string.agent_tool_fetch,
-    "project_list" to R.string.agent_tool_project_list,
-    "project_read" to R.string.agent_tool_project_read,
-    "agent_list" to R.string.agent_tool_agent_list,
-    "task" to R.string.agent_tool_task,
-    "task_status" to R.string.agent_tool_task_status,
-    "task_wait" to R.string.agent_tool_task_wait,
-    "task_steer" to R.string.agent_tool_task_steer,
-    "task_cancel" to R.string.agent_tool_task_cancel,
-    "task_list" to R.string.agent_tool_task_list,
-    "project_grep" to R.string.agent_tool_project_grep,
-    "project_glob" to R.string.agent_tool_project_glob,
-    "memory_write" to R.string.director_memory_tool_write,
-    "memory_list" to R.string.director_memory_tool_list,
-    "memory_forget" to R.string.director_memory_tool_forget,
-    "schedule_add" to R.string.schedule_tool_add,
-    "schedule_list" to R.string.schedule_tool_list,
-    "schedule_cancel" to R.string.schedule_tool_cancel,
-)
-
 internal fun contextWindowText(tokens: Long): String = when {
     tokens >= 1_000_000L && tokens % 1_000_000L == 0L -> "${tokens / 1_000_000L}M"
     tokens >= 1024L && tokens % (1024L * 1024L) == 0L -> "${tokens / (1024L * 1024L)}M"

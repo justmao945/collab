@@ -138,7 +138,7 @@ class DirectorMutationCatchupTest {
             ModelToolCall(
                 "rep_1",
                 "task",
-                """{"action":"start","projectId":"p1","tier":"small","brief":"Build it"}""",
+                """{"action":"start","projectId":"p1","tier":"small","name":"Build it","brief":"Build it"}""",
             ),
             "assistant:1",
         )

@@ -34,6 +34,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.collab.R
+import app.collab.model.WorkerDisplay
 import app.collab.model.WorkerSummary
 import java.text.DateFormat
 import java.util.Date
@@ -47,7 +48,8 @@ internal fun WorkerHeroCard(
     val statusColor = workerStatusColor(worker.status)
     val running = worker.status == "running"
     val shape = RoundedCornerShape(23.dp)
-    val title = worker.name.ifBlank { worker.id }
+    val title = WorkerDisplay.title(worker)
+    val meta = WorkerDisplay.cardMeta(worker)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -98,7 +100,9 @@ internal fun WorkerHeroCard(
                         )
                     }
                     Text(
-                        text = "$projectName · $profileName",
+                        text = listOf(projectName, meta.ifBlank { profileName })
+                            .filter { it.isNotBlank() && it != "—" }
+                            .joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall,
                         fontSize = 11.5.sp,
                         lineHeight = 16.sp,

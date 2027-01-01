@@ -82,7 +82,7 @@ class ChannelNodeClientTest {
     )
 
     private fun summaryJson(id: String = "w1", status: String = "running"): String =
-        """{"id":"$id","name":"Builder","projectId":"fixture","projectName":"Fixture", """ +
+        """{"id":"$id","name":"Builder","title":"Build app","projectId":"fixture","projectName":"Fixture", """ +
             """"profileId":"small","profileName":"Small Worker","profileRevision":2,"modelAlias":"fixture", """ +
             """"modelName":"Fixture Model","effort":"high","status":"$status", """ +
             """"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:05Z", """ +
@@ -226,7 +226,7 @@ class ChannelNodeClientTest {
         assertEquals("w1", client.getWorker(connection, "w1").id)
         val created = client.createWorker(
             connection,
-            WorkerCreateRequest(requestId = "req-1", projectId = "fixture", profileId = "small", brief = "Do it"),
+            WorkerCreateRequest(requestId = "req-1", projectId = "fixture", profileId = "small", title = "Do it", brief = "Do it"),
         )
         assertEquals("queued", created.status)
         assertEquals("cancelled", client.steerWorker(connection, "w1", "req-2", "steer").status)
@@ -245,8 +245,9 @@ class ChannelNodeClientTest {
         val createBody = NodeJson.parseToJsonElement(
             String(ChannelCrypto.decodeBase64Strict(requests[10].body!!)),
         ).jsonObject
-        assertEquals(setOf("requestId", "projectId", "profileId", "brief"), createBody.keys)
+        assertEquals(setOf("requestId", "projectId", "profileId", "title", "brief"), createBody.keys)
         assertEquals("req-1", createBody["requestId"]!!.jsonPrimitive.content)
+        assertEquals("Do it", createBody["title"]!!.jsonPrimitive.content)
         assertTrue(requests[11].headers.containsKey("Authorization"))
         assertTrue(requests[12].headers.containsKey("Authorization"))
         client.closeNode("node-1")

@@ -182,7 +182,14 @@ private fun BuiltinChildAgentDetailContent(detail: NodeAgentDetail) {
 
     AgentContextCard(
         prompt = detail.prompt.ifBlank { stringResource(R.string.worker_none) },
-        tools = detail.tools.map { tool -> AgentContextTool(tool.name, tool.description) },
+        tools = detail.tools.map { tool ->
+            AgentContextTool(
+                name = tool.name,
+                summary = tool.description,
+                actions = emptyList(),
+                params = emptyList(),
+            )
+        },
         tagPrefix = "child_agent",
     )
 }

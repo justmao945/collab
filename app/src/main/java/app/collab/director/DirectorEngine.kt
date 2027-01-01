@@ -243,9 +243,29 @@ class DirectorEngine(
     private suspend fun recordScheduleOutcome(trigger: DirectorTrigger, status: String) {
         val promptId = (trigger as? DirectorTrigger.Prompt)?.promptId ?: return
         val scheduleId = runCatching { chat.scheduleIdForPrompt(promptId) }.getOrNull() ?: return
+        val report = scheduleRunReport(promptId, status)
         withContext(NonCancellable) {
-            runCatching { schedules.markStatus(scheduleId, status) }
+            runCatching { schedules.markStatus(scheduleId, status, report) }
         }
+    }
+
+    /** Captures the final assistant text or bounded error/partial text for the schedule card. */
+    private suspend fun scheduleRunReport(promptId: String, status: String): String? {
+        val rows = runCatching { chat.timeline() }.getOrNull().orEmpty()
+        val assistant = rows.lastOrNull { row ->
+            row.role == ChatStore.ROLE_ASSISTANT &&
+                row.content.isNotBlank() &&
+                (row.id.startsWith("assistant:$promptId:") ||
+                    row.id.startsWith("stopped:assistant:$promptId:"))
+        }
+        val error = rows.lastOrNull { row ->
+            row.id == "error:$promptId" && row.content.isNotBlank()
+        }
+        val text = when (status) {
+            ScheduleEntry.STATUS_ERROR -> error?.content ?: assistant?.content
+            else -> assistant?.content ?: error?.content
+        }.orEmpty().trim()
+        return text.takeIf { it.isNotEmpty() }?.take(ScheduleEntry.MAX_REPORT_CHARS)
     }
 
     companion object {

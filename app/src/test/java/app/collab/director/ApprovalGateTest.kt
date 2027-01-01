@@ -87,7 +87,7 @@ class ApprovalGateTest {
             ModelToolCall(
                 "call-1",
                 "task",
-                """{"action":"start","projectId":"p1","tier":"good","brief":"Implement the billing widget"}""",
+                """{"action":"start","projectId":"p1","tier":"good","name":"Implement billing widget","brief":"Implement the billing widget"}""",
             ),
             "assistant:prompt-1:0",
         )
@@ -124,7 +124,7 @@ class ApprovalGateTest {
         val call = ModelToolCall(
             "call-dup",
             "task",
-            """{"action":"start","projectId":"p1","tier":"small","brief":"Implement the widget"}""",
+            """{"action":"start","projectId":"p1","tier":"small","name":"Implement widget","brief":"Implement the widget"}""",
         )
         val first = parse(tools.execute(call, "assistant:prompt-1:0"))
         val second = parse(tools.execute(call, "assistant:prompt-1:1"))

@@ -3,6 +3,7 @@ package app.collab
 import android.graphics.Bitmap
 import android.os.SystemClock
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -10,7 +11,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -68,7 +68,7 @@ class ScheduleBuiltinUiTest {
     }
 
     @Test
-    fun scheduleListShowsBuiltinBadgeNoDeleteAndEditableTimeAndToggle() {
+    fun schedulesTabShowsReadOnlyBuiltinBadgeAndNoEditControls() {
         assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), FakeUiKimiGateway()) })
         val builtinId = ScheduleStore.BUILTIN_CONSOLIDATE_ID
         val seeded = runBlocking { app.container.stores!!.schedules.get(builtinId) }
@@ -83,34 +83,31 @@ class ScheduleBuiltinUiTest {
         }
         runOnMain { viewModel.navigate(AppRoute.Tasks) }
         waitForTag("tasks_screen")
+        composeRule.onNodeWithTag("tasks_mode_schedules").performClick()
+        waitForTag("schedules_section")
+        composeRule.onNodeWithTag("tasks_mode_schedules").assertIsSelected()
         composeRule.onNodeWithTag("tasks_list")
             .performScrollToNode(hasTestTag("schedule_row_$builtinId"))
         composeRule.onNodeWithTag("schedule_row_$builtinId").assertIsDisplayed()
         composeRule.onNodeWithTag("schedule_builtin_badge_$builtinId").assertIsDisplayed()
         composeRule.onNodeWithText("整理记忆").assertIsDisplayed()
+        composeRule.onNodeWithText("每天 03:30").assertIsDisplayed()
+        composeRule.onNodeWithTag("schedule_prompt_$builtinId").assertIsDisplayed()
+        composeRule.onNodeWithTag("schedule_prompt_toggle_$builtinId").assertIsDisplayed()
         assertTrue(
-            "builtin must hide delete",
-            composeRule.onAllNodesWithTag("schedule_delete_$builtinId").fetchSemanticsNodes().isEmpty(),
+            "schedule cards are view-only",
+            listOf(
+                "schedule_switch_$builtinId",
+                "schedule_time_edit_$builtinId",
+                "schedule_delete_$builtinId",
+                "schedule_time_dialog",
+            ).all { tag -> composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty() },
         )
-
-        composeRule.onNodeWithTag("schedule_time_edit_$builtinId").performClick()
-        waitForTag("schedule_time_dialog")
-        composeRule.onNodeWithTag("schedule_time_input").performTextReplacement("04:20")
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("schedule_time_save").performClick()
-        CollabTestSupport.waitFor("builtin time updated") {
-            runBlocking { app.container.stores!!.schedules.get(builtinId)?.localTime == "04:20" }
-        }
+        assertFalse(runBlocking { app.container.stores!!.schedules.get(builtinId)!!.enabled.not() })
 
         composeRule.waitForIdle()
         SystemClock.sleep(400)
         capture("schedule_builtin")
-
-        composeRule.onNodeWithTag("schedule_switch_$builtinId").performClick()
-        CollabTestSupport.waitFor("builtin toggled off") {
-            runBlocking { app.container.stores!!.schedules.get(builtinId)?.enabled == false }
-        }
-        assertFalse(runBlocking { app.container.stores!!.schedules.get(builtinId)!!.enabled })
     }
 
     private fun launch() {

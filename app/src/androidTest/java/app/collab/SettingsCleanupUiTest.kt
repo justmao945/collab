@@ -49,6 +49,7 @@ class SettingsCleanupUiTest {
         runOnMain { viewModel.navigate(AppRoute.Settings) }
         waitForTag("settings_screen")
         composeRule.onNodeWithTag("settings_agent").assertExists()
+        composeRule.onNodeWithTag("settings_memory").assertExists()
         composeRule.onNodeWithTag("settings_large_models").assertExists()
         composeRule.onNodeWithTag("settings_wallpaper").assertExists()
         composeRule.onNodeWithTag("settings_node").assertExists()
@@ -71,8 +72,8 @@ class SettingsCleanupUiTest {
         waitForTag("settings_agent_screen")
         composeRule.waitForIdle()
         assertTrue(
-            "agent settings keeps memory and removes approval/budget controls",
-            composeRule.onAllNodesWithTag("director_memory_section").fetchSemanticsNodes().isNotEmpty() &&
+            "agent settings removes memory and approval/budget controls",
+            composeRule.onAllNodesWithTag("director_memory_section").fetchSemanticsNodes().isEmpty() &&
                 listOf(
                     "agent_auto_approve_switch",
                     "agent_token_budget_field",

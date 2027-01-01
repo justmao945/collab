@@ -48,6 +48,7 @@ class SettingsRegressionUiTest {
     private val worker = WorkerSummary(
         id = "w1",
         name = "Builder",
+        title = "Builder",
         projectId = "proj",
         projectName = "Collab App",
         profileId = "p1",
@@ -307,7 +308,13 @@ class SettingsRegressionUiTest {
         waitForTag("settings_agents_screen")
         composeRule.onNodeWithTag("agent_row_director").performClick()
         waitForTag("settings_agent_screen")
-        composeRule.onNodeWithTag("agent_model_sign_in").assertIsDisplayed()
+        composeRule.onNodeWithTag("agent_key_status", useUnmergedTree = true).assertIsDisplayed()
+        assertTrue(
+            "the not-signed-in footer and sign-in shortcut are removed",
+            composeRule.onAllNodesWithTag("agent_model_sign_in").fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithText("Not signed in — this agent cannot run")
+                    .fetchSemanticsNodes().isEmpty(),
+        )
     }
 
     @Test

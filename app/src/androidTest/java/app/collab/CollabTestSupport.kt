@@ -304,7 +304,7 @@ class FakeUiNodeGateway : NodeGateway {
 
     override suspend fun getWorker(connection: NodeConnection, id: String): WorkerSummary {
         calls += "getWorker:$id"
-        return workers.firstOrNull { it.id == id } ?: WorkerSummary(id = id)
+        return workers.firstOrNull { it.id == id } ?: WorkerSummary(id = id, title = "")
     }
 
     override suspend fun getWorkerResult(connection: NodeConnection, id: String): WorkerResult {
@@ -329,6 +329,7 @@ class FakeUiNodeGateway : NodeGateway {
         val worker = WorkerSummary(
             id = "worker-${request.requestId.take(8)}",
             name = "Worker",
+            title = request.title,
             projectId = request.projectId,
             profileId = request.profileId,
             status = "queued",
@@ -352,7 +353,7 @@ class FakeUiNodeGateway : NodeGateway {
         }
         calls += "steerWorker:$workerId"
         steerCalls += Triple(workerId, requestId, message)
-        val existing = workers.firstOrNull { it.id == workerId } ?: WorkerSummary(id = workerId)
+        val existing = workers.firstOrNull { it.id == workerId } ?: WorkerSummary(id = workerId, title = "")
         val updated = existing.copy(
             status = "running",
             currentActivity = message,

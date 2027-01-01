@@ -25,8 +25,8 @@ import app.collab.provider.ProviderSpec
 
 /**
  * Shared model/provider summary card for Chat and read-only child-agent detail.
- * Chat passes an [onClick] route and optional footer; child detail omits both so the card
- * never advertises model navigation or a sign-in action it cannot perform.
+ * Chat passes an [onClick] route; child detail omits it so the card never advertises model
+ * navigation it cannot perform.
  */
 @Composable
 internal fun AgentModelSummaryCard(
@@ -40,7 +40,6 @@ internal fun AgentModelSummaryCard(
     modifier: Modifier = Modifier,
     statusTag: String? = null,
     onClick: (() -> Unit)? = null,
-    footer: (@Composable () -> Unit)? = null,
 ) {
     QuietCard(modifier = modifier) {
         Column {
@@ -114,7 +113,6 @@ internal fun AgentModelSummaryCard(
                     )
                 }
             }
-            footer?.invoke()
         }
     }
 }

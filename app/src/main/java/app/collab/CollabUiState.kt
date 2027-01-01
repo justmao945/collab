@@ -50,6 +50,7 @@ sealed interface AppRoute {
     data object Agent : AppRoute
     data object AgentModel : AppRoute
     data object Wallpaper : AppRoute
+    data object Memory : AppRoute
     data object Node : AppRoute
     data object PairScanner : AppRoute
 }
@@ -74,6 +75,7 @@ object RouteCodec {
         AppRoute.Agent -> "settings:agent"
         AppRoute.AgentModel -> "settings:agent-model"
         AppRoute.Wallpaper -> "settings:wallpaper"
+        AppRoute.Memory -> "settings:memory"
         AppRoute.Node -> "settings:node"
         AppRoute.PairScanner -> "pair"
     }
@@ -114,6 +116,7 @@ object RouteCodec {
             raw == "settings:agent" -> AppRoute.Agent
             raw == "settings:agent-model" -> AppRoute.AgentModel
             raw == "settings:wallpaper" -> AppRoute.Wallpaper
+            raw == "settings:memory" -> AppRoute.Memory
             raw == "settings:node" -> AppRoute.Node
             raw == "pair" -> AppRoute.PairScanner
             // Saved routes from removed About and Node config/child-editor screens fall back safely.
@@ -146,6 +149,7 @@ object RouteCodec {
         AppRoute.Agent -> AppRoute.Agents
         AppRoute.AgentModel -> AppRoute.Agent
         AppRoute.Wallpaper -> AppRoute.Settings
+        AppRoute.Memory -> AppRoute.Settings
         AppRoute.Node -> AppRoute.Settings
         AppRoute.PairScanner -> AppRoute.Node
     }

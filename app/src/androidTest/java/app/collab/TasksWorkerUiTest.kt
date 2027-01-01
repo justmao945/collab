@@ -39,6 +39,7 @@ class TasksWorkerUiTest {
     private val worker = WorkerSummary(
         id = "w1",
         name = "Builder",
+        title = "Builder",
         projectId = "proj",
         projectName = "Collab App",
         profileId = "p1",
@@ -104,17 +105,18 @@ class TasksWorkerUiTest {
         composeRule.onNodeWithTag("function_item_tasks").performClick()
         waitForTag("tasks_screen")
 
-        waitForTag("tasks_summary")
-        waitForText("Chat plan")
-        waitForText("Ship release")
+        waitForTag("tasks_mode_pill")
         waitForText("Active")
         waitForTag("worker_card_w1")
         waitForText("Builder")
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Chat plan").assertIsDisplayed()
-        composeRule.onNodeWithText("Ship release").assertIsDisplayed()
         composeRule.onNodeWithText("Active").assertIsDisplayed()
         composeRule.onNodeWithText("Builder").assertIsDisplayed()
+        assertTrue(
+            "tasks summary card is removed",
+            composeRule.onAllNodesWithTag("tasks_summary").fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithText("Chat plan").fetchSemanticsNodes().isEmpty(),
+        )
         assertTrue(
             "compact task cards move model/project/output to read-only detail",
             composeRule.onAllNodesWithText("Model: Kimi K2 · high").fetchSemanticsNodes().isEmpty() &&

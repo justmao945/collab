@@ -49,6 +49,12 @@ fun SettingsRootScreen(
         state.wallpaper
     }
     val wallpaperSummary = wallpaperLabel(wallpaperDisplayId)
+    val memoryTotal = state.memory.global.size + state.memory.projects.values.sumOf { it.size }
+    val memorySummary = if (memoryTotal == 0) {
+        stringResource(R.string.memory_empty_subtitle)
+    } else {
+        stringResource(R.string.director_memory_count, memoryTotal)
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -80,6 +86,14 @@ fun SettingsRootScreen(
                             iconRes = R.drawable.ic_agent,
                             onClick = { viewModel.navigate(AppRoute.Agents) },
                             testTag = "settings_agent",
+                        )
+                        Hairline(Modifier.padding(start = 66.dp, end = 14.dp))
+                        SettingsRow(
+                            title = stringResource(R.string.director_memory_section),
+                            subtitle = memorySummary,
+                            iconRes = R.drawable.ic_memory,
+                            onClick = { viewModel.navigate(AppRoute.Memory) },
+                            testTag = "settings_memory",
                         )
                         Hairline(Modifier.padding(start = 66.dp, end = 14.dp))
                         SettingsRow(

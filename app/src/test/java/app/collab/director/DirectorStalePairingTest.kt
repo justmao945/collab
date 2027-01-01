@@ -94,7 +94,7 @@ class DirectorStalePairingTest {
             ModelToolCall(
                 "create",
                 "task",
-                """{"action":"start","projectId":"p1","tier":"small","brief":"Do the work"}""",
+                """{"action":"start","projectId":"p1","tier":"small","name":"Do the work","brief":"Do the work"}""",
             ),
             "assistant:1",
         )

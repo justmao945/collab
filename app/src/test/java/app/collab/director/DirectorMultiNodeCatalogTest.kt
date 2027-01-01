@@ -96,7 +96,7 @@ class DirectorMultiNodeCatalogTest : DirectorMultiNodeFixture() {
         catalogs("node-1", listOf(project("p1")), listOf(agent()))
         catalogs("node-2", listOf(project("p2")), listOf(agent()))
 
-        val raw = tool("task", """{"action":"start","projectId":"p1","tier":"small","brief":"Build it"}""")
+        val raw = tool("task", """{"action":"start","projectId":"p1","tier":"small","name":"Build it","brief":"Build it"}""")
         val created = parse(raw)
         assertTrue(created.containsKey("id"))
         assertNull(selection.pending.value)
@@ -126,7 +126,7 @@ class DirectorMultiNodeCatalogTest : DirectorMultiNodeFixture() {
         listOf("small", "good", "slow").forEach { tier ->
             val raw = tool(
                 "task",
-                """{"action":"start","nodeId":"node-1","projectId":"p1","tier":"$tier","brief":"Omp $tier"}""",
+                """{"action":"start","nodeId":"node-1","projectId":"p1","tier":"$tier","name":"Omp $tier","brief":"Omp $tier"}""",
                 "omp-$tier",
             )
             assertTrue(parse(raw).containsKey("id"))
@@ -160,7 +160,7 @@ class DirectorMultiNodeCatalogTest : DirectorMultiNodeFixture() {
 
         val raw = tool(
             "task",
-            """{"action":"start","nodeId":"node-2","projectId":"p1","tier":"small","brief":"Build it"}""",
+            """{"action":"start","nodeId":"node-2","projectId":"p1","tier":"small","name":"Build it","brief":"Build it"}""",
         )
         assertTrue(parse(raw).containsKey("id"))
         assertNull(selection.pending.value)
@@ -174,7 +174,7 @@ class DirectorMultiNodeCatalogTest : DirectorMultiNodeFixture() {
         catalogs("node-2", listOf(project("p1", "Shared")), listOf(agent()))
 
         val pendingResult = async {
-            tool("task", """{"action":"start","projectId":"p1","tier":"small","brief":"Build it"}""")
+            tool("task", """{"action":"start","projectId":"p1","tier":"small","name":"Build it","brief":"Build it"}""")
         }
         val request = awaitPending()
         assertEquals(listOf("node-1", "node-2"), request.candidates.map { it.nodeId })
@@ -195,7 +195,7 @@ class DirectorMultiNodeCatalogTest : DirectorMultiNodeFixture() {
         catalogs("node-2", listOf(project("p1")), listOf(agent()))
 
         val pendingResult = async {
-            tool("task", """{"action":"start","projectId":"p1","tier":"small","brief":"Build it"}""")
+            tool("task", """{"action":"start","projectId":"p1","tier":"small","name":"Build it","brief":"Build it"}""")
         }
         val request = awaitPending()
         assertTrue(selection.dismiss(request.id))
@@ -222,7 +222,7 @@ class DirectorMultiNodeCatalogTest : DirectorMultiNodeFixture() {
 
         val raw = tool(
             "task",
-            """{"action":"start","nodeId":"node-missing","projectId":"p1","tier":"small","brief":"Build it"}""",
+            """{"action":"start","nodeId":"node-missing","projectId":"p1","tier":"small","name":"Build it","brief":"Build it"}""",
         )
         assertEquals("no_such_agent_or_project", errorCode(raw))
         val candidates = error(raw)["candidates"]!!.jsonArray
@@ -237,7 +237,7 @@ class DirectorMultiNodeCatalogTest : DirectorMultiNodeFixture() {
 
         val missing = tool(
             "task",
-            """{"action":"start","projectId":"missing","tier":"small","brief":"Build it"}""",
+            """{"action":"start","projectId":"missing","tier":"small","name":"Build it","brief":"Build it"}""",
             "missing",
         )
         assertEquals("no_such_agent_or_project", errorCode(missing))

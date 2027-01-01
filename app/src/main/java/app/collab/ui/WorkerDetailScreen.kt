@@ -80,7 +80,7 @@ fun WorkerDetailScreen(
             .fillMaxSize()
             .testTag("worker_detail_screen"),
     ) {
-        val title = worker?.name?.ifBlank { worker.id }
+        val title = worker?.let { WorkerDisplay.title(it) }
             ?.ifBlank { stringResource(R.string.worker_detail_title) }
             ?: stringResource(R.string.worker_detail_title)
         CollabBackBar(

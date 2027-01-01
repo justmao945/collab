@@ -1,7 +1,6 @@
 package app.collab.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,7 +17,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -104,9 +102,7 @@ fun AgentSettingsScreen(
         ?: settings.contextThresholdPercent
     val previewTokens = settings.copy(contextThresholdPercent = previewThreshold).thresholdTokens
     val tokenFormatter = remember { NumberFormat.getIntegerInstance() }
-    val chatContextTools = directorToolSpecs.map { (name, descriptionRes) ->
-        AgentContextTool(name, stringResource(descriptionRes))
-    }
+    val chatContextTools = remember { agentContextTools() }
 
     Column(
         modifier = Modifier
@@ -158,42 +154,6 @@ fun AgentSettingsScreen(
                 statusTag = "agent_key_status",
                 contentTag = "agent_model_route",
                 onClick = { viewModel.navigate(AppRoute.AgentModel) },
-                footer = if (!providerReady) {
-                    {
-                        Hairline()
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.07f))
-                                .padding(start = 14.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.agent_not_signed_in),
-                                style = MaterialTheme.typography.bodySmall,
-                                fontSize = 11.5.sp,
-                                lineHeight = 16.sp,
-                                color = MaterialTheme.colorScheme.tertiary,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(
-                                onClick = { viewModel.navigate(AppRoute.ProviderDetail(provider.id)) },
-                                modifier = Modifier
-                                    .heightIn(min = 44.dp)
-                                    .testTag("agent_model_sign_in"),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.agent_sign_in),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    null
-                },
             )
 
             AgentPreferencesCard(
@@ -304,11 +264,6 @@ fun AgentSettingsScreen(
                         }
                     }
                 },
-            )
-
-            DirectorMemorySection(
-                memory = state.memory,
-                onDelete = { projectId, key -> viewModel.deleteMemory(projectId, key) },
             )
 
             AgentContextCard(

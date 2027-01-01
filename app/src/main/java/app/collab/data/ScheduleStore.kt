@@ -85,6 +85,7 @@ class ScheduleStore(
             createdAt = existing.createdAt,
             lastRunAt = existing.lastRunAt,
             lastStatus = existing.lastStatus,
+            lastReport = existing.lastReport,
         )
         val next = validated.copy(
             nextRunAt = if (validated.enabled) ScheduleEvaluator.nextRun(validated, clock()) else null,
@@ -111,6 +112,7 @@ class ScheduleStore(
         val started = existing.copy(
             lastRunAt = now,
             lastStatus = ScheduleEntry.STATUS_RUNNING,
+            lastReport = null,
         )
         val next = started.copy(
             nextRunAt = ScheduleEvaluator.nextRun(started, now),
@@ -119,13 +121,18 @@ class ScheduleStore(
         next
     }
 
-    suspend fun markStatus(id: String, status: String): ScheduleEntry? = mutex.withLock {
-        val current = ensureBuiltinLocked(currentLocked())
-        val existing = current.firstOrNull { it.id == id } ?: return@withLock null
-        val updated = existing.copy(lastStatus = status)
-        persistLocked(current.map { if (it.id == id) updated else it })
-        updated
-    }
+    suspend fun markStatus(id: String, status: String, report: String? = null): ScheduleEntry? =
+        mutex.withLock {
+            val current = ensureBuiltinLocked(currentLocked())
+            val existing = current.firstOrNull { it.id == id } ?: return@withLock null
+            val updated = existing.copy(
+                lastStatus = status,
+                lastReport = report?.trim()?.takeIf { it.isNotEmpty() }
+                    ?.take(ScheduleEntry.MAX_REPORT_CHARS),
+            )
+            persistLocked(current.map { if (it.id == id) updated else it })
+            updated
+        }
 
     private suspend fun ensureBuiltinLocked(current: List<ScheduleEntry>): List<ScheduleEntry> {
         val existing = current.firstOrNull { it.id == BUILTIN_CONSOLIDATE_ID }
@@ -204,6 +211,7 @@ class ScheduleStore(
         val tier = entry.tier.trim().ifEmpty { "good" }
         require(tier in TIERS) { "Schedule tier must be small, good, or slow." }
         val projectId = entry.projectId?.trim()?.takeIf { it.isNotEmpty() }
+        val report = entry.lastReport?.take(ScheduleEntry.MAX_REPORT_CHARS)
         return when (entry.kind) {
             ScheduleEntry.KIND_INTERVAL -> {
                 val every = entry.everyMinutes
@@ -219,6 +227,7 @@ class ScheduleStore(
                     projectId = projectId,
                     everyMinutes = every,
                     localTime = null,
+                    lastReport = report,
                 )
             }
 
@@ -232,6 +241,7 @@ class ScheduleStore(
                     projectId = projectId,
                     everyMinutes = null,
                     localTime = "%02d:%02d".format(time.hour, time.minute),
+                    lastReport = report,
                 )
             }
 
