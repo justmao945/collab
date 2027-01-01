@@ -163,8 +163,8 @@ fun ChatScreen(
                                     .fillMaxSize()
                                     .testTag("timeline_list"),
                                 contentPadding = PaddingValues(
-                                    start = 16.dp,
-                                    end = 16.dp,
+                                    start = 18.dp,
+                                    end = 18.dp,
                                     top = 16.dp,
                                     bottom = bottomContentPadding,
                                 ),

@@ -210,7 +210,6 @@ private fun AssistantRow(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp)
                 .then(if (hasBody) Modifier.padding(top = 12.dp) else Modifier),
         ) {
             when {
