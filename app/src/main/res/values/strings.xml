@@ -231,7 +231,7 @@
     <string name="director_notification_text">Running or waiting for child agents</string>
 
     <!-- Craft-aligned Settings and Tasks -->
-    <string name="settings_agents_summary">Chat + Child agents</string>
+    <string name="settings_agents_summary">Chat, scheduled tasks &amp; child agents</string>
     <string name="settings_models_summary" tools:ignore="PluralsCandidate">%1$d/%2$d signed in</string>
     <string name="settings_node_paired_summary">Paired · %1$s</string>
     <string name="settings_node_unpaired_summary">Not paired · add agent node</string>
@@ -304,7 +304,7 @@
     <string name="node_pair_device_limit">This node has reached its paired-device limit.</string>
     <string name="node_pair_identity_mismatch">The node identity did not match. The existing pairing was left unchanged; scan a QR code from the correct node.</string>
     <string name="settings_agents_title">Agents</string>
-    <string name="settings_agents_page_hint">Configure Chat on this device and view child-agent executors and tiers from all paired nodes.</string>
+    <string name="settings_agents_page_hint">Configure local chat and the scheduled-task agent, and view child agents synced from paired nodes.</string>
     <string name="agent_director_hint">Chat, task coordination and delegation</string>
     <string name="agent_child_hint">One agent for all tiers</string>
     <string name="agent_child_none">No agents · pair a node</string>
@@ -312,7 +312,7 @@
     <string name="scheduled_agent_title">Scheduled tasks</string>
     <string name="scheduled_agent_hint">Standalone background agent for schedules and memory</string>
     <string name="scheduled_agent_page_hint">Runs scheduled background tasks and daily memory consolidation independently. Defaults to DeepSeek V4.1 Flash; change the model and thinking effort below. Prompts and tools are built-in and read-only. If the selected provider has no API key, another configured provider is used as fallback.</string>
-    <string name="scheduled_agent_ready">Ready</string>
+    <string name="scheduled_agent_ready">Logged in</string>
     <string name="scheduled_agent_no_key">No API key</string>
     <string name="scheduled_agent_general_section">General task prompt &amp; tools</string>
     <string name="scheduled_agent_memory_section">Memory consolidation prompt &amp; tools</string>

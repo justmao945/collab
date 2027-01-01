@@ -92,19 +92,6 @@ fun AgentsSettingsScreen(
                     testTag = "agent_row_director",
                 )
                 AgentListCard(
-                    title = stringResource(R.string.child_agents_title),
-                    hint = stringResource(R.string.agent_child_hint),
-                    iconRes = R.drawable.ic_children,
-                    iconColor = workerStatusColor("idle"),
-                    modelLine = childLine,
-                    meta = childMeta,
-                    ready = pairedNodes.isNotEmpty(),
-                    readyLabel = stringResource(R.string.node_paired),
-                    notReadyLabel = stringResource(R.string.node_not_paired),
-                    onClick = { viewModel.navigate(AppRoute.ChildAgents) },
-                    testTag = "agent_row_children",
-                )
-                AgentListCard(
                     title = stringResource(R.string.scheduled_agent_title),
                     hint = stringResource(R.string.scheduled_agent_hint),
                     iconRes = R.drawable.ic_agent,
@@ -119,6 +106,19 @@ fun AgentsSettingsScreen(
                     notReadyLabel = stringResource(R.string.scheduled_agent_no_key),
                     onClick = { viewModel.navigate(AppRoute.ScheduledAgent) },
                     testTag = "agent_row_scheduled",
+                )
+                AgentListCard(
+                    title = stringResource(R.string.child_agents_title),
+                    hint = stringResource(R.string.agent_child_hint),
+                    iconRes = R.drawable.ic_children,
+                    iconColor = workerStatusColor("idle"),
+                    modelLine = childLine,
+                    meta = childMeta,
+                    ready = pairedNodes.isNotEmpty(),
+                    readyLabel = stringResource(R.string.node_paired),
+                    notReadyLabel = stringResource(R.string.node_not_paired),
+                    onClick = { viewModel.navigate(AppRoute.ChildAgents) },
+                    testTag = "agent_row_children",
                 )
             }
         }

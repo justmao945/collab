@@ -107,7 +107,7 @@ class LocalizationUiTest {
         composeRule.onNodeWithText("壁纸").assertIsDisplayed()
 
         // Settings -> Agents holds the Chat card and the read-only child agent card.
-        composeRule.onNodeWithText("聊天 + 子智能体").assertIsDisplayed()
+        composeRule.onNodeWithText("聊天、定时任务与子智能体").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_agent").performClick()
         waitForTag("settings_agents_screen")
         composeRule.onNodeWithText("聊天").assertIsDisplayed()

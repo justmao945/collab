@@ -261,7 +261,7 @@ internal fun AgentListCard(
     notReadyLabel: String = stringResource(R.string.provider_api_key_missing_state),
     statusText: String? = null,
     neutralStatus: Boolean = false,
-    hintMaxLines: Int = 1,
+    hintMaxLines: Int = 2,
     metaMaxLines: Int = 2,
     badge: String? = null,
 ) {
@@ -297,7 +297,7 @@ internal fun AgentListCard(
             }
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -310,18 +310,18 @@ internal fun AgentListCard(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
-                    if (hint.isNotBlank()) {
-                        Text(
-                            text = hint,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontSize = 11.5.sp,
-                            lineHeight = 15.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f, fill = false),
-                            maxLines = hintMaxLines,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                }
+                if (hint.isNotBlank()) {
+                    Text(
+                        text = hint,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth(),
+                        maxLines = hintMaxLines,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

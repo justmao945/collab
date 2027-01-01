@@ -231,7 +231,7 @@
     <string name="director_notification_text">正在运行或等待子智能体</string>
 
     <!-- Craft-aligned Settings and Tasks -->
-    <string name="settings_agents_summary">聊天 + 子智能体</string>
+    <string name="settings_agents_summary">聊天、定时任务与子智能体</string>
     <string name="settings_models_summary">%1$d/%2$d 已登录</string>
     <string name="settings_node_paired_summary">已配对 · %1$s</string>
     <string name="settings_node_unpaired_summary">未配对 · 添加节点</string>
@@ -304,7 +304,7 @@
     <string name="node_pair_device_limit">此节点已达到配对设备上限。</string>
     <string name="node_pair_identity_mismatch">节点身份不匹配；已保留原配对设置，请扫描正确节点的二维码。</string>
     <string name="settings_agents_title">智能体</string>
-    <string name="settings_agents_page_hint">配置本机的聊天，并查看从所有已配对节点同步的子智能体与档位。</string>
+    <string name="settings_agents_page_hint">配置本机的聊天与定时任务智能体，并查看从已配对节点同步的子智能体。</string>
     <string name="agent_director_hint">日常对话、任务协调与子智能体调度</string>
     <string name="agent_child_hint">统一选择一个智能体</string>
     <string name="agent_child_none">暂无子智能体 · 请配对节点</string>
@@ -312,7 +312,7 @@
     <string name="scheduled_agent_title">定时任务</string>
     <string name="scheduled_agent_hint">独立后台智能体，执行定时任务与记忆整理</string>
     <string name="scheduled_agent_page_hint">独立运行后台定时任务与每日记忆整理。默认使用 DeepSeek V4.1 Flash，可在下方调整模型与思考强度。提示词与工具为内置只读。若所选模型服务未配置密钥，将回退使用其他已配置密钥的服务。</string>
-    <string name="scheduled_agent_ready">可用</string>
+    <string name="scheduled_agent_ready">已登录</string>
     <string name="scheduled_agent_no_key">未配置密钥</string>
     <string name="scheduled_agent_general_section">通用定时任务提示词与工具</string>
     <string name="scheduled_agent_memory_section">记忆整理提示词与工具</string>
