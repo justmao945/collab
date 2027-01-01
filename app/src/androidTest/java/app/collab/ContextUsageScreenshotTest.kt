@@ -146,14 +146,10 @@ class ContextUsageScreenshotTest {
         composeRule.onNodeWithTag("context_detail_quota_reset_rolling").assertTextContains("· 2h30m", substring = true)
         assertTrue("reset wording is gone", composeRule.onAllNodesWithText("重置", substring = true).fetchSemanticsNodes().isEmpty())
         for (id in listOf("rolling", "weekly", "monthly")) {
-            composeRule.onNodeWithTag("context_detail_quota_expected_$id")
-                .assertTextContains("预期 50%", substring = true)
+            assertTrue("no pace percent label for $id", noTag("context_detail_quota_expected_$id"))
+            assertTrue("no burn-out label for $id", noTag("context_detail_quota_burnout_$id"))
             composeRule.onNodeWithTag("context_detail_quota_expected_tick_$id").assertIsDisplayed()
         }
-        composeRule.onNodeWithTag("context_detail_quota_burnout_rolling")
-            .assertTextContains("按当前速度约 37m 后用完", substring = true)
-        assertTrue("weekly shows no burn-out warning", noTag("context_detail_quota_burnout_weekly"))
-        assertTrue("monthly shows no burn-out warning", noTag("context_detail_quota_burnout_monthly"))
         composeRule.onNodeWithTag("context_detail_quota_weekly").assertTextContains("19%", substring = true)
         composeRule.onNodeWithTag("context_detail_quota_reset_weekly").assertTextContains("· 3d12h", substring = true)
         composeRule.onNodeWithTag("context_detail_quota_limited_weekly").assertIsDisplayed()
@@ -257,10 +253,9 @@ class ContextUsageScreenshotTest {
         composeRule.onNodeWithTag("context_detail_quota_weekly").assertTextContains("19%", substring = true)
         composeRule.onNodeWithTag("context_detail_quota_monthly").assertTextContains("3%", substring = true)
         for (id in listOf("rolling", "weekly", "monthly")) {
-            composeRule.onNodeWithTag("context_detail_quota_expected_$id")
-                .assertTextContains("预期 50%", substring = true)
+            assertTrue("no pace percent label for $id", noTag("context_detail_quota_expected_$id"))
+            assertTrue("no burn-out label for $id", noTag("context_detail_quota_burnout_$id"))
             composeRule.onNodeWithTag("context_detail_quota_expected_tick_$id").assertIsDisplayed()
-            assertTrue("$id shows no burn-out warning", noTag("context_detail_quota_burnout_$id"))
         }
         assertTrue("usage endpoint window supersedes header 5h", noTag("context_detail_quota_5h"))
         recordBanner(

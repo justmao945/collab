@@ -2,7 +2,6 @@ package app.collab.provider
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class QuotaPaceTest {
@@ -47,87 +46,6 @@ class QuotaPaceTest {
         assertNull(QuotaPace.expectedFraction("requests", now + 60L, now))
     }
 
-    @Test
-    fun burnOutEstimatesWhenFasterThanClock() {
-        val secondsLeft = QuotaPace.burnOutSeconds(
-            usedPercent = 80.0,
-            expectedFraction = 0.5,
-            elapsedWindowSeconds = 9_000L,
-            remainingWindowSeconds = 9_000L,
-        )
-        assertTrue(secondsLeft != null && secondsLeft in 2_249L..2_250L)
-    }
-
-    @Test
-    fun burnOutIgnoresSlowerThanClock() {
-        assertNull(
-            QuotaPace.burnOutSeconds(
-                usedPercent = 30.0,
-                expectedFraction = 0.5,
-                elapsedWindowSeconds = 9_000L,
-                remainingWindowSeconds = 9_000L,
-            ),
-        )
-        assertNull(
-            QuotaPace.burnOutSeconds(
-                usedPercent = 50.0,
-                expectedFraction = 0.5,
-                elapsedWindowSeconds = 9_000L,
-                remainingWindowSeconds = 9_000L,
-            ),
-        )
-    }
-
-    @Test
-    fun burnOutIgnoresProjectedFinishAfterReset() {
-        assertNull(
-            QuotaPace.burnOutSeconds(
-                usedPercent = 60.0,
-                expectedFraction = 0.5,
-                elapsedWindowSeconds = 9_000L,
-                remainingWindowSeconds = 3_600L,
-            ),
-        )
-        assertEquals(
-            6_000L,
-            QuotaPace.burnOutSeconds(
-                usedPercent = 60.0,
-                expectedFraction = 0.5,
-                elapsedWindowSeconds = 9_000L,
-                remainingWindowSeconds = 9_000L,
-            ),
-        )
-    }
-
-    @Test
-    fun burnOutSkipsExtremeUsageAndEarlyClock() {
-        assertNull(
-            QuotaPace.burnOutSeconds(0.0, 0.5, 9_000L, 9_000L),
-        )
-        assertNull(
-            QuotaPace.burnOutSeconds(99.5, 0.5, 9_000L, 9_000L),
-        )
-        assertNull(
-            QuotaPace.burnOutSeconds(100.0, 0.5, 9_000L, 9_000L),
-        )
-        assertNull(
-            QuotaPace.burnOutSeconds(80.0, 0.04, 900L, 17_100L),
-        )
-        assertNull(
-            QuotaPace.burnOutSeconds(99.0, 0.99, 17_820L, 180L),
-        )
-    }
-
-    @Test
-    fun formatDurationMatchesCountdownStyle() {
-        assertEquals("<1m", QuotaPace.formatDuration(45L))
-        assertEquals("1m", QuotaPace.formatDuration(60L))
-        assertEquals("5m", QuotaPace.formatDuration(300L))
-        assertEquals("1h", QuotaPace.formatDuration(3_600L))
-        assertEquals("1h20m", QuotaPace.formatDuration(4_800L))
-        assertEquals("1d", QuotaPace.formatDuration(86_400L))
-        assertEquals("1d2h", QuotaPace.formatDuration(93_600L))
-    }
 
     @Test
     fun parseResetEpochSecondsHandlesIsoForms() {

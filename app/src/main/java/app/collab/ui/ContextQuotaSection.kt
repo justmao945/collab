@@ -133,23 +133,6 @@ private fun ContextQuotaRow(
     } else {
         null
     }
-    val expectedPercent = expectedFraction?.let { (it * 100).roundToInt().coerceIn(0, 100) }
-    val windowSeconds = QuotaPace.windowDurationSeconds(window.id)
-    val remainingWindowSeconds = resetEpoch?.let { (it - nowEpochSeconds).coerceAtLeast(0L) }
-    val burnOutSeconds = if (
-        expectedFraction != null && windowSeconds != null &&
-        remainingWindowSeconds != null && window.percent != null
-    ) {
-        val elapsed = (windowSeconds - remainingWindowSeconds).coerceIn(0L, windowSeconds)
-        QuotaPace.burnOutSeconds(
-            usedPercent = window.percent.coerceIn(0.0, 100.0),
-            expectedFraction = expectedFraction,
-            elapsedWindowSeconds = elapsed,
-            remainingWindowSeconds = remainingWindowSeconds,
-        )
-    } else {
-        null
-    }
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -172,17 +155,6 @@ private fun ContextQuotaRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (expectedPercent != null) {
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.quota_pace_expected, expectedPercent),
-                        modifier = Modifier.testTag("context_detail_quota_expected_${window.id}"),
-                        style = rowStyle.copy(fontSize = 11.sp, lineHeight = rowStyle.lineHeight),
-                        fontWeight = FontWeight.Normal,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                    )
-                }
                 if (limited) {
                     Spacer(Modifier.width(4.dp))
                     Text(
@@ -277,17 +249,6 @@ private fun ContextQuotaRow(
                 }
             }
         }
-        if (burnOutSeconds != null) {
-            Text(
-                text = stringResource(
-                    R.string.quota_pace_burn_out,
-                    QuotaPace.formatDuration(burnOutSeconds),
-                ),
-                modifier = Modifier.testTag("context_detail_quota_burnout_${window.id}"),
-                style = rowStyle.copy(fontSize = 11.sp, lineHeight = rowStyle.lineHeight),
-                color = MaterialTheme.colorScheme.tertiary,
-                maxLines = 1,
-            )
-        }
+
     }
 }

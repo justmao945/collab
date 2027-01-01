@@ -283,30 +283,6 @@ private fun UsageLimitRow(
     }
     val resetEpoch = QuotaPace.parseResetEpochSeconds(limit.resetsAt)
     val expectedFraction = QuotaPace.expectedFraction(limit.id, resetEpoch, nowEpochSeconds)
-    val expectedPercent = expectedFraction?.let { (it * 100).roundToInt().coerceIn(0, 100) }
-    val windowSeconds = QuotaPace.windowDurationSeconds(limit.id)
-    val remainingWindowSeconds = resetEpoch?.let { (it - nowEpochSeconds).coerceAtLeast(0L) }
-    val burnOutSeconds = if (
-        expectedFraction != null && windowSeconds != null && remainingWindowSeconds != null
-    ) {
-        val elapsed = (windowSeconds - remainingWindowSeconds).coerceIn(0L, windowSeconds)
-        QuotaPace.burnOutSeconds(
-            usedPercent = limit.percent.coerceIn(0.0, 100.0),
-            expectedFraction = expectedFraction,
-            elapsedWindowSeconds = elapsed,
-            remainingWindowSeconds = remainingWindowSeconds,
-        )
-    } else {
-        null
-    }
-    val footerDisplay = if (burnOutSeconds != null) {
-        "$footerText · " + stringResource(
-            R.string.quota_pace_burn_out,
-            QuotaPace.formatDuration(burnOutSeconds),
-        )
-    } else {
-        footerText
-    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -329,15 +305,6 @@ private fun UsageLimitRow(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                if (expectedPercent != null) {
-                    Text(
-                        text = stringResource(R.string.quota_pace_expected, expectedPercent),
-                        modifier = Modifier.testTag("provider_usage_expected_${limit.id}"),
-                        style = labelStyle.copy(fontSize = 11.sp, lineHeight = labelStyle.lineHeight),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                    )
-                }
             }
             Text(
                 text = "$percent%",
@@ -384,7 +351,7 @@ private fun UsageLimitRow(
             }
         }
         Text(
-            text = footerDisplay,
+            text = footerText,
             style = MaterialTheme.typography.labelSmall,
             fontSize = 11.sp,
             lineHeight = 16.sp,

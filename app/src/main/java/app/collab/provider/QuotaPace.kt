@@ -3,10 +3,7 @@ package app.collab.provider
 import java.time.Instant
 import java.time.OffsetDateTime
 
-/**
- * Time-based pace helpers for utilization quota bars: where the clock says the bar should be,
- * and how long the remaining quota lasts at the current average burn rate.
- */
+/** Time-based pace helpers: expected window position for the marker on utilization quota bars. */
 object QuotaPace {
     private const val FIVE_HOURS_SECONDS = 18_000L
     private const val WEEK_SECONDS = 604_800L
@@ -42,35 +39,4 @@ object QuotaPace {
         return ((windowSeconds - remainingSeconds).toDouble() / windowSeconds).coerceIn(0.0, 1.0)
     }
 
-    fun burnOutSeconds(
-        usedPercent: Double,
-        expectedFraction: Double,
-        elapsedWindowSeconds: Long,
-        remainingWindowSeconds: Long,
-    ): Long? {
-        if (usedPercent < 5.0 || usedPercent > 99.0) return null
-        if (expectedFraction < 0.05 || expectedFraction > 0.98) return null
-        val usedRatio = usedPercent / 100.0
-        if (usedRatio <= expectedFraction) return null
-        val elapsedSeconds = elapsedWindowSeconds.coerceAtLeast(1L)
-        val secondsLeft = ((1.0 - usedRatio) / (usedRatio / elapsedSeconds)).toLong()
-        return secondsLeft.takeIf { it in 1 until remainingWindowSeconds }
-    }
-
-    /** Same compact style as [ProviderQuotaFormat.remainingDuration]: `1h20m`, `45m`, `<1m`. */
-    fun formatDuration(seconds: Long): String {
-        if (seconds < 60L) return "<1m"
-        val days = seconds / 86_400L
-        if (days > 0L) {
-            val hours = (seconds % 86_400L) / 3_600L
-            return if (hours > 0L) "${days}d${hours}h" else "${days}d"
-        }
-        val hours = seconds / 3_600L
-        val minutes = (seconds % 3_600L) / 60L
-        return when {
-            hours > 0L && minutes > 0L -> "${hours}h${minutes}m"
-            hours > 0L -> "${hours}h"
-            else -> "${minutes}m"
-        }
-    }
 }

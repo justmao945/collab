@@ -25,6 +25,5 @@
     <string name="provider_usage_no_limits">服务商未返回用量信息</string>
     <string name="provider_usage_hint">来自服务商，仅供参考</string>
     <string name="provider_plan_usage_hint">套餐额度来自服务商，仅供参考</string>
-    <string name="quota_pace_expected">预期 %1$d%%</string>
-    <string name="quota_pace_burn_out">按当前速度约 %1$s 后用完</string>
+
 </resources>
