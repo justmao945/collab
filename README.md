@@ -26,11 +26,5 @@ cd node && go test ./... && go vet ./...
 ## Docs
 
 - [docs/readme.md](docs/readme.md) — install & configuration guide (Chinese): build, `config.json`, pairing, Android setup, security.
-- [docs/node-api.md](docs/node-api.md) — exact config/CLI, pairing, sealed channel, routes, WorkerSummary, recovery.
-- [docs/channel-relay.md](docs/channel-relay.md) — sealed channel/relay protocol, QR v2, limits, close codes.
-- [docs/omp-executor.md](docs/omp-executor.md) — omp Worker launch, RPC event mapping, recovery, security.
 - [docs/architecture.md](docs/architecture.md) — components, ownership, Android boundary, security limits.
-- [docs/node-agent-loop.md](docs/node-agent-loop.md) — Node Worker lifecycle, skills/MCP, todo/retry, context/compaction, JSONL recovery, known limits.
-- [docs/node-agent-tools.md](docs/node-agent-tools.md) — native tools, provider retries/failure classes, web config, compaction budget, stats/prices, vision catalog.
-- [docs/director-agent-context.md](docs/director-agent-context.md) — Android Director prompt, context store, compaction, recovery, known limits.
-- [AGENTS.md](AGENTS.md) — contributor rules and commands.
+- [docs/node-api.md](docs/node-api.md) — exact config/CLI, sealed channel, routes, WorkerSummary, recovery.
