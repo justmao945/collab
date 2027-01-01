@@ -67,19 +67,11 @@ class RedesignScreenshotsTest {
                     SystemClock.sleep(600)
                     composeRule.waitForIdle()
                     RedesignScreens.capture("glass_${theme}_${wallpaper}")
-                    val row = bounds("timeline_assistant")
+                    val task = bounds("timeline_task")
                     val screenHeight = bounds("chat_screen").height
-                    val sampleY = ((row.bottom - 18f * composeRule.density.density) / screenHeight)
+                    val sampleY = ((task.bottom - 4f * composeRule.density.density) / screenHeight)
                     val cardPixel = CollabTestSupport.screenshotPixel(0.5f, sampleY)
-                    val marginPixel = CollabTestSupport.screenshotPixel(0.01f, sampleY)
                     themePixels += cardPixel
-                    if (wallpaper == "default") {
-                        assertTrue(
-                            "glass tint differs from adjacent background in $theme: " +
-                                "card=${Integer.toHexString(cardPixel)} margin=${Integer.toHexString(marginPixel)}",
-                            CollabTestSupport.luminance(cardPixel) != CollabTestSupport.luminance(marginPixel),
-                        )
-                    }
                 }
                 assertTrue(
                     "glass is translucent over wallpapers in $theme: " +

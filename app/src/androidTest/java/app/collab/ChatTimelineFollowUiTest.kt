@@ -92,8 +92,8 @@ class ChatTimelineFollowUiTest {
         val activity = bounds("assistant_activity")
         val streamText = bounds("assistant_stream_text")
         assertTrue(
-            "avatar-bottom to status-top ~12dp: headerBottom=${header.bottom} activityTop=${activity.top}",
-            kotlin.math.abs((activity.top - header.bottom) - 12f * density) <= 2f * density,
+            "avatar-bottom to status-top ~8dp: headerBottom=${header.bottom} activityTop=${activity.top}",
+            kotlin.math.abs((activity.top - header.bottom) - 8f * density) <= 2f * density,
         )
         assertTrue(
             "status to streamed text gap ~6dp: activityBottom=${activity.bottom} textTop=${streamText.top}",

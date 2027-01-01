@@ -194,7 +194,6 @@ private fun AssistantRow(
     glassReduced: Boolean,
 ) {
     val dark = isSystemInDarkTheme()
-    val cardSpec = GlassSpec.forStreaming(GlassSpec.card(dark), glassReduced)
     val errorSpec = GlassSpec.forStreaming(
         GlassSpec.error(dark, MaterialTheme.colorScheme.errorContainer),
         glassReduced,
@@ -210,61 +209,55 @@ private fun AssistantRow(
             .testTag("timeline_assistant"),
     ) {
         AssistantMessageHeader()
-        GlassCard(
-            hazeState = hazeState,
-            spec = cardSpec,
-            shape = RoundedCornerShape(20.dp),
-            modifier = Modifier.fillMaxWidth(),
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .then(if (item.activePhase == null) Modifier.padding(top = 4.dp) else Modifier),
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-            ) {
-                item.activePhase?.let { phase ->
-                    DirectorActivityIndicator(phase)
-                    if (hasBody) Spacer(Modifier.height(6.dp))
-                }
-                when {
-                    item.status == ChatStore.STATUS_ERROR_NO_KEY -> ErrorMessage(
-                        text = stringResource(R.string.error_no_api_key),
-                        spec = errorSpec,
-                        hazeState = hazeState,
-                    )
+            item.activePhase?.let { phase ->
+                DirectorActivityIndicator(phase, Modifier.padding(top = 8.dp))
+                if (hasBody) Spacer(Modifier.height(6.dp))
+            }
+            when {
+                item.status == ChatStore.STATUS_ERROR_NO_KEY -> ErrorMessage(
+                    text = stringResource(R.string.error_no_api_key),
+                    spec = errorSpec,
+                    hazeState = hazeState,
+                )
 
-                    item.status == ChatStore.STATUS_ERROR -> ErrorMessage(
-                        text = if (item.content.isBlank()) {
-                            stringResource(R.string.message_error_generic)
-                        } else {
-                            stringResource(R.string.message_error_label, item.content)
-                        },
-                        spec = errorSpec,
-                        hazeState = hazeState,
-                    )
+                item.status == ChatStore.STATUS_ERROR -> ErrorMessage(
+                    text = if (item.content.isBlank()) {
+                        stringResource(R.string.message_error_generic)
+                    } else {
+                        stringResource(R.string.message_error_label, item.content)
+                    },
+                    spec = errorSpec,
+                    hazeState = hazeState,
+                )
 
-                    item.status == ChatStore.STATUS_STOPPED -> {
-                        if (item.content.isNotBlank()) {
-                            MarkdownText(
-                                markdown = item.content,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
-                            )
-                        }
-                        Text(
-                            text = stringResource(R.string.message_stopped),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-
-                    else -> if (item.content.isNotBlank()) {
+                item.status == ChatStore.STATUS_STOPPED -> {
+                    if (item.content.isNotBlank()) {
                         MarkdownText(
                             markdown = item.content,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontSize = 15.sp,
-                            streaming = item.streaming,
-                            tag = if (item.streaming) "assistant_stream_text" else "markdown_text",
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
                         )
                     }
+                    Text(
+                        text = stringResource(R.string.message_stopped),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                else -> if (item.content.isNotBlank()) {
+                    MarkdownText(
+                        markdown = item.content,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 15.sp,
+                        streaming = item.streaming,
+                        tag = if (item.streaming) "assistant_stream_text" else "markdown_text",
+                    )
                 }
             }
         }
