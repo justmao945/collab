@@ -10,18 +10,18 @@ import (
 
 func TestProjectsReadNormalAndContainment(t *testing.T) {
 	env := newAPIEnv(t)
-	status, raw := env.do(http.MethodPost, "/v1/projects/read", map[string]any{
+	status, raw := env.do(http.MethodPost, "/v1/project/read", map[string]any{
 		"projectId": "demo", "path": "src/main.go", "offset": 0, "limit": 0,
 	}, env.token)
 	if status != 200 || !strings.Contains(string(raw), `"content":"package main\n"`) {
 		t.Fatalf("normal read = %d %s", status, raw)
 	}
-	if status, raw := env.do(http.MethodPost, "/v1/projects/read", map[string]any{
+	if status, raw := env.do(http.MethodPost, "/v1/project/read", map[string]any{
 		"projectId": "missing", "path": "src/main.go",
 	}, env.token); status != 404 {
 		t.Fatalf("missing project read = %d %s", status, raw)
 	}
-	if status, _ := env.do(http.MethodPost, "/v1/projects/read", map[string]any{
+	if status, _ := env.do(http.MethodPost, "/v1/project/read", map[string]any{
 		"projectId": "demo", "path": "../outside",
 	}, env.token); status != 403 {
 		t.Fatalf("traversal read status = %d", status)
@@ -44,7 +44,7 @@ func TestProjectsReadNormalAndContainment(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, rel := range []string{"leak-config", "leak-data/config.json", "leak-data/devices.json", "leak-outside"} {
-		status, raw := env.do(http.MethodPost, "/v1/projects/read", map[string]any{
+		status, raw := env.do(http.MethodPost, "/v1/project/read", map[string]any{
 			"projectId": "demo", "path": rel,
 		}, env.token)
 		if status != 403 {
@@ -57,14 +57,14 @@ func TestProjectsReadNormalAndContainment(t *testing.T) {
 		}
 	}
 	// Directory listing must not traverse through a symlinked directory.
-	status, raw = env.do(http.MethodPost, "/v1/projects/read", map[string]any{
+	status, raw = env.do(http.MethodPost, "/v1/project/read", map[string]any{
 		"projectId": "demo", "path": "leak-data",
 	}, env.token)
 	if status != 403 {
 		t.Fatalf("symlink directory read status=%d body=%s", status, raw)
 	}
 	// A real directory still lists normally.
-	status, raw = env.do(http.MethodPost, "/v1/projects/read", map[string]any{
+	status, raw = env.do(http.MethodPost, "/v1/project/read", map[string]any{
 		"projectId": "demo", "path": "src",
 	}, env.token)
 	if status != 200 || !strings.Contains(string(raw), `"name":"main.go"`) {

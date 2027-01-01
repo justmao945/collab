@@ -15,6 +15,7 @@ import (
 var allowedSummaryKeys = map[string]bool{
 	"id": true, "name": true, "projectId": true, "projectName": true,
 	"profileId": true, "profileName": true, "profileRevision": true,
+	"tier": true, "executor": true, "phase": true,
 	"modelAlias": true, "modelName": true, "effort": true, "status": true,
 	"createdAt": true, "updatedAt": true, "startedAt": true, "finishedAt": true,
 	"elapsedMs": true, "turn": true, "currentActivity": true, "error": true,

@@ -110,6 +110,9 @@ func copyWorkerRecord(in model.WorkerRecord) model.WorkerRecord {
 		mcpSnap := *in.MCP
 		out.MCP = &mcpSnap
 	}
+	if in.ToolStats != nil {
+		out.ToolStats = append([]model.ToolStat{}, in.ToolStats...)
+	}
 	return out
 }
 

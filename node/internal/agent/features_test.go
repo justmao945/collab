@@ -87,7 +87,8 @@ func TestTodoWritePersistsSummaryAndStats(t *testing.T) {
 		n := len(requests)
 		mu.Unlock()
 		if n == 1 {
-			return toolResult("call-todo", "todo_write", map[string]any{
+			return toolResult("call-todo", "todo", map[string]any{
+				"action": "write",
 				"items": []map[string]any{
 					{"content": "first step", "status": "completed"},
 					{"content": "implement feature", "status": "in_progress"},

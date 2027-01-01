@@ -227,21 +227,21 @@ func TestFixedBuiltins(t *testing.T) {
 		small.Provider != "opencode-go" || small.ModelAlias != "deepseek-v4.1-flash" ||
 		small.ModelName != "DeepSeek V4.1 Flash" || small.ModelID != "deepseek-v4.1-flash" ||
 		small.Effort != "low" || small.Role != "" || small.Prompt != smallPrompt ||
-		small.IntendedUse != "Quick mechanical tasks: renames, small fixes, boilerplate, and bounded lookups" {
+		small.IntendedUse != "Trivial mechanical single-step tasks: renames, boilerplate, and quick lookups" {
 		t.Fatalf("small agent = %+v", small)
 	}
 	if good.Name != "Good Worker" || good.Tier != "good" || good.Executor != "builtin" ||
 		good.Provider != "opencode-go" || good.ModelAlias != "deepseek-v4.1-flash" ||
 		good.ModelName != "DeepSeek V4.1 Flash" || good.ModelID != "deepseek-v4.1-flash" ||
 		good.Effort != "high" || good.Role != "" || good.Prompt != goodPrompt ||
-		good.IntendedUse != "General coding: implementation, debugging, refactoring, tests, and docs" {
+		good.IntendedUse != "Default for most tasks: implementation, debugging, refactoring, multi-file changes, tests, and docs" {
 		t.Fatalf("good agent = %+v", good)
 	}
 	if slow.Name != "Slow Worker" || slow.Tier != "slow" || slow.Executor != "builtin" ||
 		slow.Provider != "kimi-code" || slow.ModelAlias != "k3.1-pro" ||
 		slow.ModelName != "Kimi K3.1 Pro" || slow.ModelID != "k3.1-pro" ||
 		slow.Effort != "max" || slow.Role != "" || slow.Prompt != slowPrompt ||
-		slow.IntendedUse != "Deep reasoning: architecture, tricky debugging, and cross-module analysis" {
+		slow.IntendedUse != "Advisor/reviewer and designer: complex analysis, system and UI design, architecture and plan/diff review" {
 		t.Fatalf("slow agent = %+v", slow)
 	}
 	ompSuffix := "; run by omp with the desktop omp configuration, tools, skills, and MCP"
@@ -253,9 +253,9 @@ func TestFixedBuiltins(t *testing.T) {
 		desc  string
 		prom  string
 	}{
-		{ompSmall, "omp-small", "omp Small", "smol", "Quick mechanical tasks: renames, small fixes, boilerplate, and bounded lookups" + ompSuffix, smallPrompt},
-		{ompGood, "omp-good", "omp Good", "task", "General coding: implementation, debugging, refactoring, tests, and docs" + ompSuffix, goodPrompt},
-		{ompSlow, "omp-slow", "omp Slow", "slow", "Deep reasoning: architecture, tricky debugging, and cross-module analysis" + ompSuffix, slowPrompt},
+		{ompSmall, "omp-small", "omp Small", "smol", "Trivial mechanical single-step tasks: renames, boilerplate, and quick lookups" + ompSuffix, smallPrompt},
+		{ompGood, "omp-good", "omp Good", "task", "Default for most tasks: implementation, debugging, refactoring, multi-file changes, tests, and docs" + ompSuffix, goodPrompt},
+		{ompSlow, "omp-slow", "omp Slow", "slow", "Advisor/reviewer and designer: complex analysis, system and UI design, architecture and plan/diff review" + ompSuffix, slowPrompt},
 	} {
 		a := tc.agent
 		if a.ID != tc.id || a.Name != tc.name || a.Role != tc.role || a.Executor != "omp" ||

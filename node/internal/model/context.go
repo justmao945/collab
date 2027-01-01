@@ -76,7 +76,7 @@ func IsReadOnlyTool(name string) bool {
 // replay after an interrupted run because they only replace deterministic
 // Worker-owned state. They remain sequential barriers, not read-only calls.
 func IsIdempotentBarrierTool(name string) bool {
-	return name == "todo_write"
+	return name == "todo"
 }
 
 // IsReplayableTool reports tools whose running state may be replayed after a

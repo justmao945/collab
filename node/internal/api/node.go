@@ -232,18 +232,42 @@ func (s *Node) routeDevice(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.handleListProjects(w, r)
-	case "/v1/projects/read":
+	case "/v1/project/list":
 		if r.Method != http.MethodPost {
 			writeError(w, 405, "method_not_allowed", "method not allowed")
 			return
 		}
-		s.handleProjectRead(w, r)
+		s.handleProjectList(w, r)
+	case "/v1/project/read":
+		if r.Method != http.MethodPost {
+			writeError(w, 405, "method_not_allowed", "method not allowed")
+			return
+		}
+		s.handleProjectReadRoute(w, r)
 	case "/v1/project/search":
 		if r.Method != http.MethodPost {
 			writeError(w, 405, "method_not_allowed", "method not allowed")
 			return
 		}
 		s.handleProjectSearch(w, r)
+	case "/v1/project/grep":
+		if r.Method != http.MethodPost {
+			writeError(w, 405, "method_not_allowed", "method not allowed")
+			return
+		}
+		s.handleProjectGrep(w, r)
+	case "/v1/project/glob":
+		if r.Method != http.MethodPost {
+			writeError(w, 405, "method_not_allowed", "method not allowed")
+			return
+		}
+		s.handleProjectGlob(w, r)
+	case "/v1/project/git":
+		if r.Method != http.MethodPost {
+			writeError(w, 405, "method_not_allowed", "method not allowed")
+			return
+		}
+		s.handleProjectGit(w, r)
 	case "/v1/agents":
 		if r.Method != http.MethodGet {
 			writeError(w, 405, "method_not_allowed", "method not allowed")

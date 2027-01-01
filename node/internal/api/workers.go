@@ -292,6 +292,7 @@ func (s *Node) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 		ProfileName:      profileDef.Name,
 		ProfilePrompt:    profileDef.Prompt,
 		SessionID:        idgen.UUID(),
+		Tier:             profileDef.Tier,
 		Executor:         executor,
 		Provider:         providerID,
 		ModelID:          modelID,

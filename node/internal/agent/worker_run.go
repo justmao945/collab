@@ -242,6 +242,10 @@ func (a *workerRuntime) setupRuntime() (*workerSetup, error) {
 	if err != nil {
 		return nil, err
 	}
+	a.mu.Lock()
+	todos := append([]model.WorkerTodo(nil), a.rec.Todos...)
+	a.mu.Unlock()
+	registry.SetTodos(todos)
 	registry.SetObserver(a.handleToolEvent)
 	if a.sup.testRegistryHook != nil {
 		a.sup.testRegistryHook(registry)
@@ -294,12 +298,24 @@ func (a *workerRuntime) drive(setup *workerSetup, mc *modelContext, wc model.Wor
 			return interrupted(model.WorkerContextInconsistentError)
 		}
 		latest := mc.Messages[latestIdx]
+		forced := hasFinalReportRequest(mc)
 		if len(latest.ToolCalls) > 0 {
+			if forced {
+				// The forced final-report round returned tool calls: never
+				// execute them; synthesize the bounded fallback report.
+				return a.finalizeFallback()
+			}
 			if err := a.runToolBatch(setup, mc, &wc, latestIdx, latest); err != nil {
 				return err
 			}
 			if a.testCrash("before_boundary") {
 				return errSimulatedCrash
+			}
+			if a.atRoundLimit() {
+				if err := a.forceFinalReport(mc, &wc); err != nil {
+					return err
+				}
+				continue
 			}
 			if _, err := a.boundary(mc, &wc, false, ""); err != nil {
 				return err
@@ -311,6 +327,15 @@ func (a *workerRuntime) drive(setup *workerSetup, mc *modelContext, wc model.Wor
 		}
 		switch mc.Messages[len(mc.Messages)-1].Role {
 		case "assistant":
+			if emptyAssistantFinal(latest) {
+				if forced {
+					return a.finalizeFallback()
+				}
+				if err := a.forceFinalReport(mc, &wc); err != nil {
+					return err
+				}
+				continue
+			}
 			finalized, err := a.boundary(mc, &wc, true, latest.Content)
 			if err != nil {
 				return err

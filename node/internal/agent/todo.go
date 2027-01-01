@@ -5,9 +5,9 @@ import (
 	"collab/node/internal/tools"
 )
 
-// handleToolEvent records per-tool latency and todo_write state, persisting
-// them on the Worker record. It is invoked by the tool registry once per call,
-// including failed calls (latency only).
+// handleToolEvent records per-tool latency, bounded tool counts, and todo
+// state, persisting them on the Worker record. It is invoked by the tool
+// registry once per call, including failed calls (latency/count only).
 func (a *workerRuntime) handleToolEvent(ev tools.Event) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -17,6 +17,10 @@ func (a *workerRuntime) handleToolEvent(ev tools.Event) {
 	changed := false
 	if ev.LatencyMs >= 0 {
 		a.rec.UsageState.RecordToolLatency(ev.LatencyMs)
+		changed = true
+	}
+	if ev.Tool != "" {
+		a.rec.ToolStats = model.RecordToolStat(a.rec.ToolStats, ev.Tool)
 		changed = true
 	}
 	if ev.TodosWrite {

@@ -40,6 +40,32 @@ type WorkerUsageState struct {
 // for the public p50/max stats.
 const MaxToolLatencySamples = 256
 
+// MaxWorkerToolStats bounds retained per-Worker tool call counts.
+const MaxWorkerToolStats = 16
+
+// ToolStat is one bounded internal tool-call counter for a Worker.
+type ToolStat struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
+// RecordToolStat increments the bounded per-Worker tool count for name.
+func RecordToolStat(stats []ToolStat, name string) []ToolStat {
+	if name == "" {
+		return stats
+	}
+	for i := range stats {
+		if stats[i].Name == name {
+			stats[i].Count++
+			return stats
+		}
+	}
+	if len(stats) >= MaxWorkerToolStats {
+		return stats
+	}
+	return append(stats, ToolStat{Name: name, Count: 1})
+}
+
 // RecordToolLatency appends one measured tool latency sample, keeping the most
 // recent bounded window.
 func (s *WorkerUsageState) RecordToolLatency(ms int64) {
@@ -124,8 +150,8 @@ type Worker struct {
 }
 
 // WorkerTodo is one item of a Worker's self-maintained plan written by the
-// todo_write tool. It is persisted on the Worker record and never exposed
-// verbatim except via bounded summary counts/current item.
+// todo tool. It is persisted on the Worker record and never exposed verbatim
+// except via bounded summary counts/current item.
 type WorkerTodo struct {
 	Content string `json:"content"`
 	Status  string `json:"status"`
@@ -140,6 +166,7 @@ type WorkerRecord struct {
 	ProfileName      string           `json:"profileName,omitempty"`
 	ProfilePrompt    string           `json:"profilePrompt,omitempty"`
 	SessionID        string           `json:"sessionId,omitempty"`
+	Tier             string           `json:"tier,omitempty"`
 	Executor         string           `json:"executor,omitempty"`
 	Provider         string           `json:"provider,omitempty"`
 	ModelID          string           `json:"modelId,omitempty"`
@@ -147,6 +174,7 @@ type WorkerRecord struct {
 	UsageState       WorkerUsageState `json:"usageState"`
 	Skills           []SkillSnapshot  `json:"skills,omitempty"`
 	MCP              *MCPSnapshot     `json:"mcp,omitempty"`
+	ToolStats        []ToolStat       `json:"toolStats,omitempty"`
 }
 
 // SkillSnapshot is the internal frozen skill catalog entry persisted with a
@@ -248,6 +276,8 @@ type WorkerSummary struct {
 	ProfileID       string                   `json:"profileId"`
 	ProfileName     string                   `json:"profileName"`
 	ProfileRevision int                      `json:"profileRevision"`
+	Tier            string                   `json:"tier"`
+	Executor        string                   `json:"executor"`
 	ModelAlias      string                   `json:"modelAlias"`
 	ModelName       string                   `json:"modelName"`
 	Effort          string                   `json:"effort"`
@@ -259,6 +289,7 @@ type WorkerSummary struct {
 	ElapsedMs       int64                    `json:"elapsedMs"`
 	Turn            int                      `json:"turn"`
 	CurrentActivity string                   `json:"currentActivity,omitempty"`
+	Phase           string                   `json:"phase,omitempty"`
 	Error           string                   `json:"error"`
 	Usage           WorkerSummaryUsage       `json:"usage"`
 	Counts          WorkerSummaryCounts      `json:"counts"`
@@ -284,10 +315,15 @@ func parseTime(v string) (time.Time, bool) {
 
 func (r WorkerRecord) Summary(now time.Time) WorkerSummary {
 	statusActive := r.Status == "queued" || r.Status == "running"
+	tier := r.Tier
+	if tier == "" {
+		tier = tierFromProfileID(r.ProfileID)
+	}
 	s := WorkerSummary{
 		ID: r.ID, Name: r.Name,
 		ProjectID: r.ProjectID, ProjectName: r.ProjectName,
 		ProfileID: r.ProfileID, ProfileName: r.ProfileName, ProfileRevision: r.ProfileRevision,
+		Tier: tier, Executor: r.Executor,
 		ModelAlias: r.ModelAlias, ModelName: r.ModelName, Effort: r.Effort,
 		Status: r.Status, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		StartedAt: r.StartedAt, FinishedAt: r.FinishedAt, Turn: r.Turn,
@@ -300,9 +336,10 @@ func (r WorkerRecord) Summary(now time.Time) WorkerSummary {
 	s.FailureClass = r.UsageState.FailureClass
 	s.ImagesDropped = r.UsageState.ImagesDropped
 	s.CostUsd = provider.CostUSD(r.Provider, r.ModelID, r.UsageState.Input, r.UsageState.Output, r.UsageState.Cache)
-	s.TodoCounts, s.CurrentTodo = summarizeTodos(r.Todos)
+	s.TodoCounts, s.CurrentTodo = SummarizeTodos(r.Todos)
 	if statusActive {
 		s.CurrentActivity = r.CurrentActivity
+		s.Phase = workerPhase(r.Status, r.CurrentActivity)
 	}
 	if r.Error != "" {
 		s.Error = redact.Message(r.Error, 500)
@@ -320,9 +357,39 @@ func (r WorkerRecord) Summary(now time.Time) WorkerSummary {
 	return s
 }
 
-// summarizeTodos returns real per-status counts and the current item (first
+// tierFromProfileID infers the tier for legacy records without a frozen tier:
+// known tier/builtin-or-omp IDs map directly; legacy/unknown IDs fall back to
+// the default good tier.
+func tierFromProfileID(id string) string {
+	id = strings.TrimPrefix(strings.TrimSpace(id), "omp-")
+	switch id {
+	case "small", "good", "slow":
+		return id
+	default:
+		return "good"
+	}
+}
+
+// workerPhase derives the stats-only activity phase for an active Worker.
+func workerPhase(status, activity string) string {
+	if status == "queued" {
+		return "waiting"
+	}
+	if status != "running" {
+		return ""
+	}
+	if activity == "Waiting" {
+		return "waiting"
+	}
+	if strings.HasPrefix(activity, "Running ") {
+		return "working"
+	}
+	return "thinking"
+}
+
+// SummarizeTodos returns real per-status counts and the current item (first
 // in-progress item, else first pending), bounded to 120 characters.
-func summarizeTodos(todos []WorkerTodo) (WorkerSummaryTodoCounts, string) {
+func SummarizeTodos(todos []WorkerTodo) (WorkerSummaryTodoCounts, string) {
 	var counts WorkerSummaryTodoCounts
 	current := ""
 	for _, item := range todos {

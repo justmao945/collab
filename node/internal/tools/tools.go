@@ -90,6 +90,8 @@ type Registry struct {
 	observer atomic.Pointer[func(Event)]
 	webCalls atomic.Int64
 	webMu    sync.Mutex
+	todosMu  sync.Mutex
+	todos    []model.WorkerTodo
 	skills   map[string]Skill
 
 	// test-only deterministic I/O seams; nil in production.
@@ -133,7 +135,7 @@ type Outcome struct {
 	Content      string
 	ChangedPaths []string
 	TestEvidence []string
-	// Todos is non-nil only after a successful todo_write and carries the
+	// Todos is non-nil only after a successful todo write and carries the
 	// complete replacement list for the Worker-owned todo state.
 	Todos []model.WorkerTodo
 	// UnknownMutation marks a tool call whose workspace mutation may have
@@ -304,7 +306,8 @@ func toolDefinitions() []provider.Tool {
 			"cwd":        map[string]any{"type": "string", "description": "Optional project-relative working directory."},
 			"timeout_ms": map[string]any{"type": "integer", "minimum": 1, "description": "Optional timeout; capped by the node."},
 		}, []string{"command"}),
-		toolDef("todo_write", "Replace the Worker's todo list for a multi-step brief. Up to 50 items; each content is at most 200 characters.", map[string]any{
+		toolDef("todo", "Read or replace the Worker's todo list for a multi-step brief. action is read or write; write requires items (up to 50; each content is at most 200 characters).", map[string]any{
+			"action": map[string]any{"type": "string", "enum": []string{"read", "write"}},
 			"items": map[string]any{
 				"type": "array",
 				"items": map[string]any{
@@ -316,7 +319,7 @@ func toolDefinitions() []provider.Tool {
 					"required": []string{"content", "status"},
 				},
 			},
-		}, []string{"items"}),
+		}, []string{"action"}),
 	}
 	// Web tools are code-owned schemas; availability is filtered by options at
 	// runtime (missing search config means no web_search tool).
@@ -431,8 +434,8 @@ func (r *Registry) Run(ctx context.Context, name string, rawArgs json.RawMessage
 		out = r.runDelete(ctx, rawArgs)
 	case "bash":
 		out = r.runBash(ctx, rawArgs)
-	case "todo_write":
-		out = r.runTodoWrite(ctx, rawArgs)
+	case "todo":
+		out = r.runTodo(ctx, rawArgs)
 	case "web_fetch":
 		out = r.runWebFetch(ctx, rawArgs)
 	case "web_search":

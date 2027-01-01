@@ -13,13 +13,6 @@ import (
 	"collab/node/internal/config"
 )
 
-type readRequest struct {
-	ProjectID string `json:"projectId"`
-	Path      string `json:"path"`
-	Offset    int    `json:"offset"`
-	Limit     int    `json:"limit"`
-}
-
 type directoryEntry struct {
 	Name      string `json:"name"`
 	Directory bool   `json:"directory"`

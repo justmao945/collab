@@ -99,12 +99,12 @@ func TestHealthPairCatalogsNodeAndRemovedRoutes(t *testing.T) {
 	wantAgents := []struct {
 		id, name, desc, tier, exec, provider, alias, modelName, modelID, effort, role string
 	}{
-		{"small", "Small Worker", "Quick mechanical tasks: renames, small fixes, boilerplate, and bounded lookups", "small", "builtin", "opencode-go", "deepseek-v4.1-flash", "DeepSeek V4.1 Flash", "deepseek-v4.1-flash", "low", ""},
-		{"omp-small", "omp Small", "Quick mechanical tasks: renames, small fixes, boilerplate, and bounded lookups; run by omp with the desktop omp configuration, tools, skills, and MCP", "small", "omp", "omp", "omp", "omp default", "", "", "smol"},
-		{"good", "Good Worker", "General coding: implementation, debugging, refactoring, tests, and docs", "good", "builtin", "opencode-go", "deepseek-v4.1-flash", "DeepSeek V4.1 Flash", "deepseek-v4.1-flash", "high", ""},
-		{"omp-good", "omp Good", "General coding: implementation, debugging, refactoring, tests, and docs; run by omp with the desktop omp configuration, tools, skills, and MCP", "good", "omp", "omp", "omp", "omp default", "", "", "task"},
-		{"slow", "Slow Worker", "Deep reasoning: architecture, tricky debugging, and cross-module analysis", "slow", "builtin", "kimi-code", "k3.1-pro", "Kimi K3.1 Pro", "k3.1-pro", "max", ""},
-		{"omp-slow", "omp Slow", "Deep reasoning: architecture, tricky debugging, and cross-module analysis; run by omp with the desktop omp configuration, tools, skills, and MCP", "slow", "omp", "omp", "omp", "omp default", "", "", "slow"},
+		{"small", "Small Worker", "Trivial mechanical single-step tasks: renames, boilerplate, and quick lookups", "small", "builtin", "opencode-go", "deepseek-v4.1-flash", "DeepSeek V4.1 Flash", "deepseek-v4.1-flash", "low", ""},
+		{"omp-small", "omp Small", "Trivial mechanical single-step tasks: renames, boilerplate, and quick lookups; run by omp with the desktop omp configuration, tools, skills, and MCP", "small", "omp", "omp", "omp", "omp default", "", "", "smol"},
+		{"good", "Good Worker", "Default for most tasks: implementation, debugging, refactoring, multi-file changes, tests, and docs", "good", "builtin", "opencode-go", "deepseek-v4.1-flash", "DeepSeek V4.1 Flash", "deepseek-v4.1-flash", "high", ""},
+		{"omp-good", "omp Good", "Default for most tasks: implementation, debugging, refactoring, multi-file changes, tests, and docs; run by omp with the desktop omp configuration, tools, skills, and MCP", "good", "omp", "omp", "omp", "omp default", "", "", "task"},
+		{"slow", "Slow Worker", "Advisor/reviewer and designer: complex analysis, system and UI design, architecture and plan/diff review", "slow", "builtin", "kimi-code", "k3.1-pro", "Kimi K3.1 Pro", "k3.1-pro", "max", ""},
+		{"omp-slow", "omp Slow", "Advisor/reviewer and designer: complex analysis, system and UI design, architecture and plan/diff review; run by omp with the desktop omp configuration, tools, skills, and MCP", "slow", "omp", "omp", "omp", "omp default", "", "", "slow"},
 	}
 	for i, a := range ar.Agents {
 		if len(a) != len(listKeys) {

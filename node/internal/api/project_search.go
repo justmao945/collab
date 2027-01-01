@@ -32,7 +32,6 @@ const (
 
 type projectSearchRequest struct {
 	ProjectID  string `json:"projectId"`
-	Kind       string `json:"kind"`
 	Query      string `json:"query"`
 	Glob       string `json:"glob"`
 	MaxResults int    `json:"maxResults"`
@@ -49,93 +48,26 @@ type searchGlobMatch struct {
 	Path string `json:"path"`
 }
 
-// handleProjectSearch runs a bounded, read-only grep/glob inside a canonical
-// project root using os.Root containment. Symlinks and .git are skipped;
-// root .gitignore rules apply; binary/non-UTF-8 files are skipped for grep.
+// handleProjectSearch serves literal-substring project text search.
 func (s *Node) handleProjectSearch(w http.ResponseWriter, r *http.Request) {
-	var req projectSearchRequest
-	if err := decodeStrict(r, &req, s.maxRequestBytes()); err != nil {
-		status, code, msg := decodeErrorStatus(err)
-		writeError(w, status, code, msg)
-		return
-	}
-	req.ProjectID = strings.TrimSpace(req.ProjectID)
-	req.Kind = strings.TrimSpace(req.Kind)
-	if req.ProjectID == "" {
-		writeError(w, 400, "invalid_request", "projectId is required")
-		return
-	}
-	if req.Kind != "grep" && req.Kind != "glob" {
-		writeError(w, 400, "invalid_request", "kind must be grep or glob")
-		return
-	}
-	if req.Query == "" || len(req.Query) > projectSearchMaxQueryBytes {
-		writeError(w, 400, "invalid_request", "query is required (max 512 bytes)")
-		return
-	}
-	if len(req.Glob) > projectSearchMaxQueryBytes {
-		writeError(w, 400, "invalid_request", "glob exceeds 512 bytes")
-		return
-	}
-	maxResults := req.MaxResults
-	if maxResults == 0 {
-		maxResults = projectSearchDefaultResults
-	}
-	if maxResults < 0 || maxResults > projectSearchMaxResults {
-		writeError(w, 400, "invalid_request", "maxResults must be 1-200")
-		return
-	}
-	var re *regexp.Regexp
-	var pattern string
-	var globFilter string
-	switch req.Kind {
-	case "grep":
-		compiled, err := regexp.Compile(req.Query)
-		if err != nil {
-			writeError(w, 400, "invalid_request", "query is not a valid regular expression")
-			return
-		}
-		re = compiled
-		if req.Glob != "" {
-			clean, err := validateSearchGlob(req.Glob)
-			if err != nil {
-				writeError(w, 400, "invalid_request", err.Error())
-				return
-			}
-			globFilter = clean
-		}
-	case "glob":
-		if req.Glob != "" {
-			writeError(w, 400, "invalid_request", "glob is only valid for grep")
-			return
-		}
-		clean, err := validateSearchGlob(req.Query)
-		if err != nil {
-			writeError(w, 400, "invalid_request", err.Error())
-			return
-		}
-		pattern = clean
-	}
-	project, err := s.st.GetProject(req.ProjectID)
-	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, 404, "project_not_found", "project not found")
-		return
-	}
-	if err != nil {
-		writeError(w, 500, "internal_error", "failed to load project")
-		return
-	}
-	root, err := os.OpenRoot(project.Root)
-	if err != nil {
-		writeError(w, 500, "internal_error", "failed to open project root")
+	req, root, ok := s.decodeTextSearchRequest(w, r, "project_search")
+	if !ok {
 		return
 	}
 	defer root.Close()
-	maxFileBytes := s.limits().MaxReadFileBytes
-	if maxFileBytes <= 0 {
-		maxFileBytes = 4 << 20
+	query := regexp.QuoteMeta(req.Query)
+	compiled, err := regexp.Compile(query)
+	if err != nil {
+		writeError(w, 400, "invalid_request", "query is not valid text")
+		return
 	}
-	matches, truncated, exceeded := runProjectSearch(root, req.Kind, re, globFilter, pattern, maxResults, maxFileBytes)
+	globFilter, err := validateOptionalGlob(req.Glob)
+	if err != nil {
+		writeError(w, 400, "invalid_request", err.Error())
+		return
+	}
+	maxResults, maxFileBytes := normalizeSearchLimits(s, req.MaxResults)
+	matches, truncated, exceeded := runProjectSearch(root, compiled, globFilter, maxResults, maxFileBytes)
 	status := 200
 	if exceeded {
 		status = 413
@@ -143,7 +75,67 @@ func (s *Node) handleProjectSearch(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, status, map[string]any{"matches": matches, "truncated": truncated})
 }
 
-func runProjectSearch(root *os.Root, kind string, re *regexp.Regexp, globFilter, pattern string, maxResults int, maxFileBytes int64) ([]any, bool, bool) {
+func (s *Node) decodeTextSearchRequest(w http.ResponseWriter, r *http.Request, _ string) (projectSearchRequest, *os.Root, bool) {
+	var req projectSearchRequest
+	if err := decodeStrict(r, &req, s.maxRequestBytes()); err != nil {
+		status, code, msg := decodeErrorStatus(err)
+		writeError(w, status, code, msg)
+		return req, nil, false
+	}
+	req.ProjectID = strings.TrimSpace(req.ProjectID)
+	if req.ProjectID == "" {
+		writeError(w, 400, "invalid_request", "projectId is required")
+		return req, nil, false
+	}
+	if req.Query == "" || len(req.Query) > projectSearchMaxQueryBytes {
+		writeError(w, 400, "invalid_request", "query is required (max 512 bytes)")
+		return req, nil, false
+	}
+	if len(req.Glob) > projectSearchMaxQueryBytes {
+		writeError(w, 400, "invalid_request", "glob exceeds 512 bytes")
+		return req, nil, false
+	}
+	if req.MaxResults < 0 || req.MaxResults > projectSearchMaxResults {
+		writeError(w, 400, "invalid_request", "maxResults must be 1-200")
+		return req, nil, false
+	}
+	project, err := s.st.GetProject(req.ProjectID)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, 404, "project_not_found", "project not found")
+		return req, nil, false
+	}
+	if err != nil {
+		writeError(w, 500, "internal_error", "failed to load project")
+		return req, nil, false
+	}
+	root, err := os.OpenRoot(project.Root)
+	if err != nil {
+		writeError(w, 500, "internal_error", "failed to open project root")
+		return req, nil, false
+	}
+	return req, root, true
+}
+
+func validateOptionalGlob(raw string) (string, error) {
+	if raw == "" {
+		return "", nil
+	}
+	return validateSearchGlob(raw)
+}
+
+func normalizeSearchLimits(s *Node, requested int) (int, int64) {
+	maxResults := requested
+	if maxResults == 0 {
+		maxResults = projectSearchDefaultResults
+	}
+	maxFileBytes := s.limits().MaxReadFileBytes
+	if maxFileBytes <= 0 {
+		maxFileBytes = 4 << 20
+	}
+	return maxResults, maxFileBytes
+}
+
+func runProjectSearch(root *os.Root, re *regexp.Regexp, globFilter string, maxResults int, maxFileBytes int64) ([]any, bool, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), projectSearchDeadline)
 	defer cancel()
 	rules := loadIgnoreRules(root)
@@ -185,17 +177,6 @@ func runProjectSearch(root *os.Root, kind string, re *regexp.Regexp, globFilter,
 			exceeded = true
 			return fs.SkipAll
 		}
-		if kind == "glob" {
-			if !matchSearchGlob(pattern, p) {
-				return nil
-			}
-			if len(matches) >= maxResults {
-				truncated = true
-				return fs.SkipAll
-			}
-			matches = append(matches, searchGlobMatch{Path: p})
-			return nil
-		}
 		if d.IsDir() || !d.Type().IsRegular() {
 			return nil
 		}
@@ -218,6 +199,61 @@ func runProjectSearch(root *os.Root, kind string, re *regexp.Regexp, globFilter,
 		if truncated {
 			return fs.SkipAll
 		}
+		return nil
+	})
+	return matches, truncated, exceeded
+}
+
+func runProjectGlob(root *os.Root, pattern string, maxResults int) ([]any, bool, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), projectSearchDeadline)
+	defer cancel()
+	rules := loadIgnoreRules(root)
+	matches := make([]any, 0)
+	truncated := false
+	exceeded := false
+	visited := 0
+	_ = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if d != nil && d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if ctx.Err() != nil {
+			exceeded = true
+			return fs.SkipAll
+		}
+		if p == "." {
+			return nil
+		}
+		if d.Name() == ".git" {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		if ignoredByGitignore(rules, p, d.IsDir()) {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		visited++
+		if visited > projectSearchMaxFiles {
+			exceeded = true
+			return fs.SkipAll
+		}
+		if !matchSearchGlob(pattern, p) {
+			return nil
+		}
+		if len(matches) >= maxResults {
+			truncated = true
+			return fs.SkipAll
+		}
+		matches = append(matches, searchGlobMatch{Path: p})
 		return nil
 	})
 	return matches, truncated, exceeded

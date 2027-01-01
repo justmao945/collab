@@ -97,8 +97,14 @@ func (a *workerRuntime) requestRound(setup *workerSetup, mc *modelContext) (prov
 			delay := provider.RetryDelayForError(attempt, err)
 			if time.Since(started)+delay <= provider.RetryMaxTotal {
 				workerRetries++
+				if _, serr := a.setActivity("Waiting"); serr != nil {
+					return provider.Result{}, serr
+				}
 				if !waitRetryDelay(a.ctx, delay) {
 					return provider.Result{}, a.ctx.Err()
+				}
+				if _, serr := a.setActivity("Thinking"); serr != nil {
+					return provider.Result{}, serr
 				}
 				continue
 			}

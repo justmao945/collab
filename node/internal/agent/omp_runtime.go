@@ -90,6 +90,9 @@ func (a *workerRuntime) finalizeOmpIdle(result string) error {
 	}
 	a.rec.Status = "idle"
 	a.rec.CurrentActivity = ""
+	if strings.TrimSpace(result) == "" {
+		result = fallbackReport(a.rec)
+	}
 	a.rec.Result = strings.TrimRight(truncateResult(result), "\n")
 	a.rec.Error = ""
 	if a.rec.StartedAt != "" {
