@@ -1,16 +1,22 @@
 package app.collab.ui
 
 import android.os.Build
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeState
@@ -81,29 +87,53 @@ internal data class GlassSpec(
     }
 }
 
-/** Haze child on API 31+, flat translucent tinted fallback with identical geometry below. */
+private const val BLUR_FADE_MS = 180
+
+private object AlwaysBlurred : State<Boolean> {
+    override val value: Boolean = false
+}
+
+/**
+ * True while the timeline is scrolling (and briefly after it settles). Glass cards read this
+ * inside their backdrop layer only, so flipping it never recomposes card content.
+ */
+internal val LocalGlassSolid = compositionLocalOf<State<Boolean>> { AlwaysBlurred }
+
+/** Background layer for [GlassCard]; the only composable that observes [LocalGlassSolid]. */
 @Composable
-internal fun Modifier.glassSurface(
+internal fun GlassBackdrop(
     hazeState: HazeState?,
     shape: Shape,
     spec: GlassSpec,
+    modifier: Modifier = Modifier,
     border: Boolean = true,
-): Modifier {
-    val base = this.clip(shape)
-    val layered = if (hazeState != null && GlassSpec.supportsBlur(Build.VERSION.SDK_INT)) {
-        base.hazeChild(
-            state = hazeState,
-            style = HazeStyle(
-                backgroundColor = spec.backgroundColor,
-                tint = HazeTint(spec.tint),
-                blurRadius = spec.blurRadius,
-                noiseFactor = 0f,
-            ),
-        )
+) {
+    val solid by LocalGlassSolid.current
+    val blurSupported = hazeState != null && GlassSpec.supportsBlur(Build.VERSION.SDK_INT)
+    val blurAlpha by animateFloatAsState(
+        targetValue = if (solid || !blurSupported) 0f else 1f,
+        animationSpec = tween(durationMillis = BLUR_FADE_MS),
+        label = "glass blur fade",
+    )
+    var layered = modifier.clip(shape)
+    layered = if (blurSupported && !solid) {
+        val fade = blurAlpha
+        layered
+            .background(spec.fallbackColor)
+            .hazeChild(
+                state = hazeState!!,
+                style = HazeStyle(
+                    backgroundColor = lerp(spec.fallbackColor, spec.backgroundColor, fade),
+                    tint = HazeTint(lerp(Color.Transparent, spec.tint, fade)),
+                    blurRadius = spec.blurRadius * fade,
+                    noiseFactor = 0f,
+                ),
+            )
     } else {
-        base.background(spec.fallbackColor)
+        layered.background(spec.fallbackColor)
     }
-    return if (border) layered.border(1.dp, spec.borderColor, shape) else layered
+    if (border) layered = layered.border(1.dp, spec.borderColor, shape)
+    Box(modifier = layered)
 }
 
 @Composable
@@ -115,5 +145,14 @@ internal fun GlassCard(
     border: Boolean = true,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    Box(modifier = modifier.glassSurface(hazeState, shape, spec, border), content = content)
+    Box(modifier = modifier) {
+        GlassBackdrop(
+            hazeState = hazeState,
+            shape = shape,
+            spec = spec,
+            border = border,
+            modifier = Modifier.matchParentSize(),
+        )
+        content()
+    }
 }

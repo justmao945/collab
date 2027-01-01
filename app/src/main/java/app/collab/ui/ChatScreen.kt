@@ -1,13 +1,9 @@
 package app.collab.ui
 
-import android.os.Handler
-import android.os.Looper
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
@@ -33,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -42,7 +40,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -61,17 +58,12 @@ import app.collab.CollabViewModel
 import app.collab.FunctionItem
 import app.collab.ProviderUsageState
 import app.collab.R
-import app.collab.TimelineFollow
+import app.collab.TimelineChipState
 import app.collab.UiLogic
 import app.collab.provider.ProviderCatalog
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.haze
-import kotlin.coroutines.resume
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
 
 @Composable
 fun ChatScreen(
@@ -82,20 +74,29 @@ fun ChatScreen(
     val container = (LocalContext.current.applicationContext as CollabApplication).container
     var showFunctions by rememberSaveable { mutableStateOf(false) }
     var showContextDetails by rememberSaveable { mutableStateOf(false) }
-    var following by rememberSaveable { mutableStateOf(true) }
+    var chipState by rememberSaveable(stateSaver = FollowStateSaver) {
+        mutableStateOf(TimelineChipState.AtBottom)
+    }
     val contextDismissDescription = stringResource(R.string.context_detail_dismiss)
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val hazeState = remember { HazeState() }
+    val glassSolid = remember { mutableStateOf(false) }
+    val userScrollActive = remember { mutableStateOf(false) }
     val timeline = state.timeline
     val latestTimeline = rememberUpdatedState(timeline)
     val currentProviderId = state.agentSettings.model.providerId
     val openWorker: (String, String?) -> Unit = remember(viewModel) {
         { workerId, nodeId -> viewModel.navigate(AppRoute.WorkerDetail(workerId, nodeId)) }
     }
+    val retryPrompt: (String) -> Unit = remember(viewModel) {
+        { promptId ->
+            chipState = TimelineChipState.AtBottom
+            viewModel.retryPrompt(promptId)
+        }
+    }
     var composerHeightPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
-    val followThresholdPx = with(density) { TimelineFollow.BOTTOM_THRESHOLD_DP.dp.roundToPx() }
     val bottomInsets = WindowInsets.navigationBars.union(WindowInsets.ime)
     val composerHeightDp = with(density) { composerHeightPx.toDp() }
     val bottomContentPadding = composerHeightDp + 12.dp
@@ -112,101 +113,16 @@ fun ChatScreen(
         }
     }
 
-    // Single stick-to-bottom mechanism for the timeline. Only user drag interactions change the
-    // follow latch: programmatic scrolls and streaming growth never release it. While latched,
-    // every layout/content emission pins the last item and its trailing composer padding.
-    LaunchedEffect(listState, followThresholdPx) {
-        var pendingUserDrag = false
-        var dragStartGapPx: Int? = null
-        fun currentBottomGapPx(): Int? {
-            val info = listState.layoutInfo
-            val lastVisible = info.visibleItemsInfo.lastOrNull() ?: return null
-            return info.viewportEndOffset - (lastVisible.offset + lastVisible.size)
-        }
-        fun evaluateLatch() {
-            val info = listState.layoutInfo
-            val lastVisible = info.visibleItemsInfo.lastOrNull()
-            following = TimelineFollow.followingAfterSettle(
-                following = following,
-                userScrolled = true,
-                dragStartBottomGapPx = dragStartGapPx,
-                lastVisibleIndex = lastVisible?.index,
-                lastItemIndex = info.totalItemsCount - 1,
-                bottomGapPx = lastVisible?.let {
-                    info.viewportEndOffset - (it.offset + it.size)
-                } ?: 0,
-                canScrollForward = listState.canScrollForward,
-                thresholdPx = followThresholdPx,
-            )
-            pendingUserDrag = false
-            dragStartGapPx = null
-        }
-        val mainHandler = Handler(Looper.getMainLooper())
-        suspend fun afterLayout() = suspendCancellableCoroutine<Unit> { cont ->
-            mainHandler.post { if (cont.isActive) cont.resume(Unit) }
-        }
-        suspend fun pin() {
-            val info = listState.layoutInfo
-            val lastItemIndex = info.totalItemsCount - 1
-            if (lastItemIndex < 0) return
-            val lastVisible = info.visibleItemsInfo.lastOrNull()
-            if (lastVisible?.index != lastItemIndex) {
-                listState.scrollToItem(lastItemIndex)
-                return
-            }
-            val delta = info.afterContentPadding -
-                (info.viewportEndOffset - (lastVisible.offset + lastVisible.size))
-            if (delta > 0) listState.scrollBy(delta.toFloat())
-        }
-        coroutineScope {
-            launch {
-                listState.interactionSource.interactions.collect { interaction ->
-                    when (interaction) {
-                        is DragInteraction.Start -> {
-                            pendingUserDrag = true
-                            dragStartGapPx = currentBottomGapPx()
-                        }
-                        is DragInteraction.Stop, is DragInteraction.Cancel -> {
-                            if (pendingUserDrag && !listState.isScrollInProgress) evaluateLatch()
-                        }
-                    }
-                }
-            }
-            launch {
-                snapshotFlow { listState.isScrollInProgress }
-                    .distinctUntilChanged()
-                    .collect { scrolling ->
-                        if (!scrolling && pendingUserDrag) evaluateLatch()
-                    }
-            }
-            launch {
-                snapshotFlow {
-                    val info = listState.layoutInfo
-                    val lastVisible = info.visibleItemsInfo.lastOrNull()
-                    val items = latestTimeline.value
-                    FollowFrame(
-                        lastItemIndex = info.totalItemsCount - 1,
-                        lastVisibleIndex = lastVisible?.index,
-                        bottomGapPx = lastVisible?.let {
-                            info.viewportEndOffset - (it.offset + it.size)
-                        } ?: 0,
-                        afterContentPaddingPx = info.afterContentPadding,
-                        timelineSize = items.size,
-                        lastContentLength = items.lastOrNull()?.content?.length ?: 0,
-                    )
-                }
-                    .distinctUntilChanged()
-                    .collectLatest {
-                        if (following) {
-                            // Leave the layout/apply-observer callback before mutating scroll state.
-                            afterLayout()
-                            pin()
-                        }
-                    }
-            }
-        }
-    }
+    GlassScrollPhaseEffect(listState, glassSolid)
+    TimelineFollowEffect(
+        listState = listState,
+        latestTimeline = latestTimeline,
+        chipState = chipState,
+        onChipStateChange = { chipState = it },
+        userScrollActive = userScrollActive,
+    )
 
+    CompositionLocalProvider(LocalGlassSolid provides glassSolid) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -245,71 +161,82 @@ fun ChatScreen(
                 }
             } else {
                 SelectionContainer(modifier = Modifier.fillMaxSize()) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .widthIn(max = 720.dp)
-                                .fillMaxSize()
-                                .testTag("timeline_list"),
-                            contentPadding = PaddingValues(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = 16.dp,
-                                bottom = bottomContentPadding,
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(20.dp),
-                        ) {
-                            items(items = timeline, key = { it.id }) { item ->
-                                val workerNodeId = item.refId?.let { state.workerNodeId(it) }
-                                TimelineRow(
-                                    item = item,
-                                    worker = item.refId?.let { state.worker(it, workerNodeId) },
-                                    workerNodeId = workerNodeId,
-                                    workerNodeLabel = state.nodeLabel(workerNodeId),
-                                    onOpenWorker = openWorker,
-                                    onRetry = { promptId ->
-                                        following = true
-                                        viewModel.retryPrompt(promptId)
-                                    },
-                                    hazeState = hazeState,
-                                    glassReduced = state.directorActive,
-                                )
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .widthIn(max = 720.dp)
+                                    .fillMaxSize()
+                                    .testTag("timeline_list"),
+                                contentPadding = PaddingValues(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    top = 16.dp,
+                                    bottom = bottomContentPadding,
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(20.dp),
+                            ) {
+                                items(items = timeline, key = { it.id }) { item ->
+                                    val workerNodeId = item.refId?.let { state.workerNodeId(it) }
+                                    TimelineRow(
+                                        item = item,
+                                        worker = item.refId?.let { state.worker(it, workerNodeId) },
+                                        workerNodeId = workerNodeId,
+                                        workerNodeLabel = state.nodeLabel(workerNodeId),
+                                        onOpenWorker = openWorker,
+                                        onRetry = retryPrompt,
+                                        hazeState = hazeState,
+                                        glassReduced = state.directorActive,
+                                    )
+                                }
                             }
                         }
                     }
-                }
             }
-            if (!following && timeline.isNotEmpty()) {
+            if (chipState == TimelineChipState.AtBottom) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .size(1.dp)
+                        .testTag("timeline_chip_at_bottom"),
+                )
+            }
+            if (chipState == TimelineChipState.ScrolledUp && timeline.isNotEmpty()) {
                 val jumpDescription = stringResource(R.string.timeline_jump_latest_description)
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = composerHeightDp + 10.dp)
-                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                        .testTag("timeline_jump_latest")
-                        .semantics { contentDescription = jumpDescription }
-                        .clickable(role = Role.Button) {
-                            following = true
-                            scope.launch { listState.animateScrollToItem(timeline.lastIndex) }
-                        },
+                        .testTag("timeline_chip_scrolled_up"),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surface,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        border = BorderStroke(1.dp, LocalCollabColors.current.cardBorder),
-                        tonalElevation = 0.dp,
-                        shadowElevation = 4.dp,
+                    Box(
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("timeline_jump_latest")
+                            .semantics { contentDescription = jumpDescription }
+                            .clickable(role = Role.Button) {
+                                chipState = TimelineChipState.AtBottom
+                                scope.launch { listState.animateScrollToItem(timeline.lastIndex) }
+                            },
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text = stringResource(R.string.timeline_jump_latest),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            border = BorderStroke(1.dp, LocalCollabColors.current.cardBorder),
+                            tonalElevation = 0.dp,
+                            shadowElevation = 4.dp,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.timeline_jump_latest),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -412,7 +339,7 @@ fun ChatScreen(
                     onSend = {
                         showFunctions = false
                         showContextDetails = false
-                        following = true
+                        chipState = TimelineChipState.AtBottom
                         viewModel.sendDraft()
                     },
                     onStop = { viewModel.stopDirector() },
@@ -424,14 +351,6 @@ fun ChatScreen(
             }
         }
     }
+    }
 }
 
-/** Snapshot of what the auto-follow decision needs from one timeline layout pass. */
-private data class FollowFrame(
-    val lastItemIndex: Int,
-    val lastVisibleIndex: Int?,
-    val bottomGapPx: Int,
-    val afterContentPaddingPx: Int,
-    val timelineSize: Int,
-    val lastContentLength: Int,
-)

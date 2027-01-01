@@ -139,6 +139,8 @@ class CollabViewModel(
         }
     }
 
+    private val timelineMergeCache = TimelineMergeCache()
+
     private fun attachCollectors(director: DirectorEngine, sync: MultiNodeSyncController) {
         val stores = container.stores ?: return
         collectorJobs.forEach { it.cancel() }
@@ -149,7 +151,7 @@ class CollabViewModel(
             }.collect { (messages, directorState) ->
                 _uiState.update {
                     it.copy(
-                        timeline = UiLogic.mergeTimeline(
+                        timeline = timelineMergeCache.merge(
                             messages = messages,
                             streamingText = directorState.streamingText,
                             directorActive = directorState.active,

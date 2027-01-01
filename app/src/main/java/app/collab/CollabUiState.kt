@@ -226,69 +226,116 @@ object UiLogic {
         directorActive: Boolean = false,
         directorPhase: DirectorPhase = DirectorPhase.THINKING,
         activeAssistantId: String? = null,
-    ): List<TimelineItem> {
-        val items = messages.map { message ->
-            TimelineItem(
-                id = message.id,
-                role = message.role,
-                kind = message.kind,
-                content = message.content,
-                createdAt = message.createdAt,
-                status = message.status,
-                refId = message.refId,
-                title = message.title,
-            )
-        }.toMutableList()
+    ): List<TimelineItem> = mergeStreamingTimeline(
+        base = messages.map(::timelineItemOf),
+        streamingText = streamingText,
+        directorActive = directorActive,
+        directorPhase = directorPhase,
+        activeAssistantId = activeAssistantId,
+    )
 
+    /**
+     * Overlays live streaming state on persisted rows without rebuilding unchanged items, so
+     * Compose keeps their identity and skips recomposing every sibling on a delta.
+     */
+    fun mergeStreamingTimeline(
+        base: List<TimelineItem>,
+        streamingText: String,
+        directorActive: Boolean = false,
+        directorPhase: DirectorPhase = DirectorPhase.THINKING,
+        activeAssistantId: String? = null,
+    ): List<TimelineItem> {
         if (directorActive) {
             val activeId = activeAssistantId ?: STREAMING_ITEM_ID
-            val activeIndex = items.indexOfLast {
+            val activeIndex = base.indexOfLast {
                 it.id == activeId && it.role == ChatStore.ROLE_ASSISTANT
             }
             if (activeIndex >= 0) {
-                val current = items[activeIndex]
-                items[activeIndex] = current.copy(
+                val current = base[activeIndex]
+                val updated = current.copy(
                     content = streamingText.ifBlank { current.content },
                     activePhase = directorPhase,
+                    streaming = current.streaming || streamingText.isNotBlank(),
                 )
-            } else {
-                items += TimelineItem(
-                    id = activeId,
-                    role = ChatStore.ROLE_ASSISTANT,
-                    kind = ChatStore.KIND_CHAT,
-                    content = streamingText,
-                    createdAt = Long.MAX_VALUE,
-                    status = ChatStore.STATUS_STREAMING,
-                    streaming = true,
-                    activePhase = directorPhase,
-                )
+                if (updated == current) return base
+                return base.toMutableList().also { it[activeIndex] = updated }
             }
-            return items
+            return base + TimelineItem(
+                id = activeId,
+                role = ChatStore.ROLE_ASSISTANT,
+                kind = ChatStore.KIND_CHAT,
+                content = streamingText,
+                createdAt = Long.MAX_VALUE,
+                status = ChatStore.STATUS_STREAMING,
+                streaming = true,
+                activePhase = directorPhase,
+            )
         }
 
-        if (streamingText.isNotBlank()) {
-            val last = items.lastOrNull()
-            val persistedFinal = last != null &&
-                last.role == ChatStore.ROLE_ASSISTANT &&
-                last.status == ChatStore.STATUS_COMPLETE &&
-                last.content == streamingText
-            if (!persistedFinal) {
-                items += TimelineItem(
-                    id = STREAMING_ITEM_ID,
-                    role = ChatStore.ROLE_ASSISTANT,
-                    kind = ChatStore.KIND_CHAT,
-                    content = streamingText,
-                    createdAt = Long.MAX_VALUE,
-                    status = ChatStore.STATUS_STREAMING,
-                    streaming = true,
-                )
-            }
-        }
-        return items
+        if (streamingText.isBlank()) return base
+        val last = base.lastOrNull()
+        val persistedFinal = last != null &&
+            last.role == ChatStore.ROLE_ASSISTANT &&
+            last.status == ChatStore.STATUS_COMPLETE &&
+            last.content == streamingText
+        if (persistedFinal) return base
+        return base + TimelineItem(
+            id = STREAMING_ITEM_ID,
+            role = ChatStore.ROLE_ASSISTANT,
+            kind = ChatStore.KIND_CHAT,
+            content = streamingText,
+            createdAt = Long.MAX_VALUE,
+            status = ChatStore.STATUS_STREAMING,
+            streaming = true,
+        )
     }
+
+    internal fun timelineItemOf(message: TimelineMessageEntity): TimelineItem = TimelineItem(
+        id = message.id,
+        role = message.role,
+        kind = message.kind,
+        content = message.content,
+        createdAt = message.createdAt,
+        status = message.status,
+        refId = message.refId,
+        title = message.title,
+    )
 
     const val STREAMING_ITEM_ID = "__streaming__"
 }
+
+/**
+ * Keeps the persisted row instances stable while streaming text changes. Only the streaming
+ * overlay (last row) changes per delta; every read of the persisted [messages] list identity
+ * remains stable.
+ */
+internal class TimelineMergeCache {
+    private var cachedMessages: List<TimelineMessageEntity>? = null
+    private var cachedBase: List<TimelineItem> = emptyList()
+
+    fun merge(
+        messages: List<TimelineMessageEntity>,
+        streamingText: String,
+        directorActive: Boolean = false,
+        directorPhase: DirectorPhase = DirectorPhase.THINKING,
+        activeAssistantId: String? = null,
+    ): List<TimelineItem> {
+        if (messages !== cachedMessages) {
+            if (cachedMessages == null || messages != cachedMessages) {
+                cachedBase = messages.map(UiLogic::timelineItemOf)
+            }
+            cachedMessages = messages
+        }
+        return UiLogic.mergeStreamingTimeline(
+            base = cachedBase,
+            streamingText = streamingText,
+            directorActive = directorActive,
+            directorPhase = directorPhase,
+            activeAssistantId = activeAssistantId,
+        )
+    }
+}
+
 
 /** Collapses identical UI-visible sync states even when the internal poll clock advanced. */
 internal fun mergeUiSyncStatus(

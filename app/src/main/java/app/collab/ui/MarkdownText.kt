@@ -2,14 +2,22 @@ package app.collab.ui
 
 import android.content.Context
 import android.graphics.Color as AndroidColor
+import android.os.SystemClock
+import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.method.LinkMovementMethod
+import android.util.LruCache
 import android.util.TypedValue
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -18,6 +26,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /**
  * TextView that resolves every table's cell layouts against the real measured content width
@@ -41,12 +52,36 @@ private data class MarkdownRenderKey(
     val markdown: String,
     val color: Int,
     val fontSize: Float,
-    val themeKey: List<Int>,
+    val style: MarkdownStyle,
 )
+
+private data class DisplayedMarkdown(
+    val key: MarkdownRenderKey,
+    val spanned: Spanned,
+)
+
+private const val SPANNED_CACHE_SIZE = 32
+private const val STREAM_RENDER_MIN_INTERVAL_MS = 80L
+
+/** Process-wide cache of parsed Markwon output; theme, colour and size are part of the key. */
+private val spannedCache = object : LruCache<MarkdownRenderKey, Spanned>(SPANNED_CACHE_SIZE) {}
+
+/** Serialises background parsing so concurrent rows never race inside a shared Markwon. */
+private val markdownRenderDispatcher = Dispatchers.Default.limitedParallelism(1)
+
+private fun cachedSpanned(key: MarkdownRenderKey): Spanned? =
+    synchronized(spannedCache) { spannedCache.get(key) }
+
+private fun storeSpanned(key: MarkdownRenderKey, spanned: Spanned) {
+    synchronized(spannedCache) { spannedCache.put(key, spanned) }
+}
 
 /**
  * Native Markwon rendering inside a TextView. No WebView and no HTML shell are involved.
  * Theme colors, block spacing, bullet tone and line height follow the active light/dark palette.
+ *
+ * Parsed output is cached by markdown string and parsed off the main thread. Streaming rows
+ * coalesce deltas to at most one render per [STREAM_RENDER_MIN_INTERVAL_MS].
  *
  * The TextView is natively selectable/copyable. `setTextIsSelectable` must be applied before the
  * movement method because it installs the arrow-key method, which would drop link taps; keeping
@@ -58,6 +93,8 @@ fun MarkdownText(
     modifier: Modifier = Modifier,
     color: Color = Color.Unspecified,
     fontSize: TextUnit = 15.sp,
+    streaming: Boolean = false,
+    tag: String = "markdown_text",
 ) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
@@ -80,17 +117,35 @@ fun MarkdownText(
         markdown = markdown,
         color = resolvedColor.toArgb(),
         fontSize = fontSize.value,
-        themeKey = listOf(
-            palette.accent.toArgb(),
-            palette.codeInk.toArgb(),
-            palette.preInk.toArgb(),
-            palette.border.toArgb(),
-            palette.label.toArgb(),
-            palette.divider.toArgb(),
-        ),
+        style = style,
     )
+    val cached = remember(renderKey) { cachedSpanned(renderKey) }
+    var displayed by remember {
+        mutableStateOf(cached?.let { DisplayedMarkdown(renderKey, it) })
+    }
+    var lastRenderAt by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(renderKey, streaming) {
+        val hit = cachedSpanned(renderKey)
+        if (hit != null) {
+            displayed = DisplayedMarkdown(renderKey, hit)
+            return@LaunchedEffect
+        }
+        if (streaming) {
+            val elapsed = SystemClock.uptimeMillis() - lastRenderAt
+            if (elapsed < STREAM_RENDER_MIN_INTERVAL_MS) {
+                delay(STREAM_RENDER_MIN_INTERVAL_MS - elapsed)
+            }
+        }
+        val spanned = withContext(markdownRenderDispatcher) {
+            markwon.toMarkdown(renderKey.markdown)
+        }
+        storeSpanned(renderKey, spanned)
+        lastRenderAt = SystemClock.uptimeMillis()
+        displayed = DisplayedMarkdown(renderKey, spanned)
+    }
+    val shown = displayed ?: return
     AndroidView(
-        modifier = modifier.testTag("markdown_text"),
+        modifier = modifier.testTag(tag),
         factory = { ctx ->
             MarkdownTextView(ctx).apply {
                 layoutParams = ViewGroup.LayoutParams(
@@ -110,11 +165,15 @@ fun MarkdownText(
             view.setTextColor(resolvedColor.toArgb())
             view.setLinkTextColor(palette.accent.toArgb())
             view.setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSize.value)
-            if (view.tag != renderKey) {
-                markwon.setMarkdown(view, markdown)
-                view.tag = renderKey
-                view.contentDescription = markdown
+            if (view.tag != shown.key) {
+                // Each view needs its own span container so the code-block background span can
+                // point at this TextView; the cached parsed text itself stays shared.
+                val bound = SpannableStringBuilder(shown.spanned)
+                markwon.setParsedMarkdown(view, bound)
+                view.tag = shown.key
+                view.contentDescription = shown.key.markdown
             }
         },
     )
 }
+

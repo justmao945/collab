@@ -67,4 +67,5 @@ log "$SERIAL booted"
 
 cd "$ROOT"
 if [ "$#" -eq 0 ]; then set -- :app:connectedDebugAndroidTest; fi
-./gradlew "$@"
+# Target only the headless emulator; never run instrumentation on a plugged-in phone.
+ANDROID_SERIAL="$SERIAL" ./gradlew "$@"

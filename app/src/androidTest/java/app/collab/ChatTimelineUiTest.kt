@@ -99,7 +99,7 @@ class ChatTimelineUiTest {
         )
 
         kimi.emitContent.complete(Unit)
-        waitForText("Partial")
+        waitForMarkdown("Partial")
         waitForText("Replying…")
         assertEquals(1, composeRule.onAllNodesWithTag("timeline_assistant").fetchSemanticsNodes().size)
         assertActivityInsideAssistantTimelineRow()
@@ -415,7 +415,11 @@ class ChatTimelineUiTest {
                         content = "Partial",
                         reasoning = "Call the phase probe",
                         toolCalls = listOf(
-                            ModelToolCall("phase_tool", "web_search", """{"query":"phase"}"""),
+                            ModelToolCall(
+                                "phase_tool",
+                                "web",
+                                """{"action":"search","query":"phase"}""",
+                            ),
                         ),
                         usage = null,
                         finishReason = "tool_calls",

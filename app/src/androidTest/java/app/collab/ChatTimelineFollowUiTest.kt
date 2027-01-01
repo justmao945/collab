@@ -11,6 +11,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -91,12 +92,12 @@ class ChatTimelineFollowUiTest {
         val activity = bounds("assistant_activity")
         val streamText = bounds("assistant_stream_text")
         assertTrue(
-            "avatar-bottom to status-top >= 22dp: headerBottom=${header.bottom} activityTop=${activity.top}",
-            activity.top - header.bottom >= 21.5f * density,
+            "avatar-bottom to status-top ~12dp: headerBottom=${header.bottom} activityTop=${activity.top}",
+            kotlin.math.abs((activity.top - header.bottom) - 12f * density) <= 2f * density,
         )
         assertTrue(
-            "status to streamed text gap >= 10dp: activityBottom=${activity.bottom} textTop=${streamText.top}",
-            streamText.top - activity.bottom >= 9.5f * density,
+            "status to streamed text gap ~6dp: activityBottom=${activity.bottom} textTop=${streamText.top}",
+            kotlin.math.abs((streamText.top - activity.bottom) - 6f * density) <= 2f * density,
         )
         RedesignScreens.capture("chat_streaming_status")
 
@@ -149,7 +150,9 @@ class ChatTimelineFollowUiTest {
         }
         waitForTag("timeline_jump_latest")
         composeRule.onNodeWithTag("timeline_jump_latest")
-            .assertContentDescriptionEquals("Jump to the latest message")
+            .assertContentDescriptionEquals(
+                app.getString(R.string.timeline_jump_latest_description),
+            )
         RedesignScreens.capture("chat_detached_chip")
 
         // A new row must not yank the detached reader.
@@ -188,6 +191,65 @@ class ChatTimelineFollowUiTest {
         assertTrue(
             "sent prompt is visible at the bottom",
             composeRule.onAllNodesWithText("fresh prompt", useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty(),
+        )
+    }
+
+    @Test
+    fun jumpChipHidesAfterOnePullToBottom() {
+        assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), FakeUiKimiGateway()) })
+        runBlocking {
+            val dao = app.container.stores!!.database.timelineDao()
+            (0 until 8).forEach { index ->
+                dao.upsert(
+                    TimelineMessageEntity(
+                        id = "one-pull-history-$index",
+                        role = "user",
+                        content = "history item $index\n" + filler(),
+                        createdAt = (index + 1).toLong(),
+                        status = "complete",
+                    ),
+                )
+            }
+        }
+        launch()
+        waitForText("history item 7")
+        assertTrue(
+            "chip at-bottom state is marked while following",
+            composeRule.onAllNodesWithTag("timeline_chip_at_bottom")
+                .fetchSemanticsNodes().isNotEmpty(),
+        )
+        assertTrue(
+            "chip is hidden while following",
+            composeRule.onAllNodesWithTag("timeline_jump_latest")
+                .fetchSemanticsNodes().isEmpty(),
+        )
+
+        // One pull away from the bottom reveals the chip in the stable ScrolledUp state.
+        composeRule.onNodeWithTag("timeline_list").performTouchInput { swipeDown() }
+        composeRule.waitForIdle()
+        waitForTag("timeline_jump_latest")
+        assertTrue(
+            "scrolled-up chip state marker",
+            composeRule.onAllNodesWithTag("timeline_chip_scrolled_up")
+                .fetchSemanticsNodes().isNotEmpty(),
+        )
+        assertTrue(
+            "at-bottom marker clears while scrolled up",
+            composeRule.onAllNodesWithTag("timeline_chip_at_bottom")
+                .fetchSemanticsNodes().isEmpty(),
+        )
+
+        // A single pull back to the bottom hides the chip immediately; no second gesture.
+        composeRule.onNodeWithTag("timeline_list").performTouchInput { swipeUp() }
+        composeRule.waitUntil(2_000) {
+            composeRule.onAllNodesWithTag("timeline_jump_latest")
+                .fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.waitForIdle()
+        assertTrue(
+            "chip at-bottom state is restored after one pull",
+            composeRule.onAllNodesWithTag("timeline_chip_at_bottom")
                 .fetchSemanticsNodes().isNotEmpty(),
         )
     }

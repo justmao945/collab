@@ -1,194 +1,148 @@
 package app.collab
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The stick-to-bottom decision is anchored on the last item's pixel position. These tests pin the
- * cases the old item-count heuristics got wrong: a tall final item the user is reading, a short
- * list that cannot scroll, and streaming growth at the viewport edge.
+ * Pure follow/chip rules. These pin the cases item-count heuristics got wrong: reading inside a
+ * tall final item, streaming growth at the viewport edge, and one-gesture return to the bottom.
  */
 class TimelineFollowTest {
-    private val threshold = 48
-
     @Test
-    fun settledAtTheEndOfTheListCountsAsNearBottom() {
-        // At rest the only gap is the 12 dp trailing content padding.
-        assertTrue(
-            TimelineFollow.isNearBottom(
+    fun userMovementAwayFromTheEndEntersScrolledUp() {
+        assertEquals(
+            TimelineChipState.ScrolledUp,
+            TimelineFollow.chipStateForViewport(
+                current = TimelineChipState.AtBottom,
                 lastVisibleIndex = 9,
                 lastItemIndex = 9,
-                bottomGapPx = 12,
+                canScrollForward = true,
+                scrolledTowardOlder = true,
+                userScrolling = true,
+            ),
+        )
+        // A small drag that just leaves the end (still last item visible) must detach too.
+        assertEquals(
+            TimelineChipState.ScrolledUp,
+            TimelineFollow.chipStateForViewport(
+                current = TimelineChipState.AtBottom,
+                lastVisibleIndex = 9,
+                lastItemIndex = 9,
+                canScrollForward = true,
+                scrolledTowardOlder = false,
+                userScrolling = true,
+            ),
+        )
+    }
+
+    @Test
+    fun layoutGrowthAndStreamingPinsKeepChipHidden() {
+        // A new row or streamed growth shifts layout while the list stays latched: no user
+        // scrolling and no older movement must never show the chip.
+        assertEquals(
+            TimelineChipState.AtBottom,
+            TimelineFollow.chipStateForViewport(
+                current = TimelineChipState.AtBottom,
+                lastVisibleIndex = 8,
+                lastItemIndex = 9,
+                canScrollForward = true,
+                scrolledTowardOlder = false,
+                userScrolling = false,
+            ),
+        )
+        // Dragging toward newer content while already at the exact end keeps following armed.
+        assertEquals(
+            TimelineChipState.AtBottom,
+            TimelineFollow.chipStateForViewport(
+                current = TimelineChipState.AtBottom,
+                lastVisibleIndex = 9,
+                lastItemIndex = 9,
                 canScrollForward = false,
-                thresholdPx = threshold,
+                scrolledTowardOlder = false,
+                userScrolling = true,
             ),
         )
-        // Streaming just grew the last row: the end sits inside the threshold band.
-        assertTrue(
-            TimelineFollow.isNearBottom(
+    }
+
+    @Test
+    fun scrolledUpOnlyReturnsToAtBottomAtTheExactEnd() {
+        // Flinging while reading history keeps the chip visible.
+        assertEquals(
+            TimelineChipState.ScrolledUp,
+            TimelineFollow.chipStateForViewport(
+                current = TimelineChipState.ScrolledUp,
+                lastVisibleIndex = 8,
+                lastItemIndex = 9,
+                canScrollForward = true,
+                scrolledTowardOlder = false,
+                userScrolling = true,
+            ),
+        )
+        // A new row arrives while scrolled up: chip stays visible, no auto-follow.
+        assertEquals(
+            TimelineChipState.ScrolledUp,
+            TimelineFollow.chipStateForViewport(
+                current = TimelineChipState.ScrolledUp,
+                lastVisibleIndex = 8,
+                lastItemIndex = 10,
+                canScrollForward = true,
+                scrolledTowardOlder = false,
+                userScrolling = false,
+            ),
+        )
+        // A tall final item whose top is visible but whose end is far below is not the bottom.
+        assertEquals(
+            TimelineChipState.ScrolledUp,
+            TimelineFollow.chipStateForViewport(
+                current = TimelineChipState.ScrolledUp,
                 lastVisibleIndex = 9,
                 lastItemIndex = 9,
-                bottomGapPx = -30,
                 canScrollForward = true,
-                thresholdPx = threshold,
+                scrolledTowardOlder = false,
+                userScrolling = true,
             ),
         )
-    }
-
-    @Test
-    fun readingInsideATallLastItemIsNotNearBottom() {
-        // Same last index, but the end of the item is far below the viewport.
-        assertFalse(
-            TimelineFollow.isNearBottom(
+        // Hovering near the end without actually reaching it must not hide the chip.
+        assertEquals(
+            TimelineChipState.ScrolledUp,
+            TimelineFollow.chipStateForViewport(
+                current = TimelineChipState.ScrolledUp,
                 lastVisibleIndex = 9,
                 lastItemIndex = 9,
-                bottomGapPx = -400,
                 canScrollForward = true,
-                thresholdPx = threshold,
+                scrolledTowardOlder = false,
+                userScrolling = false,
             ),
         )
-    }
-
-    @Test
-    fun scrolledAwayFromTheEndIsNotNearBottomEvenWhenTheLastVisibleItemFillsTheViewport() {
-        assertFalse(
-            TimelineFollow.isNearBottom(
-                lastVisibleIndex = 3,
+        // Actually reaching the end flips back immediately, even before a fling settles.
+        assertEquals(
+            TimelineChipState.AtBottom,
+            TimelineFollow.chipStateForViewport(
+                current = TimelineChipState.ScrolledUp,
+                lastVisibleIndex = 9,
                 lastItemIndex = 9,
-                bottomGapPx = 0,
-                canScrollForward = true,
-                thresholdPx = threshold,
-            ),
-        )
-    }
-
-    @Test
-    fun shortListEmptyListAndUnknownViewportCannotBeAwayFromTheEnd() {
-        assertTrue(
-            TimelineFollow.isNearBottom(
-                lastVisibleIndex = 1,
-                lastItemIndex = 1,
-                bottomGapPx = 900,
                 canScrollForward = false,
-                thresholdPx = threshold,
+                scrolledTowardOlder = false,
+                userScrolling = true,
             ),
         )
-        assertTrue(
-            TimelineFollow.isNearBottom(
-                lastVisibleIndex = null,
-                lastItemIndex = -1,
-                bottomGapPx = 0,
+        // Moving back toward older while near the end does not flip to AtBottom.
+        assertEquals(
+            TimelineChipState.ScrolledUp,
+            TimelineFollow.chipStateForViewport(
+                current = TimelineChipState.ScrolledUp,
+                lastVisibleIndex = 9,
+                lastItemIndex = 9,
                 canScrollForward = false,
-                thresholdPx = threshold,
-            ),
-        )
-        assertFalse(
-            TimelineFollow.isNearBottom(
-                lastVisibleIndex = null,
-                lastItemIndex = 4,
-                bottomGapPx = 0,
-                canScrollForward = true,
-                thresholdPx = threshold,
-            ),
-        )
-    }
-
-    @Test
-    fun userDragAwayFromBottomReleasesEvenInsideThreshold() {
-        // At the bottom a small upward drag moves the end down slightly but stays within 48 px.
-        assertFalse(
-            TimelineFollow.followingAfterSettle(
-                following = true,
-                userScrolled = true,
-                dragStartBottomGapPx = 20,
-                lastVisibleIndex = 9,
-                lastItemIndex = 9,
-                bottomGapPx = 10,
-                canScrollForward = true,
-                thresholdPx = threshold,
-            ),
-        )
-    }
-
-    @Test
-    fun dragBackTowardBottomWithinThresholdRelatches() {
-        assertTrue(
-            TimelineFollow.followingAfterSettle(
-                following = false,
-                userScrolled = true,
-                dragStartBottomGapPx = 10,
-                lastVisibleIndex = 9,
-                lastItemIndex = 9,
-                bottomGapPx = 20,
-                canScrollForward = true,
-                thresholdPx = threshold,
-            ),
-        )
-        // Ending exactly at the end always latches, even without a gap delta.
-        assertTrue(
-            TimelineFollow.followingAfterSettle(
-                following = false,
-                userScrolled = true,
-                dragStartBottomGapPx = 12,
-                lastVisibleIndex = 9,
-                lastItemIndex = 9,
-                bottomGapPx = 12,
-                canScrollForward = false,
-                thresholdPx = threshold,
-            ),
-        )
-    }
-
-    @Test
-    fun overscrollAtTheEndStaysLatched() {
-        assertTrue(
-            TimelineFollow.followingAfterSettle(
-                following = true,
-                userScrolled = true,
-                dragStartBottomGapPx = 12,
-                lastVisibleIndex = 9,
-                lastItemIndex = 9,
-                bottomGapPx = -20,
-                canScrollForward = false,
-                thresholdPx = threshold,
-            ),
-        )
-    }
-
-    @Test
-    fun layoutGrowthWithoutUserScrollKeepsPreviousLatch() {
-        assertTrue(
-            TimelineFollow.followingAfterSettle(
-                following = true,
-                userScrolled = false,
-                dragStartBottomGapPx = null,
-                lastVisibleIndex = 9,
-                lastItemIndex = 9,
-                bottomGapPx = -30,
-                canScrollForward = true,
-                thresholdPx = threshold,
-            ),
-        )
-        assertFalse(
-            TimelineFollow.followingAfterSettle(
-                following = false,
-                userScrolled = false,
-                dragStartBottomGapPx = null,
-                lastVisibleIndex = 9,
-                lastItemIndex = 9,
-                bottomGapPx = 0,
-                canScrollForward = false,
-                thresholdPx = threshold,
+                scrolledTowardOlder = true,
+                userScrolling = true,
             ),
         )
     }
 
     @Test
     fun scrollDeltaPinsTheEndOfTheLastItemAboveTheTrailingPadding() {
-        // Already resting at the end: no scroll.
         assertEquals(
             0,
             TimelineFollow.scrollToBottomDeltaPx(
@@ -198,7 +152,6 @@ class TimelineFollowTest {
                 afterContentPaddingPx = 12,
             ),
         )
-        // One new streamed line (~22 dp) pushed the end below the viewport.
         assertEquals(
             34,
             TimelineFollow.scrollToBottomDeltaPx(
@@ -208,7 +161,6 @@ class TimelineFollowTest {
                 afterContentPaddingPx = 12,
             ),
         )
-        // Content shorter than the viewport never scrolls backwards.
         assertEquals(
             0,
             TimelineFollow.scrollToBottomDeltaPx(
@@ -218,7 +170,6 @@ class TimelineFollowTest {
                 afterContentPaddingPx = 12,
             ),
         )
-        // The last item is not on screen: the caller jumps to the last index first.
         assertNull(
             TimelineFollow.scrollToBottomDeltaPx(
                 lastVisibleIndex = 2,

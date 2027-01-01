@@ -56,7 +56,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.collab.R
-import app.collab.StreamPacing
 import app.collab.TimelineItem
 import app.collab.data.ChatStore
 import app.collab.director.DirectorPhase
@@ -200,6 +199,10 @@ private fun AssistantRow(
         GlassSpec.error(dark, MaterialTheme.colorScheme.errorContainer),
         glassReduced,
     )
+    val hasBody = when (item.status) {
+        ChatStore.STATUS_ERROR_NO_KEY, ChatStore.STATUS_ERROR, ChatStore.STATUS_STOPPED -> true
+        else -> item.content.isNotBlank()
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -207,7 +210,6 @@ private fun AssistantRow(
             .testTag("timeline_assistant"),
     ) {
         AssistantMessageHeader()
-        Spacer(Modifier.height(10.dp))
         GlassCard(
             hazeState = hazeState,
             spec = cardSpec,
@@ -217,10 +219,12 @@ private fun AssistantRow(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
-                item.activePhase?.let { phase -> DirectorActivityIndicator(phase) }
+                item.activePhase?.let { phase ->
+                    DirectorActivityIndicator(phase)
+                    if (hasBody) Spacer(Modifier.height(6.dp))
+                }
                 when {
                     item.status == ChatStore.STATUS_ERROR_NO_KEY -> ErrorMessage(
                         text = stringResource(R.string.error_no_api_key),
@@ -253,15 +257,13 @@ private fun AssistantRow(
                     }
 
                     else -> if (item.content.isNotBlank()) {
-                        if (item.streaming) {
-                            SmoothStreamingText(text = item.content)
-                        } else {
-                            MarkdownText(
-                                markdown = item.content,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontSize = 15.sp,
-                            )
-                        }
+                        MarkdownText(
+                            markdown = item.content,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontSize = 15.sp,
+                            streaming = item.streaming,
+                            tag = if (item.streaming) "assistant_stream_text" else "markdown_text",
+                        )
                     }
                 }
             }
@@ -303,17 +305,19 @@ private fun TaskCard(
     } else {
         Modifier
     }
-    Box(
+    GlassCard(
+        hazeState = hazeState,
+        spec = spec,
+        shape = shape,
         modifier = Modifier
             .fillMaxWidth()
-            .glassSurface(hazeState, shape, spec)
             .then(clickableModifier)
             .testTag("timeline_task"),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(11.dp),
         ) {
