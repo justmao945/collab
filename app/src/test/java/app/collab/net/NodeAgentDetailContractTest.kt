@@ -91,13 +91,19 @@ class NodeAgentDetailContractTest {
               "provider":"opencode-go","modelAlias":"deepseek-v4.1-flash",
               "modelName":"DeepSeek V4.1 Flash","modelId":"deepseek-v4.1-flash","effort":"low",
               "revision":1,"tier":"small","executor":"builtin","role":"","configured":true,
-              "contextWindow":1000000,"contextThresholdPercent":50,
+              "contextWindow":1000000,
               "prompt":"You are a child agent.","tools":[]
             }
         """.trimIndent()
         val detail = json.decodeFromString(NodeAgentDetail.serializer(), raw)
         assertEquals(50, detail.contextThresholdPercent)
         assertEquals(50, app.collab.model.DEFAULT_THRESHOLD_PERCENT)
+        val configured = json.decodeFromString(
+            NodeAgentDetail.serializer(),
+            """{"id":"small","executor":"builtin","contextWindow":1000000,""" +
+                """"contextThresholdPercent":62}""",
+        )
+        assertEquals(62, configured.contextThresholdPercent)
     }
 
     @Test

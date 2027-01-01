@@ -16,11 +16,11 @@
     <string name="welcome_message">One Collab, one timeline.</string>
     <string name="composer_placeholder">Message Collab</string>
     <string name="composer_functions_description">Open functions</string>
-    <string name="composer_task_progress_inactive">No active tasks</string>
-    <string name="composer_task_progress_active">Tasks in progress</string>
-    <string name="composer_task_progress_active_count" tools:ignore="PluralsCandidate">Task progress: %1$d of %2$d completed, in progress</string>
-    <string name="composer_task_progress_count" tools:ignore="PluralsCandidate">Task progress: %1$d of %2$d completed</string>
-    <string name="composer_task_progress_complete" tools:ignore="PluralsCandidate">All %1$d tasks completed</string>
+    <string name="composer_task_progress_inactive">No active subtasks</string>
+    <string name="composer_task_progress_active">Subtasks in progress</string>
+    <string name="composer_task_progress_active_count" tools:ignore="PluralsCandidate">Subtask progress: %1$d of %2$d finished, in progress</string>
+    <string name="composer_task_progress_count" tools:ignore="PluralsCandidate">Subtask progress: %1$d of %2$d finished</string>
+    <string name="composer_task_progress_complete" tools:ignore="PluralsCandidate">All %1$d subtasks finished</string>
     <string name="composer_send_description">Send message</string>
     <string name="composer_context_usage_description" tools:ignore="PluralsCandidate">Context usage: %1$d%% (%2$d / %3$d tokens)</string>
     <string name="composer_context_details_description">Long-press for context breakdown</string>

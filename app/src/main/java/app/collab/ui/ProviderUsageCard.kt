@@ -3,13 +3,16 @@ package app.collab.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
@@ -38,6 +41,7 @@ import app.collab.provider.ProviderQuotaFormat
 import app.collab.provider.ProviderSpec
 import app.collab.provider.ProviderUsageFormat
 import app.collab.provider.ProviderUsageParser
+import app.collab.provider.QuotaPace
 import kotlin.math.roundToInt
 
 /**
@@ -242,6 +246,7 @@ private fun UsageLimitRow(
     limit: app.collab.provider.ProviderUsageLimit,
     nowEpochSeconds: Long,
 ) {
+    val labelStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp)
     val percent = limit.percent.coerceIn(0.0, 100.0).roundToInt()
     val limited = ProviderUsageFormat.isLimited(limit.rateLimited, limit.percent)
     val warning = !limited && percent >= 80
@@ -276,6 +281,32 @@ private fun UsageLimitRow(
     } else {
         resetText
     }
+    val resetEpoch = QuotaPace.parseResetEpochSeconds(limit.resetsAt)
+    val expectedFraction = QuotaPace.expectedFraction(limit.id, resetEpoch, nowEpochSeconds)
+    val expectedPercent = expectedFraction?.let { (it * 100).roundToInt().coerceIn(0, 100) }
+    val windowSeconds = QuotaPace.windowDurationSeconds(limit.id)
+    val remainingWindowSeconds = resetEpoch?.let { (it - nowEpochSeconds).coerceAtLeast(0L) }
+    val burnOutSeconds = if (
+        expectedFraction != null && windowSeconds != null && remainingWindowSeconds != null
+    ) {
+        val elapsed = (windowSeconds - remainingWindowSeconds).coerceIn(0L, windowSeconds)
+        QuotaPace.burnOutSeconds(
+            usedPercent = limit.percent.coerceIn(0.0, 100.0),
+            expectedFraction = expectedFraction,
+            elapsedWindowSeconds = elapsed,
+            remainingWindowSeconds = remainingWindowSeconds,
+        )
+    } else {
+        null
+    }
+    val footerDisplay = if (burnOutSeconds != null) {
+        "$footerText · " + stringResource(
+            R.string.quota_pace_burn_out,
+            QuotaPace.formatDuration(burnOutSeconds),
+        )
+    } else {
+        footerText
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -287,41 +318,73 @@ private fun UsageLimitRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                text = stringResource(labelRes),
-                style = MaterialTheme.typography.bodyMedium,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
+            Row(
                 modifier = Modifier.weight(1f),
-            )
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = stringResource(labelRes),
+                    style = labelStyle,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (expectedPercent != null) {
+                    Text(
+                        text = stringResource(R.string.quota_pace_expected, expectedPercent),
+                        modifier = Modifier.testTag("provider_usage_expected_${limit.id}"),
+                        style = labelStyle.copy(fontSize = 11.sp, lineHeight = labelStyle.lineHeight),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+            }
             Text(
                 text = "$percent%",
-                style = MaterialTheme.typography.bodyMedium,
-                fontSize = 13.sp,
+                style = labelStyle,
                 fontWeight = FontWeight.SemiBold,
                 color = if (limited || warning) accent else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(6.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
+                .height(12.dp),
         ) {
-            if (percent > 0) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+            ) {
+                if (percent > 0) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(percent / 100f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(accent),
+                    )
+                }
+            }
+            if (expectedFraction != null) {
+                val tickOffset = (maxWidth * expectedFraction.toFloat() - 1.dp)
+                    .coerceIn(0.dp, (maxWidth - 2.dp).coerceAtLeast(0.dp))
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(percent / 100f)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(accent),
+                        .align(Alignment.CenterStart)
+                        .offset(x = tickOffset)
+                        .width(2.dp)
+                        .height(10.dp)
+                        .background(MaterialTheme.colorScheme.onSurface)
+                        .testTag("provider_usage_expected_tick_${limit.id}"),
                 )
             }
         }
         Text(
-            text = footerText,
+            text = footerDisplay,
             style = MaterialTheme.typography.labelSmall,
             fontSize = 11.sp,
             lineHeight = 16.sp,

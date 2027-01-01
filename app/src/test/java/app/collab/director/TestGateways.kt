@@ -21,6 +21,13 @@ internal fun maintenanceCompletion(messages: JsonArray): ModelCompletion? {
             usage = null,
             finishReason = "stop",
         )
+        system.contains(CONTEXT_SUMMARY_MARKER) -> ModelCompletion(
+            content = null,
+            reasoning = null,
+            toolCalls = emptyList(),
+            usage = null,
+            finishReason = "stop",
+        )
         else -> null
     }
 }

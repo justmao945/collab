@@ -37,7 +37,7 @@ object ModelMessageCodec {
         return if (cleanDigest.isEmpty()) {
             systemPrompt
         } else {
-            "$systemPrompt\n\n[Deterministic local context digest]\n$cleanDigest"
+            "$systemPrompt\n\n[Context summary]\n$cleanDigest"
         }
     }
 

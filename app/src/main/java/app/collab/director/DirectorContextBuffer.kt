@@ -45,34 +45,45 @@ internal class DirectorContextBuffer(
         )
     }
 
+    /**
+     * Compacts over-budget context. Returns true when messages or digest changed.
+     * [onCompacted] fires only when old messages were removed by a digest replacement, and
+     * receives exactly that removed pre-compaction old window (never the kept recent suffix).
+     */
     suspend fun maybeCompact(
         work: WorkingContext,
         agentSettings: AgentSettings,
         systemPrompt: String,
+        summarizer: ContextSummarizer = ContextSummarizer { _, _ -> null },
         onCompacted: (List<ModelMessage>) -> Unit = {},
-    ) {
+    ): Boolean {
         val threshold = agentSettings.thresholdTokens
         val systemTokens = ContextCompactor.estimateTextTokens(systemPrompt).toLong()
         val budget = (threshold - systemTokens).coerceAtLeast(1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         val estimated = ContextCompactor.estimateTokens(work.messages, work.digest)
         val overProviderThreshold = work.lastPromptTokens >= threshold
         val overEstimate = estimated >= budget
-        if (!overProviderThreshold && !overEstimate) return
+        if (!overProviderThreshold && !overEstimate) return false
 
-        var result = ContextCompactor.compact(work.messages, budget, work.digest)
+        var result = ContextCompactor.compact(work.messages, budget, work.digest, summarizer)
         if (!result.changed && overProviderThreshold && estimated > 4) {
             result = ContextCompactor.compact(
                 messages = work.messages,
                 thresholdTokens = (estimated * 3 / 4).coerceAtLeast(1),
                 previousDigest = work.digest,
+                summarizer = summarizer,
             )
         }
-        if (!result.changed) return
+        if (!result.changed) return false
         work.messages = result.messages.toMutableList()
         work.digest = result.digest
-        work.lastPromptTokens = 0
+        work.lastPromptTokens = (
+            ContextCompactor.estimateTextTokens(systemPrompt) +
+                ContextCompactor.estimateTokens(work.messages, work.digest)
+            ).toLong()
         saveCheckpoint(work)
-        onCompacted(result.compactedMessages)
+        if (result.digestedGroups > 0) onCompacted(result.compactedMessages)
+        return true
     }
 
     fun findFinalAssistant(messages: List<ModelMessage>, prefix: String): ModelMessage? {

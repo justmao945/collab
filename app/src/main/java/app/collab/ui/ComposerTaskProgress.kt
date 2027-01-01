@@ -8,18 +8,25 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.collab.CollabUiState
 import app.collab.R
+import app.collab.model.ACTIVE_WORKER_STATUSES
 import app.collab.model.TaskProgress
-import app.collab.model.TaskProgressLogic
 import app.collab.model.TaskProgressState
+import app.collab.model.WorkerTaskProgressTracker
 
-/** Cached per plan/active-work change so streaming and unrelated recompositions stay cheap. */
+/** Cached per worker-list change so streaming and unrelated recompositions stay cheap. */
 @Composable
 internal fun rememberTaskProgress(state: CollabUiState): TaskProgress {
-    val activeWork = remember(state.directorActive, state.workers) {
-        TaskProgressLogic.hasActiveWork(state.workers, state.directorActive)
-    }
-    return remember(state.todo, activeWork) {
-        TaskProgressLogic.from(state.todo, activeWork)
+    val tracker = remember { WorkerTaskProgressTracker() }
+    return remember(state.workers, state.workerNodeIds) {
+        val activeKeys = HashSet<String>()
+        val visibleKeys = HashSet<String>()
+        for (worker in state.workers) {
+            val nodeId = state.workerNodeId(worker.id)
+            val key = nodeId?.let { "$it:${worker.id}" } ?: worker.id
+            visibleKeys += key
+            if (worker.status in ACTIVE_WORKER_STATUSES) activeKeys += key
+        }
+        tracker.update(activeKeys, visibleKeys)
     }
 }
 

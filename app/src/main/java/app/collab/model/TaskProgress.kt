@@ -1,6 +1,5 @@
 package app.collab.model
 
-import app.collab.db.TodoEntity
 import kotlin.math.roundToInt
 
 /** Appearance/accessibility state for the Apps button task-progress ring. */
@@ -17,43 +16,43 @@ data class TaskProgress(
 }
 
 /**
- * Real task progress from the Director plan and active work. A plan supplies an exact completed
- * fraction; without a plan only an honest indeterminate state may be shown. Context usage is
- * deliberately not an input.
+ * Tracks the current batch of subtask workers for the composer ring. A batch starts when active
+ * workers appear, grows as more active workers join, and reports COMPLETE once every member of the
+ * batch has finished. The next active workers start a fresh batch. Director activity alone never
+ * opens a batch. Keys are caller-composed (e.g. nodeId + worker id) so equal ids on different
+ * nodes stay distinct.
  */
-object TaskProgressLogic {
-    fun hasActiveWork(workers: List<WorkerSummary>, directorActive: Boolean): Boolean =
-        directorActive || workers.any { it.status in ACTIVE_WORKER_STATUSES }
+class WorkerTaskProgressTracker {
+    private val batchKeys = LinkedHashSet<String>()
+    private var batchClosed = false
 
-    fun from(todos: List<TodoEntity>, directorActive: Boolean, workers: List<WorkerSummary>): TaskProgress =
-        from(todos, hasActiveWork(workers, directorActive))
-
-    fun from(todos: List<TodoEntity>, activeWork: Boolean): TaskProgress {
-        val total = todos.size
-        if (total == 0) {
-            return if (activeWork) {
-                TaskProgress(state = TaskProgressState.INDETERMINATE, active = true)
-            } else {
-                TaskProgress()
-            }
+    fun update(activeKeys: Set<String>, visibleKeys: Set<String>): TaskProgress {
+        batchKeys.retainAll(visibleKeys)
+        if (batchClosed || batchKeys.isEmpty()) {
+            if (activeKeys.isEmpty()) return TaskProgress()
+            batchKeys.clear()
+            batchClosed = false
         }
-        val completed = todos.count { it.done }.coerceIn(0, total)
-        val percent = ((completed * 100.0) / total).roundToInt().coerceIn(0, 100)
-        if (completed == total) {
+        batchKeys.addAll(activeKeys)
+        val total = batchKeys.size
+        if (activeKeys.isEmpty()) {
+            batchClosed = true
             return TaskProgress(
                 state = TaskProgressState.COMPLETE,
-                completed = completed,
+                completed = total,
                 total = total,
                 percent = 100,
-                active = activeWork,
+                active = false,
             )
         }
+        val done = batchKeys.count { it !in activeKeys }
+        val percent = ((done * 100.0) / total).roundToInt().coerceIn(0, 100)
         return TaskProgress(
             state = TaskProgressState.DETERMINATE,
-            completed = completed,
+            completed = done,
             total = total,
             percent = percent,
-            active = activeWork,
+            active = true,
         )
     }
 }

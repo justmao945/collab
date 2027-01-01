@@ -1,6 +1,5 @@
 package app.collab.model
 
-import app.collab.db.TodoEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -8,84 +7,130 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TaskProgressLogicTest {
-    private fun todo(id: String, done: Boolean) = TodoEntity(
-        id = id,
-        text = "Task $id",
-        done = done,
-        createdAt = 1L,
-        updatedAt = 1L,
-    )
-
     @Test
-    fun emptyPlanWithoutActiveWorkIsInactive() {
-        val progress = TaskProgressLogic.from(emptyList(), activeWork = false)
+    fun noActiveWorkersKeepsRingHidden() {
+        val tracker = WorkerTaskProgressTracker()
+        val progress = tracker.update(emptySet(), emptySet())
         assertEquals(TaskProgressState.INACTIVE, progress.state)
         assertFalse(progress.showRing)
         assertNull(progress.percent)
         assertFalse(progress.active)
+
+        val repeated = tracker.update(emptySet(), setOf("node:worker-1"))
+        assertEquals(TaskProgressState.INACTIVE, repeated.state)
+        assertFalse(repeated.showRing)
+        assertNull(repeated.percent)
     }
 
     @Test
-    fun activeWorkWithoutPlanIsIndeterminate() {
-        val progress = TaskProgressLogic.from(emptyList(), activeWork = true)
-        assertEquals(TaskProgressState.INDETERMINATE, progress.state)
-        assertTrue(progress.showRing)
-        assertNull(progress.percent)
-        assertTrue(progress.active)
+    fun batchProgressAdvancesFromRunningThroughTerminalToComplete() {
+        val tracker = WorkerTaskProgressTracker()
+        val first = tracker.update(
+            activeKeys = setOf("node:a", "node:b"),
+            visibleKeys = setOf("node:a", "node:b"),
+        )
+        assertEquals(TaskProgressState.DETERMINATE, first.state)
+        assertEquals(0, first.completed)
+        assertEquals(2, first.total)
+        assertEquals(0, first.percent)
+        assertTrue(first.active)
+        assertTrue(first.showRing)
+
+        val half = tracker.update(
+            activeKeys = setOf("node:b"),
+            visibleKeys = setOf("node:a", "node:b"),
+        )
+        assertEquals(TaskProgressState.DETERMINATE, half.state)
+        assertEquals(1, half.completed)
+        assertEquals(2, half.total)
+        assertEquals(50, half.percent)
+        assertTrue(half.active)
+
+        val complete = tracker.update(
+            activeKeys = emptySet(),
+            visibleKeys = setOf("node:a", "node:b"),
+        )
+        assertEquals(TaskProgressState.COMPLETE, complete.state)
+        assertEquals(2, complete.completed)
+        assertEquals(2, complete.total)
+        assertEquals(100, complete.percent)
+        assertFalse(complete.active)
+        assertTrue(complete.showRing)
     }
 
     @Test
-    fun planFractionUsesCompletedTodoCountAndRounds() {
-        val progress = TaskProgressLogic.from(
-            listOf(todo("1", true), todo("2", false), todo("3", false)),
-            activeWork = true,
+    fun completedBatchStartsFreshBatchForNewWorkers() {
+        val tracker = WorkerTaskProgressTracker()
+        tracker.update(setOf("node:a", "node:b"), setOf("node:a", "node:b"))
+        val complete = tracker.update(emptySet(), setOf("node:a", "node:b"))
+        assertEquals(TaskProgressState.COMPLETE, complete.state)
+
+        val next = tracker.update(
+            activeKeys = setOf("node:c", "node:d", "node:e"),
+            visibleKeys = setOf("node:a", "node:b", "node:c", "node:d", "node:e"),
         )
-        assertEquals(TaskProgressState.DETERMINATE, progress.state)
-        assertEquals(1, progress.completed)
-        assertEquals(3, progress.total)
-        assertEquals(33, progress.percent)
-        assertTrue(progress.active)
+        assertEquals(TaskProgressState.DETERMINATE, next.state)
+        assertEquals(0, next.completed)
+        assertEquals(3, next.total)
+        assertEquals(0, next.percent)
+        assertTrue(next.active)
     }
 
     @Test
-    fun completePlanIsCompleteRegardlessOfActiveWork() {
-        val todos = listOf(todo("1", true), todo("2", true))
-        for (activeWork in listOf(false, true)) {
-            val progress = TaskProgressLogic.from(todos, activeWork)
-            assertEquals(TaskProgressState.COMPLETE, progress.state)
-            assertEquals(2, progress.completed)
-            assertEquals(2, progress.total)
-            assertEquals(100, progress.percent)
-            assertTrue(progress.showRing)
-        }
+    fun workerAddedMidBatchExpandsDenominator() {
+        val tracker = WorkerTaskProgressTracker()
+        val two = tracker.update(setOf("node:a", "node:b"), setOf("node:a", "node:b"))
+        assertEquals(2, two.total)
+
+        val three = tracker.update(
+            activeKeys = setOf("node:a", "node:b", "node:c"),
+            visibleKeys = setOf("node:a", "node:b", "node:c"),
+        )
+        assertEquals(TaskProgressState.DETERMINATE, three.state)
+        assertEquals(0, three.completed)
+        assertEquals(3, three.total)
+        assertEquals(0, three.percent)
+
+        val thirdDone = tracker.update(
+            activeKeys = setOf("node:a", "node:c"),
+            visibleKeys = setOf("node:a", "node:b", "node:c"),
+        )
+        assertEquals(1, thirdDone.completed)
+        assertEquals(3, thirdDone.total)
+        assertEquals(33, thirdDone.percent)
+        assertTrue(thirdDone.active)
     }
 
     @Test
-    fun activeWorkIncludesDirectorAndOnlyQueuedOrRunningWorkers() {
-        val idle = listOf(
-            WorkerSummary(id = "idle", status = STATUS_IDLE),
-            WorkerSummary(id = "failed", status = STATUS_FAILED),
-            WorkerSummary(id = "cancelled", status = STATUS_CANCELLED),
+    fun sameWorkerIdOnDifferentNodesCountsSeparately() {
+        val tracker = WorkerTaskProgressTracker()
+        val both = tracker.update(
+            activeKeys = setOf("node-a:shared", "node-b:shared"),
+            visibleKeys = setOf("node-a:shared", "node-b:shared"),
         )
-        assertFalse(TaskProgressLogic.hasActiveWork(idle, directorActive = false))
-        assertTrue(TaskProgressLogic.hasActiveWork(idle, directorActive = true))
-        assertTrue(
-            TaskProgressLogic.hasActiveWork(
-                idle + WorkerSummary(id = "running", status = STATUS_RUNNING),
-                directorActive = false,
-            ),
+        assertEquals(0, both.completed)
+        assertEquals(2, both.total)
+
+        val oneDone = tracker.update(
+            activeKeys = setOf("node-b:shared"),
+            visibleKeys = setOf("node-a:shared", "node-b:shared"),
         )
-        assertTrue(
-            TaskProgressLogic.hasActiveWork(
-                idle + WorkerSummary(id = "queued", status = STATUS_QUEUED),
-                directorActive = false,
-            ),
+        assertEquals(1, oneDone.completed)
+        assertEquals(2, oneDone.total)
+        assertEquals(50, oneDone.percent)
+    }
+
+    @Test
+    fun invisibleWorkersLeaveTheBatchDenominator() {
+        val tracker = WorkerTaskProgressTracker()
+        tracker.update(setOf("node:a", "node:b"), setOf("node:a", "node:b"))
+        val afterRemoval = tracker.update(
+            activeKeys = setOf("node:b"),
+            visibleKeys = setOf("node:b"),
         )
-        val progress = TaskProgressLogic.from(
-            emptyList(),
-            directorActive = false,
-            workers = idle + WorkerSummary(id = "running", status = STATUS_RUNNING),
-        )
-        assertEquals(TaskProgressState.INDETERMINATE, progress.state)
+        assertEquals(TaskProgressState.DETERMINATE, afterRemoval.state)
+        assertEquals(0, afterRemoval.completed)
+        assertEquals(1, afterRemoval.total)
+        assertEquals(0, afterRemoval.percent)
     }
 }

@@ -12,7 +12,10 @@ data class CompactionResult(
     val digestedGroups: Int,
     val keptMessages: Int,
     val changed: Boolean,
-    /** Pre-compaction messages in the compacted old window; empty when nothing changed. */
+    /**
+     * Pre-compaction messages removed from the window by a digest replacement. Empty for
+     * shaking-only compaction, which keeps every message group in place.
+     */
     val compactedMessages: List<ModelMessage> = emptyList(),
 )
 
@@ -22,8 +25,10 @@ data class CompactionResult(
  * 1. Tool-call batches (assistant tool_calls plus immediately following tool results) are atomic
  *    groups and are never split.
  * 2. Old read-only tool results outside the kept recent suffix are shaken to a tiny placeholder.
- * 3. If that is still over budget, the old prefix is replaced by a deterministic local digest of
- *    role/content/tool-call excerpts. No model call is used and no local summary model is invoked.
+ *    If shaking alone brings the context under budget, shaking is the whole compaction: no model
+ *    summary is requested and every message group stays in the window.
+ * 3. If that is still over budget, the old prefix is replaced by an LLM summary when the supplied
+ *    [ContextSummarizer] returns one, otherwise by a deterministic local digest of main excerpts.
  * 4. The recent suffix is always kept intact.
  */
 object ContextCompactor {
@@ -42,8 +47,8 @@ object ContextCompactor {
     )
 
     /**
-     * Read-only results the model depends on for current worker state: the most recent result of
-     * each of these tools is never replaced by a placeholder during shaking.
+     * Tools whose latest per-action result (`name:action`) the model depends on for current worker
+     * state; each `task:<action>` key keeps its own most recent result during shaking.
      */
     val KEEP_LATEST_TOOL_NAMES: Set<String> = setOf("task")
 
@@ -56,20 +61,48 @@ object ContextCompactor {
     private const val MAX_PREVIOUS_DIGEST_CHARS = 6_000
     private const val MESSAGE_OVERHEAD_TOKENS = 4
 
-    fun estimateTextTokens(text: String?): Int {
-        if (text.isNullOrEmpty()) return 0
-        return (text.length + 3) / 4
-    }
+    /**
+     * CJK code points (Han, kana, CJK punctuation and fullwidth forms) weigh about 0.75 token per
+     * character; all other characters weigh about 0.25 token (chars/4). Rounded up once per call.
+     */
+    fun estimateTextTokens(text: String?): Int = (weightedUnits(text) + 3) / 4
 
     fun estimateMessageTokens(message: ModelMessage): Int {
-        var chars = (message.content?.length ?: 0) +
-            (message.reasoningContent?.length ?: 0) +
-            (message.toolCallId?.length ?: 0) +
-            (message.name?.length ?: 0)
+        var units = weightedUnits(message.content) +
+            weightedUnits(message.reasoningContent) +
+            weightedUnits(message.toolCallId) +
+            weightedUnits(message.name)
         for (call in message.toolCalls) {
-            chars += call.id.length + call.name.length + call.arguments.length
+            units += weightedUnits(call.id) + weightedUnits(call.name) + weightedUnits(call.arguments)
         }
-        return MESSAGE_OVERHEAD_TOKENS + (chars + 3) / 4
+        return MESSAGE_OVERHEAD_TOKENS + (units + 3) / 4
+    }
+
+    /** Character weights before division by four: 3 per CJK code point, 1 per other code point. */
+    private fun weightedUnits(text: String?): Int {
+        if (text.isNullOrEmpty()) return 0
+        var units = 0
+        var index = 0
+        while (index < text.length) {
+            val codePoint = text.codePointAt(index)
+            units += if (isCjkCodePoint(codePoint)) 3 else 1
+            index += Character.charCount(codePoint)
+        }
+        return units
+    }
+
+    private fun isCjkCodePoint(codePoint: Int): Boolean {
+        if (Character.UnicodeScript.of(codePoint) == Character.UnicodeScript.HAN) return true
+        return when (codePoint) {
+            in 0x3000..0x303F, // CJK symbols and punctuation
+            in 0x3040..0x30FF, // hiragana and katakana
+            in 0x3400..0x4DBF, // Han extension A
+            in 0x4E00..0x9FFF, // CJK unified ideographs
+            in 0xF900..0xFAFF, // CJK compatibility ideographs
+            in 0xFF00..0xFFEF, // fullwidth forms and punctuation
+            in 0x20000..0x2FFFF -> true // supplementary Han and compatibility ideographs
+            else -> false
+        }
     }
 
     fun estimateTokens(messages: List<ModelMessage>, digest: String? = null): Int {
@@ -78,10 +111,11 @@ object ContextCompactor {
         return total
     }
 
-    fun compact(
+    suspend fun compact(
         messages: List<ModelMessage>,
         thresholdTokens: Int,
         previousDigest: String? = null,
+        summarizer: ContextSummarizer = ContextSummarizer { _, _ -> null },
     ): CompactionResult {
         val safeThreshold = thresholdTokens.coerceAtLeast(1)
         val before = estimateTokens(messages, previousDigest)
@@ -174,6 +208,7 @@ object ContextCompactor {
         val shakenMessages = shakenGroups.flatMap { it.messages } + keptMessages
         val afterShake = estimateTokens(shakenMessages, previousDigest)
         if (afterShake <= safeThreshold) {
+            // Shaking alone fits the budget: no message group leaves the window, no model call.
             return CompactionResult(
                 messages = shakenMessages,
                 digest = previousDigest,
@@ -181,11 +216,13 @@ object ContextCompactor {
                 digestedGroups = 0,
                 keptMessages = shakenMessages.size,
                 changed = shakenCount > 0,
-                compactedMessages = if (shakenCount > 0) compactedMessages else emptyList(),
+                compactedMessages = emptyList(),
             )
         }
 
-        val digest = buildDigest(previousDigest, shakenGroups)
+        val summary = summarizer.summarize(compactedMessages, previousDigest.orEmpty())
+        val digest = summary?.trim()?.takeIf { it.isNotEmpty() }
+            ?: buildDigest(previousDigest, shakenGroups)
         return CompactionResult(
             messages = keptMessages,
             digest = digest,

@@ -25,4 +25,6 @@
     <string name="provider_usage_no_limits">The provider reported no usage limits</string>
     <string name="provider_usage_hint">From the provider, for reference</string>
     <string name="provider_plan_usage_hint">Plan quota from the provider, for reference</string>
+    <string name="quota_pace_expected">Expected %1$d%%</string>
+    <string name="quota_pace_burn_out">Runs out in ~%1$s at this pace</string>
 </resources>

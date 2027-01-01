@@ -1,5 +1,6 @@
 package app.collab.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +26,8 @@ import app.collab.R
 import app.collab.model.ChildAgentExecutorIds
 import app.collab.model.ContextUsage
 import app.collab.model.DEFAULT_THRESHOLD_PERCENT
+import app.collab.model.MAX_THRESHOLD_PERCENT
+import app.collab.model.MIN_THRESHOLD_PERCENT
 import app.collab.model.NodeAgentDetail
 import app.collab.model.isResolvedModelName
 import app.collab.provider.ProviderCatalog
@@ -43,6 +46,7 @@ fun ChildAgentDetailScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
             .testTag("settings_child_agent_detail_screen"),
     ) {
         CollabBackBar(
@@ -62,6 +66,7 @@ fun ChildAgentDetailScreen(
                 )
             }
             when {
+                detail != null -> ChildAgentDetailContent(detail)
                 state.childAgentDetailLoading -> Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -88,7 +93,6 @@ fun ChildAgentDetailScreen(
                             .testTag("child_agent_detail_retry"),
                     )
                 }
-                detail != null -> ChildAgentDetailContent(detail)
                 else -> SettingsNotice(
                     title = stringResource(R.string.child_agent_detail_unavailable_title),
                     message = stringResource(R.string.child_agent_not_found),
@@ -108,15 +112,21 @@ private fun ChildAgentDetailContent(detail: NodeAgentDetail) {
     }
 }
 
+/** Clamped compaction threshold reported by a Node agent detail; DTO default is 50%. */
+internal fun childAgentThresholdPercent(reported: Int?): Int =
+    (reported ?: DEFAULT_THRESHOLD_PERCENT)
+        .coerceIn(MIN_THRESHOLD_PERCENT, MAX_THRESHOLD_PERCENT)
+
+/** Trigger tokens for a child agent's context window at [thresholdPercent] (clamped 10..95). */
+internal fun childAgentTriggerTokens(contextWindow: Int, thresholdPercent: Int): Long =
+    contextWindow.coerceAtLeast(0).toLong() * childAgentThresholdPercent(thresholdPercent) / 100
+
 @Composable
 private fun BuiltinChildAgentDetailContent(detail: NodeAgentDetail) {
-    // Built-in Node tiers report a fixed 50% runtime compaction threshold; the DTO default keeps
-    // older payloads that omit the field truthful at 50%.
-    val thresholdPercent = detail.contextThresholdPercent
-        .takeIf { it in 1..100 }
-        ?: DEFAULT_THRESHOLD_PERCENT
-    val triggerTokens = detail.contextWindow.coerceAtLeast(0).toLong() *
-        thresholdPercent / 100
+    // The Node reports its configurable compaction threshold; older/omp payloads omit it and
+    // decode to the 50% default. Display clamps it to the phone-local 10..95 range.
+    val thresholdPercent = childAgentThresholdPercent(detail.contextThresholdPercent)
+    val triggerTokens = childAgentTriggerTokens(detail.contextWindow, thresholdPercent)
     val tokenFormatter = remember { NumberFormat.getIntegerInstance() }
     val provider = ProviderCatalog.resolve(detail.provider)
     val providerLabel = ProviderCatalog.find(detail.provider)?.name

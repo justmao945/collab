@@ -33,6 +33,7 @@ import app.collab.provider.ProviderUsage
 import app.collab.provider.ProviderUsageLimit
 import java.io.File
 import java.io.FileOutputStream
+import java.time.Instant
 import kotlin.math.abs
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -54,9 +55,16 @@ class ContextUsageScreenshotTest {
     private lateinit var app: CollabApplication
     private var scenario: ActivityScenario<MainActivity>? = null
     private lateinit var viewModel: CollabViewModel
-    private val fixedNowMillis = 1_798_706_700_000L
     private val prefix: String
         get() = InstrumentationRegistry.getArguments().getString("screenshotPrefix") ?: "shot"
+    private fun resetIso(epochSeconds: Long): String = Instant.ofEpochSecond(epochSeconds).toString()
+    private fun usageLimits(nowSec: Long, rollingPercent: Double, weeklyStatus: String) = ProviderUsage(
+        listOf(
+            ProviderUsageLimit("rolling", "ok", rollingPercent, resetIso(nowSec + 9_000L)),
+            ProviderUsageLimit("weekly", weeklyStatus, 19.0, resetIso(nowSec + 302_400L)),
+            ProviderUsageLimit("monthly", "ok", 3.0, resetIso(nowSec + 1_296_000L)),
+        ),
+    )
     @Before
     fun setUp() {
         app = CollabTestSupport.app()
@@ -79,16 +87,9 @@ class ContextUsageScreenshotTest {
     @Test
     fun captureContextUsageWithUsageAndQuotaZh() {
         prepareZhLight()
+        val nowSec = System.currentTimeMillis() / 1000
         val kimi = FakeUiKimiGateway().apply {
-            providerUsageResponder = { _, _ ->
-                ProviderUsage(
-                    listOf(
-                        ProviderUsageLimit("rolling", "ok", 26.0, "2026-12-31T11:00:00Z"),
-                        ProviderUsageLimit("weekly", "rate-limited", 19.0, "2026-12-31T14:45:00Z"),
-                        ProviderUsageLimit("monthly", "ok", 3.0, "2027-01-23T12:45:00Z"),
-                    ),
-                )
-            }
+            providerUsageResponder = { _, _ -> usageLimits(nowSec, 80.0, "rate-limited") }
             enqueue(
                 ModelCompletion(
                     content = "Measured answer",
@@ -103,27 +104,12 @@ class ContextUsageScreenshotTest {
             kimi = kimi,
             headerQuota = ProviderQuota(
                 listOf(
-                    ProviderQuotaWindow(
-                        id = "requests",
-                        utilization = false,
-                        limit = 1000,
-                        remaining = 900,
-                        resetAtEpochSeconds = 1_798_709_400L,
-                    ),
-                    ProviderQuotaWindow(
-                        id = "tokens",
-                        utilization = false,
-                        limit = 1_000_000,
-                        remaining = 250_000,
-                    ),
-                    ProviderQuotaWindow(
-                        id = "5h",
-                        utilization = true,
-                        percent = 55.0,
-                        resetAtEpochSeconds = 1_780_000_000L,
-                    ),
+                    ProviderQuotaWindow("requests", false, limit = 1000, remaining = 900, resetAtEpochSeconds = nowSec + 2_700L),
+                    ProviderQuotaWindow("tokens", false, limit = 1_000_000, remaining = 250_000),
+                    ProviderQuotaWindow("5h", true, percent = 55.0, resetAtEpochSeconds = nowSec + 7_200L),
                 ),
             ),
+            nowMillis = nowSec * 1000L,
         )
         composeRule.onNodeWithTag("composer_input").performTextInput("Measure context usage")
         composeRule.onNodeWithTag("composer_action_button").performClick()
@@ -156,14 +142,23 @@ class ContextUsageScreenshotTest {
         composeRule.onNodeWithText("每月").assertIsDisplayed()
         composeRule.onNodeWithText("请求数").assertIsDisplayed()
         composeRule.onNodeWithText("Token").assertIsDisplayed()
-        composeRule.onNodeWithTag("context_detail_quota_rolling").assertTextContains("26%", substring = true)
-        composeRule.onNodeWithTag("context_detail_quota_reset_rolling").assertTextContains("· 2h15m", substring = true)
+        composeRule.onNodeWithTag("context_detail_quota_rolling").assertTextContains("80%", substring = true)
+        composeRule.onNodeWithTag("context_detail_quota_reset_rolling").assertTextContains("· 2h30m", substring = true)
         assertTrue("reset wording is gone", composeRule.onAllNodesWithText("重置", substring = true).fetchSemanticsNodes().isEmpty())
+        for (id in listOf("rolling", "weekly", "monthly")) {
+            composeRule.onNodeWithTag("context_detail_quota_expected_$id")
+                .assertTextContains("预期 50%", substring = true)
+            composeRule.onNodeWithTag("context_detail_quota_expected_tick_$id").assertIsDisplayed()
+        }
+        composeRule.onNodeWithTag("context_detail_quota_burnout_rolling")
+            .assertTextContains("按当前速度约 37m 后用完", substring = true)
+        assertTrue("weekly shows no burn-out warning", noTag("context_detail_quota_burnout_weekly"))
+        assertTrue("monthly shows no burn-out warning", noTag("context_detail_quota_burnout_monthly"))
         composeRule.onNodeWithTag("context_detail_quota_weekly").assertTextContains("19%", substring = true)
-        composeRule.onNodeWithTag("context_detail_quota_reset_weekly").assertTextContains("· 6h", substring = true)
+        composeRule.onNodeWithTag("context_detail_quota_reset_weekly").assertTextContains("· 3d12h", substring = true)
         composeRule.onNodeWithTag("context_detail_quota_limited_weekly").assertIsDisplayed()
         composeRule.onNodeWithTag("context_detail_quota_monthly").assertTextContains("3%", substring = true)
-        composeRule.onNodeWithTag("context_detail_quota_reset_monthly").assertTextContains("· 23d4h", substring = true)
+        composeRule.onNodeWithTag("context_detail_quota_reset_monthly").assertTextContains("· 15d", substring = true)
         assertTrue("usage endpoint window supersedes header 5h", noTag("context_detail_quota_5h"))
         composeRule.onNodeWithTag("context_detail_quota_requests").assertTextContains("900 / 1000", substring = true)
         composeRule.onNodeWithTag("context_detail_quota_reset_requests").assertTextContains("· 45m", substring = true)
@@ -241,18 +236,11 @@ class ContextUsageScreenshotTest {
     @Test
     fun captureContextUsageEmptyWithQuotaZh() {
         prepareZhLight()
+        val nowSec = System.currentTimeMillis() / 1000
         val kimi = FakeUiKimiGateway().apply {
-            providerUsageResponder = { _, _ ->
-                ProviderUsage(
-                    listOf(
-                        ProviderUsageLimit("rolling", "ok", 26.0, "2026-12-31T11:00:00Z"),
-                        ProviderUsageLimit("weekly", "ok", 19.0, "2026-12-31T14:45:00Z"),
-                        ProviderUsageLimit("monthly", "ok", 3.0, "2027-01-23T12:45:00Z"),
-                    ),
-                )
-            }
+            providerUsageResponder = { _, _ -> usageLimits(nowSec, 26.0, "ok") }
         }
-        launchChat(kimi = kimi)
+        launchChat(kimi = kimi, nowMillis = nowSec * 1000L)
         composeRule.onNodeWithTag("composer_action_button").performTouchInput { longClick() }
         waitForTag("context_detail_panel")
         waitForTag("context_detail_quota_rolling")
@@ -268,6 +256,12 @@ class ContextUsageScreenshotTest {
         composeRule.onNodeWithTag("context_detail_quota_rolling").assertTextContains("26%", substring = true)
         composeRule.onNodeWithTag("context_detail_quota_weekly").assertTextContains("19%", substring = true)
         composeRule.onNodeWithTag("context_detail_quota_monthly").assertTextContains("3%", substring = true)
+        for (id in listOf("rolling", "weekly", "monthly")) {
+            composeRule.onNodeWithTag("context_detail_quota_expected_$id")
+                .assertTextContains("预期 50%", substring = true)
+            composeRule.onNodeWithTag("context_detail_quota_expected_tick_$id").assertIsDisplayed()
+            assertTrue("$id shows no burn-out warning", noTag("context_detail_quota_burnout_$id"))
+        }
         assertTrue("usage endpoint window supersedes header 5h", noTag("context_detail_quota_5h"))
         recordBanner(
             "empty-quota dialog=${bounds("context_detail_dialog")} " +
@@ -300,7 +294,11 @@ class ContextUsageScreenshotTest {
         shell("wm size reset")
         setLocale("zh-CN")
     }
-    private fun launchChat(kimi: FakeUiKimiGateway, headerQuota: ProviderQuota? = null) {
+    private fun launchChat(
+        kimi: FakeUiKimiGateway,
+        headerQuota: ProviderQuota? = null,
+        nowMillis: Long = System.currentTimeMillis(),
+    ) {
         assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), kimi) })
         runBlocking {
             app.container.stores!!.settings.saveApiKey("test-director-key")
@@ -318,7 +316,7 @@ class ContextUsageScreenshotTest {
         }
         val launched = ActivityScenario.launch(MainActivity::class.java)
         scenario = launched
-        app.container.clock = { fixedNowMillis }
+        app.container.clock = { nowMillis }
         launched.onActivity { activity ->
             activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
             viewModel = ViewModelProvider(activity)[CollabViewModel::class.java]
@@ -483,7 +481,9 @@ class ContextUsageScreenshotTest {
     }
     private fun screenshotsDir(): File {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        return File(context.getExternalFilesDir(null) ?: context.filesDir, "screenshots")
+        return context.getExternalMediaDirs().firstOrNull()
+            ?.let { File(it, "files/screenshots") }
+            ?: File("/sdcard/Android/media/${context.packageName}/files/screenshots")
     }
     private fun setLocale(tag: String) {
         val locale = if (tag == "zh-CN") "zh-CN" else "en-US"

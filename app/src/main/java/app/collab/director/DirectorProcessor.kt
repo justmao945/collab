@@ -33,6 +33,7 @@ internal class DirectorTriggerProcessor(
     private val backgroundScope: CoroutineScope? = null,
 ) {
     private val context = DirectorContextBuffer(chat, contextStore, clock)
+    private val summarizer: ContextSummarizer = LlmContextSummarizer(gateway, settings)
 
     @Volatile
     var activePrefix: String = ""
@@ -163,9 +164,22 @@ internal class DirectorTriggerProcessor(
         agentSettings: AgentSettings,
         systemPrompt: String,
     ) {
-        context.maybeCompact(work, agentSettings, systemPrompt) { compacted ->
-            state.update { it.copy(lastPromptTokens = null, lastCachedPromptTokens = null) }
+        val changed = context.maybeCompact(
+            work = work,
+            agentSettings = agentSettings,
+            systemPrompt = systemPrompt,
+            summarizer = summarizer,
+        ) { compacted ->
             triggerCompactionExtraction(compacted)
+        }
+        if (changed) {
+            val estimated = work.lastPromptTokens
+            state.update {
+                it.copy(
+                    lastPromptTokens = estimated,
+                    lastCachedPromptTokens = null,
+                )
+            }
         }
     }
 

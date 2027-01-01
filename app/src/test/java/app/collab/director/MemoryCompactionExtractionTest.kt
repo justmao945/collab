@@ -90,6 +90,52 @@ class MemoryCompactionExtractionTest {
     }
 
     @Test
+    fun shakingOnlyCompactionDoesNotExtractMemoryOrCallSummarizer() = runBlocking {
+        val fixture = EngineFixture()
+        try {
+            fixture.settings.saveAgentSettings(AgentSettings(contextThresholdPercent = 10))
+            fixture.context.saveCheckpoint(
+                messages = listOf(
+                    ModelMessage(
+                        localId = "old:assistant",
+                        role = "assistant",
+                        toolCalls = listOf(
+                            app.collab.model.ModelToolCall("c1", "project", """{"action":"read"}"""),
+                        ),
+                        createdAt = 1,
+                    ),
+                    ModelMessage(
+                        localId = "old:tool",
+                        role = "tool",
+                        content = "a".repeat(500_000),
+                        toolCallId = "c1",
+                        name = "project",
+                        createdAt = 2,
+                    ),
+                    ModelMessage(localId = "recent:user", role = "user", content = "RECENT_KEEP", createdAt = 3),
+                ),
+                digest = null,
+                lastPromptTokens = 0,
+            )
+            val engine = fixture.engine()
+            val promptId = ChatStore.newPromptId()
+            fixture.chat.appendUserPrompt(promptId, "Start a shaking-only turn")
+            engine.enqueuePrompt(promptId)
+            fixture.awaitIdle(engine)
+            assertTrue(
+                "shaking-only compaction must not trigger memory extraction",
+                fixture.gateway.maintenanceCalls.isEmpty(),
+            )
+            assertTrue(fixture.tools.memory.snapshot().global.isEmpty())
+            val loaded = fixture.context.load()
+            assertTrue(loaded.messages.any { it.content == ContextCompactor.SHAKEN_TOOL_RESULT })
+            assertTrue("shaking-only keeps every retained message", loaded.messages.size >= 3)
+        } finally {
+            fixture.scope.cancel()
+        }
+    }
+
+    @Test
     fun noExtractionAfterNormalTurnOrWorkerCompletion() = runBlocking {
         val fixture = EngineFixture()
         try {
@@ -197,6 +243,15 @@ private class TestCompactionMemoryGateway : app.collab.net.DirectorGateway {
             ?.get("content") as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
         val user = ((messages.getOrNull(1) as? kotlinx.serialization.json.JsonObject)
             ?.get("content") as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
+        if (system.contains(CONTEXT_SUMMARY_MARKER)) {
+            return ModelCompletion(
+                content = null,
+                reasoning = null,
+                toolCalls = emptyList(),
+                usage = null,
+                finishReason = "stop",
+            )
+        }
         if (system.contains(MEMORY_EXTRACTION_MARKER) ||
             system.contains(app.collab.schedule.MEMORY_CONSOLIDATION_SYSTEM_PROMPT)
         ) {

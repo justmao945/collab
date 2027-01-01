@@ -286,7 +286,7 @@ class DirectorNewToolsTest {
     }
 
     @Test
-    fun compactionKeepsLatestTaskStatusWaitAndListResultsIntact() {
+    fun compactionKeepsLatestTaskStatusWaitAndListResultsIntact() = runBlocking {
         val groups = listOf(
             toolExchange("0", "task", "OLD_STATUS" + "a".repeat(2000), """{"action":"status"}"""),
             toolExchange("1", "task", "NEW_STATUS", """{"action":"status"}"""),

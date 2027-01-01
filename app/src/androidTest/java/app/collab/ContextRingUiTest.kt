@@ -26,7 +26,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.collab.model.AgentSettings
 import app.collab.model.ModelCompletion
 import app.collab.model.TokenUsage
-import app.collab.model.WorkerSummary
 import app.collab.provider.ProviderCatalog
 import app.collab.provider.ProviderQuota
 import app.collab.provider.ProviderQuotaWindow
@@ -85,12 +84,6 @@ class ContextRingUiTest {
         )
     }
 
-    private fun assertProgress(tag: String, expected: ProgressBarRangeInfo) {
-        composeRule.onNodeWithTag(tag, useUnmergedTree = true).assert(
-            SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo, expected),
-        )
-    }
-
     private fun launchChat(): CollabViewModel {
         val launched = ActivityScenario.launch(MainActivity::class.java)
         scenario = launched
@@ -127,7 +120,7 @@ class ContextRingUiTest {
 
         assertFalse("no fake usage ring", hasTag("composer_context_ring", unmerged = true))
         assertFalse("inactive task state has no ring", hasTag("composer_task_progress", unmerged = true))
-        assertStateDescription("composer_functions_button", "No active tasks")
+        assertStateDescription("composer_functions_button", "No active subtasks")
         composeRule.onNodeWithTag("composer_functions_button").assertContentDescriptionEquals("Open functions")
         composeRule.onNodeWithTag("composer_action_button").assertContentDescriptionEquals(
             "Send message, Long-press for context breakdown",
@@ -364,77 +357,11 @@ class ContextRingUiTest {
         composeRule.onNodeWithTag("context_detail_quota_weekly")
             .assertTextContains("19%", substring = true)
         composeRule.onNodeWithTag("context_detail_quota_reset_weekly")
-            .assertTextContains("· 6h", substring = true)
+            .assertTextContains("resets in 6h", substring = true)
         composeRule.onNodeWithTag("context_detail_quota_limited_weekly").assertIsDisplayed()
         assertFalse(hasTag("context_detail_quota_limited_rolling"))
         assertFalse(hasTag("context_detail_quota_limited_monthly"))
         assertFalse("quota eyebrow row is removed", hasTag("context_detail_limits"))
         assertFalse(hasTag("context_detail_limits_empty"))
-    }
-
-    @Test
-    fun appsRingShowsTodoFractionAndCompleteState() {
-        assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), FakeUiKimiGateway()) })
-        val first = runBlocking { app.container.stores!!.todos.add("Draft plan") }
-        val second = runBlocking { app.container.stores!!.todos.add("Ship build") }
-        val viewModel = launchChat()
-        CollabTestSupport.waitFor("plan loaded") { viewModel.uiState.value.todo.size == 2 }
-        composeRule.waitForIdle()
-
-        assertTrue(hasTag("composer_task_progress", unmerged = true))
-        assertFalse("apps ring is not the context fraction", hasTag("composer_context_ring", unmerged = true))
-        assertStateDescription("composer_functions_button", "Task progress: 0 of 2 completed")
-        assertProgress("composer_task_progress", ProgressBarRangeInfo(0f, 0f..1f))
-
-        runBlocking { app.container.stores!!.todos.update(first.id, done = true) }
-        CollabTestSupport.waitFor("half plan done") {
-            viewModel.uiState.value.todo.count { it.done } == 1
-        }
-        composeRule.waitForIdle()
-        assertStateDescription("composer_functions_button", "Task progress: 1 of 2 completed")
-        assertProgress("composer_task_progress", ProgressBarRangeInfo(0.5f, 0f..1f))
-
-        runBlocking { app.container.stores!!.todos.update(second.id, done = true) }
-        CollabTestSupport.waitFor("plan complete") {
-            viewModel.uiState.value.todo.all { it.done }
-        }
-        composeRule.waitForIdle()
-        assertStateDescription("composer_functions_button", "All 2 tasks completed")
-        assertProgress("composer_task_progress", ProgressBarRangeInfo(1f, 0f..1f))
-    }
-
-    @Test
-    fun appsRingIsIndeterminateForActiveWorkWithoutPlan() {
-        val node = FakeUiNodeGateway().apply {
-            workers = listOf(
-                WorkerSummary(
-                    id = "w-running",
-                    name = "Runner",
-                    title = "Runner",
-                    status = "running",
-                    createdAt = 1,
-                    updatedAt = 1,
-                ),
-            )
-        }
-        assertTrue(runBlocking { app.container.resetForTests(node, FakeUiKimiGateway()) })
-        runBlocking { app.container.stores!!.cache.savePaired(CollabTestSupport.pairedNode()) }
-        val viewModel = launchChat()
-        CollabTestSupport.waitFor("running worker synced") {
-            viewModel.uiState.value.workers.any { it.status == "running" }
-        }
-        CollabTestSupport.waitFor("plan empty") { viewModel.uiState.value.todo.isEmpty() }
-        composeRule.waitForIdle()
-
-        assertTrue(hasTag("composer_task_progress", unmerged = true))
-        assertFalse(hasTag("composer_context_ring", unmerged = true))
-        assertStateDescription("composer_functions_button", "Tasks in progress")
-        assertProgress("composer_task_progress", ProgressBarRangeInfo.Indeterminate)
-
-        // Short-press Apps/function panel behavior is unchanged by the ring.
-        composeRule.onNodeWithTag("composer_functions_button").performClick()
-        waitForTag("function_sheet")
-        composeRule.onNodeWithTag("function_item_tasks").assertIsDisplayed()
-        composeRule.onNodeWithTag("function_item_settings").assertIsDisplayed()
     }
 }

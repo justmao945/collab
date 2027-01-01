@@ -72,7 +72,29 @@ class ContextManagementTest {
     }
 
     @Test
-    fun compactionShakesOldReadOnlyResultsBeforeDigesting() {
+    fun tokenEstimateWeightsCjkHigherThanAsciiAndKeepsMessageOverhead() = runTest {
+        assertEquals(0, ContextCompactor.estimateTextTokens(null))
+        assertEquals(0, ContextCompactor.estimateTextTokens(""))
+        assertEquals(100, ContextCompactor.estimateTextTokens("a".repeat(400)))
+        assertEquals(300, ContextCompactor.estimateTextTokens("中".repeat(400)))
+        assertTrue(
+            "Chinese must estimate far above the old chars/4 rule",
+            ContextCompactor.estimateTextTokens("中".repeat(400)) >
+                3 * ContextCompactor.estimateTextTokens("a".repeat(300)),
+        )
+        assertEquals(4, ContextCompactor.estimateTextTokens("中文测试abcd"))
+        assertEquals(3, ContextCompactor.estimateTextTokens("，。！"))
+        val chinese = ModelMessage(role = "user", content = "中".repeat(100))
+        assertEquals(4 + 75, ContextCompactor.estimateMessageTokens(chinese))
+        val ascii = ModelMessage(role = "user", content = "a".repeat(100))
+        assertEquals(4 + 25, ContextCompactor.estimateMessageTokens(ascii))
+        val call = ModelToolCall("c1", "task", """{"action":"status"}""")
+        val withCall = ModelMessage(role = "assistant", toolCalls = listOf(call))
+        assertTrue(ContextCompactor.estimateMessageTokens(withCall) > 4)
+    }
+
+    @Test
+    fun compactionShakesOldReadOnlyResultsBeforeDigesting() = runTest {
         assertTrue("agent" in ContextCompactor.READ_ONLY_TOOL_NAMES)
         assertTrue("task" in ContextCompactor.READ_ONLY_TOOL_NAMES)
         assertTrue("project" in ContextCompactor.READ_ONLY_TOOL_NAMES)
@@ -98,6 +120,10 @@ class ContextManagementTest {
         assertEquals(messages.size, result.messages.size)
         assertEquals(ContextCompactor.SHAKEN_TOOL_RESULT, result.messages[2].content)
         assertTrue(ContextCompactor.estimateTokens(result.messages) <= threshold)
+        assertTrue(
+            "shaking-only compaction keeps every message group; nothing is extracted from it",
+            result.compactedMessages.isEmpty(),
+        )
         // Non-read-only batches keep their content unless the whole old prefix is digested.
         val writeMessages = listOf(
             ModelMessage(role = "user", content = "old question"),
@@ -119,10 +145,54 @@ class ContextManagementTest {
         assertTrue(writeResult.digestedGroups > 0)
         assertNotNull(writeResult.digest)
         assertEquals(0, writeResult.shakenResults)
+        assertTrue(
+            "digest replacement reports exactly the old window it removed",
+            writeResult.compactedMessages.isNotEmpty() &&
+                writeResult.compactedMessages.none { it.content == "recent question" },
+        )
     }
 
     @Test
-    fun deterministicDigestKeepsRecentAndNeverSplitsToolCallBatches() {
+    fun digestReplacementUsesSummarizerAndFallsBackToLocalDigest() = runTest {
+        val messages = listOf(
+            ModelMessage(role = "user", content = "old question"),
+            ModelMessage(
+                role = "assistant",
+                toolCalls = listOf(ModelToolCall("w1", "non_read_only_tool", "{}")),
+            ),
+            ModelMessage(
+                role = "tool",
+                content = "y".repeat(4000),
+                toolCallId = "w1",
+                name = "non_read_only_tool",
+            ),
+            ModelMessage(role = "assistant", content = "old answer"),
+            ModelMessage(role = "user", content = "recent"),
+            ModelMessage(role = "assistant", content = "recent answer"),
+        )
+        var calls = 0
+        var seenEarlier: List<ModelMessage> = emptyList()
+        var seenDigest = "unset"
+        val summary = ContextSummarizer { earlier, previous ->
+            calls++
+            seenEarlier = earlier
+            seenDigest = previous
+            "LLM_SUMMARY old=${earlier.size}"
+        }
+        val result = ContextCompactor.compact(messages, 300, "OLD_DIGEST", summary)
+        assertEquals(1, calls)
+        assertEquals("OLD_DIGEST", seenDigest)
+        assertTrue("old prefix excludes the kept suffix", seenEarlier.none { it.content == "recent" })
+        assertEquals("LLM_SUMMARY old=${seenEarlier.size}", result.digest)
+        assertTrue(result.changed && result.digestedGroups > 0)
+
+        val fallback = ContextCompactor.compact(messages, 300, "OLD_DIGEST") { _, _ -> null }
+        assertTrue(fallback.digest!!.startsWith("Deterministic context digest"))
+        assertTrue(fallback.digest!!.contains("OLD_DIGEST"))
+    }
+
+    @Test
+    fun deterministicDigestKeepsRecentAndNeverSplitsToolCallBatches() = runTest {
         val oldFiller = ModelMessage(role = "user", content = "old ".repeat(3000))
         val batch = listOf(
             ModelMessage(
@@ -163,7 +233,7 @@ class ContextManagementTest {
     }
 
     @Test
-    fun digestBoundaryDropsWholeOldBatchAndCarriesPreviousDigest() {
+    fun digestBoundaryDropsWholeOldBatchAndCarriesPreviousDigest() = runTest {
         val oldBatch = listOf(
             ModelMessage(
                 role = "assistant",
@@ -184,6 +254,35 @@ class ContextManagementTest {
         assertTrue(result.digest!!.contains("previous compact summary"))
         assertEquals(tail, result.messages)
         assertTrue(result.messages.none { it.role == "tool" })
+        assertEquals("only the removed old batch is reported", oldBatch, result.compactedMessages)
+    }
+
+    @Test
+    fun shakingOnlySkipsSummarizerAndDigestSummaryUsesNeutralWireLabel() = runTest {
+        val oldRead = ModelMessage(
+            role = "assistant",
+            toolCalls = listOf(ModelToolCall("c1", "project", """{"action":"read"}""")),
+        )
+        val shakeOnly = listOf(
+            ModelMessage(role = "user", content = "old question"),
+            oldRead,
+            ModelMessage(role = "tool", content = "x".repeat(4000), toolCallId = "c1", name = "project"),
+            ModelMessage(role = "assistant", content = "old answer"),
+            ModelMessage(role = "user", content = "recent"),
+            ModelMessage(role = "assistant", content = "recent answer"),
+        )
+        var calls = 0
+        val result = ContextCompactor.compact(shakeOnly, 300) { _, _ ->
+            calls++
+            "SHOULD_NOT_BE_CALLED"
+        }
+        assertEquals("shaking-only compaction must not invoke the summarizer", 0, calls)
+        assertEquals(0, result.digestedGroups)
+        assertTrue(result.compactedMessages.isEmpty())
+
+        val wire = ModelMessageCodec.systemContent("SYSTEM", "SUMMARY")
+        assertTrue(wire.contains("[Context summary]"))
+        assertFalse(wire.contains("Deterministic local context digest"))
     }
 
     @Test
