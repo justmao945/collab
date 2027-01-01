@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
@@ -42,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -60,6 +61,7 @@ import dev.chrisbanes.haze.haze
 
 private const val TASKS_MODE_TASKS = "tasks"
 private const val TASKS_MODE_SCHEDULES = "schedules"
+private val PILL_SEGMENT_WIDTH = 88.dp
 
 @Composable
 fun TasksScreen(
@@ -235,55 +237,51 @@ private fun TasksModePill(
     hazeState: HazeState,
     modifier: Modifier = Modifier,
 ) {
-    BoxWithConstraints(
+    val indicatorOffset by animateDpAsState(
+        targetValue = if (selected == TASKS_MODE_TASKS) 0.dp else PILL_SEGMENT_WIDTH,
+        label = "tasks_mode_indicator",
+    )
+    GlassCard(
+        hazeState = hazeState,
+        spec = GlassSpec.card(isSystemInDarkTheme()),
+        shape = RoundedCornerShape(50),
         modifier = modifier
-            .widthIn(max = 360.dp)
-            .fillMaxWidth()
-            .testTag("tasks_mode_pill"),
+            .testTag("tasks_mode_pill")
+            .shadow(elevation = 8.dp, shape = RoundedCornerShape(50)),
     ) {
-        val segmentWidth = (maxWidth - 8.dp) / 2
-        val indicatorOffset by animateDpAsState(
-            targetValue = if (selected == TASKS_MODE_TASKS) 0.dp else segmentWidth,
-            label = "tasks_mode_indicator",
-        )
-        GlassCard(
-            hazeState = hazeState,
-            spec = GlassSpec.card(isSystemInDarkTheme()),
-            shape = RoundedCornerShape(50),
-            modifier = Modifier.fillMaxWidth(),
+        Box(
+            modifier = Modifier
+                .padding(4.dp)
+                .selectableGroup(),
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(4.dp)
-                    .selectableGroup(),
+                    .offset(x = indicatorOffset)
+                    .width(PILL_SEGMENT_WIDTH)
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+            )
+            Row(
+                modifier = Modifier.wrapContentWidth(),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    modifier = Modifier
-                        .offset(x = indicatorOffset)
-                        .width(segmentWidth)
-                        .height(48.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(MaterialTheme.colorScheme.primaryContainer),
+                ModeSegment(
+                    label = stringResource(R.string.tasks_tab_tasks),
+                    count = workerCount,
+                    selected = selected == TASKS_MODE_TASKS,
+                    onClick = { onSelect(TASKS_MODE_TASKS) },
+                    tag = "tasks_mode_tasks",
+                    modifier = Modifier.width(PILL_SEGMENT_WIDTH),
                 )
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    ModeSegment(
-                        label = stringResource(R.string.tasks_tab_tasks),
-                        count = workerCount,
-                        selected = selected == TASKS_MODE_TASKS,
-                        onClick = { onSelect(TASKS_MODE_TASKS) },
-                        tag = "tasks_mode_tasks",
-                        modifier = Modifier.weight(1f),
-                    )
-                    ModeSegment(
-                        label = stringResource(R.string.tasks_tab_schedules),
-                        count = scheduleCount,
-                        selected = selected == TASKS_MODE_SCHEDULES,
-                        onClick = { onSelect(TASKS_MODE_SCHEDULES) },
-                        tag = "tasks_mode_schedules",
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+                ModeSegment(
+                    label = stringResource(R.string.tasks_tab_schedules),
+                    count = scheduleCount,
+                    selected = selected == TASKS_MODE_SCHEDULES,
+                    onClick = { onSelect(TASKS_MODE_SCHEDULES) },
+                    tag = "tasks_mode_schedules",
+                    modifier = Modifier.width(PILL_SEGMENT_WIDTH),
+                )
             }
         }
     }
@@ -300,16 +298,16 @@ private fun ModeSegment(
 ) {
     Row(
         modifier = modifier
-            .heightIn(min = 48.dp)
+            .height(40.dp)
             .testTag(tag)
             .selectable(selected = selected, role = Role.Tab, onClick = onClick)
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelMedium,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = if (selected) {
                 MaterialTheme.colorScheme.onPrimaryContainer
@@ -320,8 +318,8 @@ private fun ModeSegment(
         )
         Box(
             modifier = Modifier
-                .heightIn(min = 20.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .heightIn(min = 18.dp)
+                .clip(RoundedCornerShape(9.dp))
                 .background(
                     if (selected) {
                         MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
@@ -329,13 +327,12 @@ private fun ModeSegment(
                         MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
                     },
                 )
-                .padding(horizontal = 6.dp, vertical = 2.dp),
+                .padding(horizontal = 5.dp, vertical = 1.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = count.toString(),
                 style = MaterialTheme.typography.labelSmall,
-                fontSize = 10.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = if (selected) {
                     MaterialTheme.colorScheme.primary
