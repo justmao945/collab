@@ -102,6 +102,8 @@ type createWorkerRequest struct {
 	ProfileID string `json:"profileId"`
 	Title     string `json:"title"`
 	Brief     string `json:"brief"`
+	Model     string `json:"model,omitempty"`
+	Effort    string `json:"effort,omitempty"`
 }
 
 func (s *Node) handleListWorkers(w http.ResponseWriter, r *http.Request) {
@@ -206,6 +208,11 @@ func (s *Node) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 	profileDef, ok := config.FindAgent(s.resolvedAgents(), req.ProfileID)
 	if !ok {
 		writeError(w, 404, "profile_not_found", "profile not found")
+		return
+	}
+	profileDef, err = config.ApplyBuiltinModelOverride(profileDef, req.Model, req.Effort)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", redactString(err.Error()))
 		return
 	}
 	isOmp := profileDef.Executor == "omp"

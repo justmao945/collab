@@ -3,6 +3,8 @@ package config
 import (
 	"fmt"
 	"strings"
+
+	"collab/node/internal/provider"
 )
 
 // BuiltinTierConfig is one optional native tier override. Empty values use the
@@ -296,6 +298,64 @@ func FindAgent(agents []AgentDef, id string) (AgentDef, bool) {
 		}
 	}
 	return AgentDef{}, false
+}
+
+// ApplyBuiltinModelOverride applies optional per-request model and effort
+// overrides to one resolved builtin AgentDef. Empty overrides leave def
+// unchanged. The model alias allowlist and effort sets come from the shared
+// builtinModels catalog; the result is frozen into a Worker by callers and is
+// never written back to config.json.
+func ApplyBuiltinModelOverride(def AgentDef, model, effort string) (AgentDef, error) {
+	var err error
+	if model, err = validateAgentField("model", model); err != nil {
+		return def, err
+	}
+	if effort, err = validateAgentField("effort", effort); err != nil {
+		return def, err
+	}
+	if model == "" && effort == "" {
+		return def, nil
+	}
+	if def.Executor != executorBuiltin {
+		return def, fmt.Errorf("model and effort overrides are only supported for builtin agents")
+	}
+	out := def
+	effectiveAlias := def.ModelAlias
+	if effectiveAlias == "" {
+		effectiveAlias = def.ModelID
+	}
+	var allowedEfforts []string
+	if model != "" {
+		mdl, ok := LookupModel(model)
+		if !ok {
+			return def, fmt.Errorf("model must be one of %s", strings.Join(catalogAliases(), ", "))
+		}
+		out.Provider, out.ModelAlias, out.ModelName, out.ModelID = mdl.Provider, mdl.Alias, mdl.Name, mdl.ModelID
+		effectiveAlias = mdl.Alias
+		allowedEfforts = mdl.Efforts
+	} else if mdl, ok := LookupModel(def.ModelAlias); ok {
+		allowedEfforts = mdl.Efforts
+	} else if spec, ok := provider.Lookup(def.Provider, def.ModelID); ok {
+		allowedEfforts = spec.Efforts
+	}
+	if effort != "" {
+		if len(allowedEfforts) == 0 {
+			return def, fmt.Errorf("effort is not supported for model %q", effectiveAlias)
+		}
+		if !containsString(allowedEfforts, effort) {
+			return def, fmt.Errorf("effort must be one of %s for model %q", strings.Join(allowedEfforts, ", "), effectiveAlias)
+		}
+		out.Effort = effort
+		return out, nil
+	}
+	if model != "" && !containsString(allowedEfforts, out.Effort) {
+		if spec, ok := provider.Lookup(out.Provider, out.ModelID); ok && containsString(allowedEfforts, spec.DefaultEffort) {
+			out.Effort = spec.DefaultEffort
+		} else if len(allowedEfforts) > 0 {
+			out.Effort = allowedEfforts[0]
+		}
+	}
+	return out, nil
 }
 
 func tierSpecForProfileID(id string) (tierSpec, bool) {
