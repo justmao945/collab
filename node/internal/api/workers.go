@@ -100,20 +100,8 @@ type createWorkerRequest struct {
 	RequestID string `json:"requestId"`
 	ProjectID string `json:"projectId"`
 	ProfileID string `json:"profileId"`
+	Title     string `json:"title"`
 	Brief     string `json:"brief"`
-}
-
-func deriveWorkerName(brief, fallback string) string {
-	for _, line := range strings.Split(brief, "\n") {
-		line = strings.TrimSpace(line)
-		if line != "" {
-			return truncateUTF8(line, 80)
-		}
-	}
-	if fallback != "" {
-		return fallback
-	}
-	return "worker"
 }
 
 func (s *Node) handleListWorkers(w http.ResponseWriter, r *http.Request) {
@@ -178,6 +166,7 @@ func (s *Node) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 	req.RequestID = strings.TrimSpace(req.RequestID)
 	req.ProjectID = strings.TrimSpace(req.ProjectID)
 	req.ProfileID = strings.TrimSpace(req.ProfileID)
+	req.Title = strings.TrimSpace(req.Title)
 	req.Brief = strings.TrimSpace(req.Brief)
 	if req.RequestID == "" || utf8.RuneCountInString(req.RequestID) > 200 {
 		writeError(w, 400, "invalid_request", "requestId is required (max 200 characters)")
@@ -185,6 +174,10 @@ func (s *Node) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.ProjectID == "" || req.ProfileID == "" {
 		writeError(w, 400, "invalid_request", "projectId and profileId are required")
+		return
+	}
+	if !model.ValidWorkerTitle(req.Title) {
+		writeError(w, 400, "invalid_request", "title is required (1-80 characters, no control characters)")
 		return
 	}
 	if req.Brief == "" {
@@ -274,7 +267,8 @@ func (s *Node) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 			ProjectID:       project.ID,
 			ProfileID:       profileDef.ID,
 			ProfileRevision: profileDef.Revision,
-			Name:            deriveWorkerName(req.Brief, profileDef.Name),
+			Name:            profileDef.Name,
+			Title:           req.Title,
 			ModelAlias:      modelAlias,
 			ModelName:       modelName,
 			Effort:          effort,

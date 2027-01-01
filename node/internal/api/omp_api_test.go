@@ -50,13 +50,13 @@ func TestOmpProviderUnavailableCreate(t *testing.T) {
 		}
 	}
 	status, raw = env.do(http.MethodPost, "/v1/workers", map[string]any{
-		"requestId": "omp-missing-bin", "projectId": "demo", "profileId": "omp-good", "brief": "hello",
+		"requestId": "omp-missing-bin", "projectId": "demo", "profileId": "omp-good", "title": "OMP task", "brief": "hello",
 	}, env.token)
 	if status != 409 || !strings.Contains(string(raw), "provider_not_configured") {
 		t.Fatalf("unavailable omp create = %d %s", status, raw)
 	}
 	status, raw = env.do(http.MethodPost, "/v1/workers", map[string]any{
-		"requestId": "omp-removed-id", "projectId": "demo", "profileId": "omp", "brief": "hello",
+		"requestId": "omp-removed-id", "projectId": "demo", "profileId": "omp", "title": "OMP task", "brief": "hello",
 	}, env.token)
 	if status != 404 || !strings.Contains(string(raw), "profile_not_found") {
 		t.Fatalf("removed omp profile = %d %s", status, raw)
@@ -94,7 +94,7 @@ func TestOmpCreateRecordSkipsKeyPrecheck(t *testing.T) {
 			Path: ompPath, Model: "legacy-k3", Thinking: "low",
 		}, agents)
 		status, raw := env.do(http.MethodPost, "/v1/workers", map[string]any{
-			"requestId": "omp-create-1", "projectId": "demo", "profileId": "omp-good", "brief": "omp brief",
+			"requestId": "omp-create-1", "projectId": "demo", "profileId": "omp-good", "title": "OMP create", "brief": "omp brief",
 		}, env.token)
 		if status != 201 {
 			t.Fatalf("omp create = %d %s", status, raw)
@@ -130,7 +130,7 @@ func TestOmpCreateRecordSkipsKeyPrecheck(t *testing.T) {
 			Path: ompPath, Model: "legacy-k3", Thinking: "low",
 		}, agents)
 		status, raw := env.do(http.MethodPost, "/v1/workers", map[string]any{
-			"requestId": "omp-create-mixed", "projectId": "demo", "profileId": "omp-small", "brief": "mixed",
+			"requestId": "omp-create-mixed", "projectId": "demo", "profileId": "omp-small", "title": "OMP mixed", "brief": "mixed",
 		}, env.token)
 		if status != 201 {
 			t.Fatalf("omp mixed create = %d %s", status, raw)
@@ -147,7 +147,7 @@ func TestOmpCreateRecordSkipsKeyPrecheck(t *testing.T) {
 			Path: ompPath, Model: "kimi-k3", Thinking: "high",
 		})
 		status, raw := env.do(http.MethodPost, "/v1/workers", map[string]any{
-			"requestId": "omp-create-legacy", "projectId": "demo", "profileId": "omp-slow", "brief": "legacy",
+			"requestId": "omp-create-legacy", "projectId": "demo", "profileId": "omp-slow", "title": "OMP legacy", "brief": "legacy",
 		}, env.token)
 		if status != 201 {
 			t.Fatalf("omp legacy create = %d %s", status, raw)
@@ -168,7 +168,7 @@ func TestOmpCreateRecordSkipsKeyPrecheck(t *testing.T) {
 		ompPath := writeDummyOmp(t)
 		env := newAPIEnvWithOmp(t, map[string]string{}, &config.OmpConfig{Path: ompPath})
 		status, raw := env.do(http.MethodPost, "/v1/workers", map[string]any{
-			"requestId": "omp-create-2", "projectId": "demo", "profileId": "omp-small", "brief": "omp default brief",
+			"requestId": "omp-create-2", "projectId": "demo", "profileId": "omp-small", "title": "OMP default", "brief": "omp default brief",
 		}, env.token)
 		if status != 201 {
 			t.Fatalf("omp default create = %d %s", status, raw)
@@ -198,7 +198,7 @@ func TestOmpConcurrencyCap(t *testing.T) {
 		rec := model.WorkerRecord{
 			Worker: model.Worker{
 				ID: fmt.Sprintf("seed-omp-%d", i), ProjectID: project.ID, ProfileID: "omp-good", ProfileRevision: 2,
-				Name: "seed omp", ModelAlias: "omp", ModelName: "omp default", Brief: "seed brief",
+				Name: "seed omp", Title: "Seed omp task", ModelAlias: "omp", ModelName: "omp default", Brief: "seed brief",
 				Status: "queued", CreatedAt: now, UpdatedAt: now,
 				ChangedPaths: []string{}, TestEvidence: []string{},
 			},
@@ -211,7 +211,7 @@ func TestOmpConcurrencyCap(t *testing.T) {
 		}
 	}
 	status, raw := env.do(http.MethodPost, "/v1/workers", map[string]any{
-		"requestId": "omp-cap-over", "projectId": "demo", "profileId": "omp-slow", "brief": "one too many",
+		"requestId": "omp-cap-over", "projectId": "demo", "profileId": "omp-slow", "title": "OMP cap", "brief": "one too many",
 	}, env.token)
 	if status != 409 || !strings.Contains(string(raw), "worker_limit_reached") {
 		t.Fatalf("omp cap create = %d %s", status, raw)

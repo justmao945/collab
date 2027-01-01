@@ -14,6 +14,7 @@ type workerResultEvidence struct {
 type workerResultResponse struct {
 	RequestID    string               `json:"requestId"`
 	WorkerID     string               `json:"workerId"`
+	Title        string               `json:"title"`
 	Status       string               `json:"status"`
 	Result       string               `json:"result"`
 	ChangedPaths []string             `json:"changedPaths"`
@@ -45,6 +46,7 @@ func (s *Node) handleWorkerResult(w http.ResponseWriter, r *http.Request, id str
 	writeJSON(w, 200, workerResultResponse{
 		RequestID:    digest.RequestID,
 		WorkerID:     digest.WorkerID,
+		Title:        digest.Title,
 		Status:       digest.Status,
 		Result:       digest.Result,
 		ChangedPaths: paths,

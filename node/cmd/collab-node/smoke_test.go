@@ -131,7 +131,7 @@ func TestSingleBinarySmokeWithFakeProvider(t *testing.T) {
 
 	brief := "Normal display title\nWRITE:src/smoke.txt"
 	createRes := channelRequest(t, ctx, lan, "POST", "/v1/workers", map[string]any{
-		"requestId": "smoke-worker-1", "projectId": "demo", "profileId": "good", "brief": brief,
+		"requestId": "smoke-worker-1", "projectId": "demo", "profileId": "good", "title": "Smoke task", "brief": brief,
 	}, token)
 	if createRes.status != 201 {
 		t.Fatalf("create worker = %d %s", createRes.status, createRes.body)
@@ -172,7 +172,7 @@ func TestSingleBinarySmokeWithFakeProvider(t *testing.T) {
 		t.Fatalf("relay GET node = %d %s", res.status, res.body)
 	}
 	relayCreate := channelRequest(t, ctx, relayClient, "POST", "/v1/workers", map[string]any{
-		"requestId": "smoke-relay-1", "projectId": "demo", "profileId": "good", "brief": "relay worker",
+		"requestId": "smoke-relay-1", "projectId": "demo", "profileId": "good", "title": "Relay smoke task", "brief": "relay worker",
 	}, token)
 	if relayCreate.status != 201 {
 		t.Fatalf("relay create worker = %d %s", relayCreate.status, relayCreate.body)

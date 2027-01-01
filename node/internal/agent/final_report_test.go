@@ -189,7 +189,7 @@ func TestFinalReportGuaranteeNormalEmptyAndToolCallPaths(t *testing.T) {
 func TestFallbackReportExcludesSensitiveInternals(t *testing.T) {
 	rec := model.WorkerRecord{
 		Worker: model.Worker{
-			ID: "w-fallback", Status: "idle", Turn: 7,
+			ID: "w-fallback", Title: "Fallback task", Status: "idle", Turn: 7,
 			Brief: "BRIEF_SECRET_VALUE",
 			Todos: []model.WorkerTodo{
 				{Content: "first", Status: "completed"},

@@ -170,7 +170,7 @@ func TestWorkerStatusContractRejectsDead(t *testing.T) {
 func TestActiveRootConflictTerminalHistory(t *testing.T) {
 	env := newTestStoreEnv(t, nil)
 	env.createWorker("w-run", "running", "execute")
-	runRec := model.WorkerRecord{Worker: model.Worker{ID: "w-run"}}
+	runRec := model.WorkerRecord{Worker: model.Worker{ID: "w-run", Title: "Run task"}}
 	if _, err := env.st.StartWorker(&runRec, initialMessages("execute")); err != nil {
 		t.Fatalf("StartWorker: %v", err)
 	}

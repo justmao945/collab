@@ -68,7 +68,7 @@ func TestSingleBinaryRestartResumesActiveWorkerWithoutToolReplay(t *testing.T) {
 	}](t, res.body).DeviceToken
 
 	createBody := map[string]any{
-		"requestId": "idle-create", "projectId": "demo", "profileId": "good", "brief": "normal idle task",
+		"requestId": "idle-create", "projectId": "demo", "profileId": "good", "title": "Idle task", "brief": "normal idle task",
 	}
 	res = channelRequest(t, ctx, client1, "POST", "/v1/workers", createBody, token)
 	if res.status != 201 {
@@ -88,7 +88,7 @@ func TestSingleBinaryRestartResumesActiveWorkerWithoutToolReplay(t *testing.T) {
 		time.Sleep(30 * time.Millisecond)
 	}
 	res = channelRequest(t, ctx, client1, "POST", "/v1/workers", map[string]any{
-		"requestId": "active-create", "projectId": "demo", "profileId": "good", "brief": "WAIT_ABORT active",
+		"requestId": "active-create", "projectId": "demo", "profileId": "good", "title": "Active task", "brief": "WAIT_ABORT active",
 	}, token)
 	if res.status != 201 {
 		t.Fatalf("create active = %d %s", res.status, res.body)

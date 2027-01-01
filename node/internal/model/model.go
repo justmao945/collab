@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"collab/node/internal/provider"
@@ -120,6 +121,23 @@ func (s *WorkerUsageState) RecordRound(promptTokens, completionTokens, cacheHitT
 	return true
 }
 
+// MaxWorkerTitleRunes bounds the user-supplied short task title.
+const MaxWorkerTitleRunes = 80
+
+// ValidWorkerTitle reports whether s is a non-empty short task title within the
+// rune bound and free of control characters.
+func ValidWorkerTitle(s string) bool {
+	if s == "" || utf8.RuneCountInString(s) > MaxWorkerTitleRunes {
+		return false
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
+
 // Worker is the internal full Worker state. It is never serialized to clients;
 // only WorkerSummary is public. Fields such as Brief/Result/paths/evidence stay
 // inside Node task files for recovery and desktop inspection.
@@ -129,6 +147,7 @@ type Worker struct {
 	ProfileID       string       `json:"profileId"`
 	ProfileRevision int          `json:"profileRevision"`
 	Name            string       `json:"name"`
+	Title           string       `json:"title"`
 	ModelAlias      string       `json:"modelAlias"`
 	ModelName       string       `json:"modelName"`
 	Effort          string       `json:"effort"`
@@ -271,6 +290,7 @@ type WorkerSummaryToolLatency struct {
 type WorkerSummary struct {
 	ID              string                   `json:"id"`
 	Name            string                   `json:"name"`
+	Title           string                   `json:"title"`
 	ProjectID       string                   `json:"projectId"`
 	ProjectName     string                   `json:"projectName"`
 	ProfileID       string                   `json:"profileId"`
@@ -320,7 +340,7 @@ func (r WorkerRecord) Summary(now time.Time) WorkerSummary {
 		tier = tierFromProfileID(r.ProfileID)
 	}
 	s := WorkerSummary{
-		ID: r.ID, Name: r.Name,
+		ID: r.ID, Name: r.Name, Title: r.Title,
 		ProjectID: r.ProjectID, ProjectName: r.ProjectName,
 		ProfileID: r.ProfileID, ProfileName: r.ProfileName, ProfileRevision: r.ProfileRevision,
 		Tier: tier, Executor: r.Executor,

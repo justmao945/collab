@@ -136,6 +136,9 @@ func taskStateFromSnapshot(snap taskSnapshot, path string, seq int64) (*taskStat
 	if !validWorkerStatus(rec.Status) {
 		return nil, fmt.Errorf("invalid worker status %q", rec.Status)
 	}
+	if !model.ValidWorkerTitle(rec.Title) {
+		return nil, fmt.Errorf("invalid worker title %q", rec.Title)
+	}
 	model.NormalizeWorker(&rec.Worker)
 	st := &taskState{
 		rec: rec, context: copyContext(snap.Context),
@@ -205,7 +208,7 @@ func applyTaskOps(st *taskState, ops []taskOp) error {
 	for _, op := range ops {
 		switch op.Op {
 		case "worker.put":
-			if op.Worker == nil || op.Worker.ID != st.rec.ID || !validWorkerStatus(op.Worker.Status) {
+			if op.Worker == nil || op.Worker.ID != st.rec.ID || !validWorkerStatus(op.Worker.Status) || !model.ValidWorkerTitle(op.Worker.Title) {
 				return errors.New("invalid worker.put op")
 			}
 			rec := copyWorkerRecord(*op.Worker)

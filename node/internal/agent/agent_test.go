@@ -87,7 +87,7 @@ func newAgentEnv(t *testing.T, streamer provider.Streamer, brief string, limits 
 	rec := model.WorkerRecord{
 		Worker: model.Worker{
 			ID: "worker-1", ProjectID: "proj", ProfileID: "profile", ProfileRevision: 1,
-			Name: "Worker", ModelAlias: "ds", ModelName: "DeepSeek", Effort: "high",
+			Name: "Worker", Title: "Agent task", ModelAlias: "ds", ModelName: "DeepSeek", Effort: "high",
 			Brief: brief, Status: "queued", CreatedAt: now, UpdatedAt: now,
 			ChangedPaths: []string{}, TestEvidence: []string{},
 		},

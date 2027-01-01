@@ -129,7 +129,7 @@ func (e *ompAgentEnv) addOmpWorker(id, brief string) model.WorkerRecord {
 	rec := model.WorkerRecord{
 		Worker: model.Worker{
 			ID: id, ProjectID: "proj", ProfileID: def.ID, ProfileRevision: def.Revision,
-			Name: id, ModelAlias: def.ModelAlias, ModelName: def.ModelName, Effort: def.Effort,
+			Name: id, Title: "OMP runtime task", ModelAlias: def.ModelAlias, ModelName: def.ModelName, Effort: def.Effort,
 			Brief: brief, Status: "queued", CreatedAt: now, UpdatedAt: now,
 			ChangedPaths: []string{}, TestEvidence: []string{},
 		},

@@ -48,7 +48,7 @@ func TestServeBindFailureShutsDownRecoveredWorkerBeforeStoreClose(t *testing.T) 
 	rec := model.WorkerRecord{
 		Worker: model.Worker{
 			ID: "w-bind-failure", ProjectID: "demo", ProfileID: "good", ProfileRevision: 2,
-			Name: "bind failure worker", ModelAlias: "deepseek-v4.1-flash", ModelName: "DeepSeek V4.1 Flash",
+			Name: "bind failure worker", Title: "Bind failure task", ModelAlias: "deepseek-v4.1-flash", ModelName: "DeepSeek V4.1 Flash",
 			Effort: "high", Brief: "recovery must not outlive failed serve", Status: "queued",
 			CreatedAt: now, UpdatedAt: now, ChangedPaths: []string{}, TestEvidence: []string{},
 		},

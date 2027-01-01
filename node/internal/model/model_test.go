@@ -10,7 +10,7 @@ import (
 func TestUsageSnapshotAndSummaryMixedReportedRounds(t *testing.T) {
 	var state WorkerUsageState
 	rec := WorkerRecord{
-		Worker:     Worker{ID: "w-usage", Status: "idle", ContextWindow: 1000},
+		Worker:     Worker{ID: "w-usage", Title: "Usage task", Status: "idle", ContextWindow: 1000},
 		UsageState: state,
 	}
 	summary := rec.Summary(time.Now())

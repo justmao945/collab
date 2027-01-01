@@ -203,7 +203,7 @@ func TestSealedChannelEndToEndPairCreateListSteerAbort(t *testing.T) {
 
 	status, body = env.do(ctx, client, token, "POST", "/v1/workers", map[string]any{
 		"requestId": "channel-create-1", "projectId": "demo", "profileId": "good",
-		"brief": "Normal title\nWAIT_ABORT active",
+		"title": "Channel task", "brief": "Normal title\nWAIT_ABORT active",
 	})
 	if status != 201 {
 		t.Fatalf("create worker = %d %s", status, body)

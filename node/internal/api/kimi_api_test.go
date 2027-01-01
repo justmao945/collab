@@ -16,7 +16,7 @@ func TestKimiTierOverrideCreateAndPrecheck(t *testing.T) {
 	}
 	env := newAPIEnvWithAgents(t, nil, agents)
 	status, raw := env.do(http.MethodPost, "/v1/workers", map[string]any{
-		"requestId": "kimi-create-1", "projectId": "demo", "profileId": "good", "brief": "kimi brief",
+		"requestId": "kimi-create-1", "projectId": "demo", "profileId": "good", "title": "Kimi task", "brief": "kimi brief",
 	}, env.token)
 	if status != 201 {
 		t.Fatalf("kimi good create = %d %s", status, raw)
@@ -43,7 +43,7 @@ func TestKimiTierOverrideCreateAndPrecheck(t *testing.T) {
 	// A native tier pointed at a kimi-code model prechecks the configured provider key.
 	noKeys := newAPIEnvWithAgents(t, map[string]string{"opencode-go": "fake", "kimi-code": ""}, agents)
 	status, raw = noKeys.do(http.MethodPost, "/v1/workers", map[string]any{
-		"requestId": "kimi-create-2", "projectId": "demo", "profileId": "good", "brief": "kimi brief",
+		"requestId": "kimi-create-2", "projectId": "demo", "profileId": "good", "title": "Kimi task 2", "brief": "kimi brief",
 	}, noKeys.token)
 	if status != 409 || !strings.Contains(string(raw), "provider_not_configured") {
 		t.Fatalf("kimi good missing kimi key = %d %s", status, raw)

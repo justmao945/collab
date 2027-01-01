@@ -15,7 +15,7 @@ func terminalWorkerRecord(id, status, result, errMsg string) model.WorkerRecord 
 	return model.WorkerRecord{
 		Worker: model.Worker{
 			ID: id, ProjectID: "demo", ProfileID: "small", ProfileRevision: 2,
-			Name: id, ModelAlias: "deepseek-v4.1-flash", ModelName: "DeepSeek V4.1 Flash",
+			Name: id, Title: "Result task", ModelAlias: "deepseek-v4.1-flash", ModelName: "DeepSeek V4.1 Flash",
 			Effort: "low", Brief: "brief", Status: status, CreatedAt: now, UpdatedAt: now,
 			FinishedAt: now, Result: result, Error: errMsg,
 			ChangedPaths: []string{}, TestEvidence: []string{},
@@ -46,7 +46,7 @@ func TestWorkerResultDigest(t *testing.T) {
 		t.Fatalf("result status=%d body=%s", status, raw)
 	}
 	out := decodeBody[map[string]any](t, raw)
-	if out["workerId"] != "w-done" || out["status"] != "idle" || out["result"] != "all tests pass" {
+	if out["workerId"] != "w-done" || out["title"] != "Result task" || out["status"] != "idle" || out["result"] != "all tests pass" {
 		t.Fatalf("result body=%s", raw)
 	}
 	if out["error"] != "" {
@@ -157,7 +157,7 @@ func TestWorkerResultJSONKeysBounded(t *testing.T) {
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"requestId", "workerId", "status", "result", "changedPaths", "testEvidence", "error", "finishedAt"} {
+	for _, key := range []string{"requestId", "workerId", "title", "status", "result", "changedPaths", "testEvidence", "error", "finishedAt"} {
 		if _, ok := obj[key]; !ok {
 			t.Fatalf("missing key %q in %s", key, raw)
 		}

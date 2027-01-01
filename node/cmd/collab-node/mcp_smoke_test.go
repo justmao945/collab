@@ -111,7 +111,7 @@ func TestSingleBinaryMCPFakeStdioInitializeAndToolsList(t *testing.T) {
 		DeviceToken string `json:"deviceToken"`
 	}](t, pairRes.body)
 	createRes := channelRequest(t, ctx, lan, "POST", "/v1/workers", map[string]any{
-		"requestId": "mcp-worker-1", "projectId": "demo", "profileId": "good", "brief": "mcp fake check",
+		"requestId": "mcp-worker-1", "projectId": "demo", "profileId": "good", "title": "MCP check", "brief": "mcp fake check",
 	}, paired.DeviceToken)
 	if createRes.status != 201 {
 		t.Fatalf("create worker = %d %s", createRes.status, createRes.body)

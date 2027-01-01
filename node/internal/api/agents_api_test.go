@@ -22,7 +22,7 @@ func TestTierWorkerCreateFreezesResolvedTier(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.tier, func(t *testing.T) {
 			status, raw := env.do(http.MethodPost, "/v1/workers", map[string]any{
-				"requestId": "tier-" + tc.tier, "projectId": "demo", "profileId": tc.tier, "brief": "tier brief",
+				"requestId": "tier-" + tc.tier, "projectId": "demo", "profileId": tc.tier, "title": "Tier task", "brief": "tier brief",
 			}, env.token)
 			if status != 201 {
 				t.Fatalf("create %s = %d %s", tc.tier, status, raw)
@@ -57,14 +57,14 @@ func TestTierProviderPrecheckAndConfiguredFlags(t *testing.T) {
 	env := newAPIEnvWithKeys(t, onlyOpenCode)
 	for _, tier := range []string{"small", "good"} {
 		status, raw := env.do(http.MethodPost, "/v1/workers", map[string]any{
-			"requestId": "ok-" + tier, "projectId": "demo", "profileId": tier, "brief": "ok brief",
+			"requestId": "ok-" + tier, "projectId": "demo", "profileId": tier, "title": "OK task", "brief": "ok brief",
 		}, env.token)
 		if status != 201 {
 			t.Fatalf("create %s = %d %s", tier, status, raw)
 		}
 	}
 	status, raw := env.do(http.MethodPost, "/v1/workers", map[string]any{
-		"requestId": "missing-slow-key", "projectId": "demo", "profileId": "slow", "brief": "slow brief",
+		"requestId": "missing-slow-key", "projectId": "demo", "profileId": "slow", "title": "Slow task", "brief": "slow brief",
 	}, env.token)
 	if status != 409 || !strings.Contains(string(raw), "provider_not_configured") {
 		t.Fatalf("slow missing kimi key = %d %s", status, raw)

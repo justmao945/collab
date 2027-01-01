@@ -23,7 +23,7 @@ func launchRec(t *testing.T, profileID, modelID, effort, prompt string) model.Wo
 	return model.WorkerRecord{
 		Worker: model.Worker{
 			ID: "w-launch", ProjectID: "proj", ProfileID: profileID, ProfileRevision: config.AgentRevision,
-			ModelAlias: "omp", ModelName: "omp default", Effort: effort,
+			Title: "OMP launch task", ModelAlias: "omp", ModelName: "omp default", Effort: effort,
 			Brief: "brief", Status: "queued", ChangedPaths: []string{}, TestEvidence: []string{},
 		},
 		ProjectName: "project", ProjectRoot: root, ProfileName: "omp",
@@ -93,7 +93,7 @@ func TestLegacyQueuedOmpRecordStartsFreshWithoutRole(t *testing.T) {
 	rec := model.WorkerRecord{
 		Worker: model.Worker{
 			ID: "omp-legacy-queued", ProjectID: "proj", ProfileID: "omp", ProfileRevision: 1,
-			Name: "legacy omp", ModelAlias: "omp", ModelName: "omp default", Effort: "",
+			Name: "legacy omp", Title: "Legacy omp task", ModelAlias: "omp", ModelName: "omp default", Effort: "",
 			Brief: "normal brief", Status: "queued", CreatedAt: now, UpdatedAt: now,
 			ChangedPaths: []string{}, TestEvidence: []string{},
 		},

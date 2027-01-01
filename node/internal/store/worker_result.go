@@ -27,6 +27,7 @@ var ErrWorkerNotFinished = errors.New("worker not finished")
 type WorkerResultDigest struct {
 	RequestID         string
 	WorkerID          string
+	Title             string
 	Status            string
 	Result            string
 	ChangedPaths      []string
@@ -50,6 +51,7 @@ func (s *Store) WorkerResultDigest(id string) (WorkerResultDigest, error) {
 	}
 	out := WorkerResultDigest{
 		WorkerID:          rec.ID,
+		Title:             rec.Title,
 		Status:            rec.Status,
 		Result:            truncateDigestResult(rec.Result),
 		TestEvidenceCount: len(rec.TestEvidence),

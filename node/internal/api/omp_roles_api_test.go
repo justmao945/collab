@@ -293,7 +293,7 @@ func TestOmpWorkerCreateFreezesResolvedModel(t *testing.T) {
 		env := newAPIEnvWithOmp(t, nil, &config.OmpConfig{Path: writeDummyOmp(t)})
 		env.node.ompRoles = newOmpRoleCache(&fakeOmpRoleResolver{models: installedRoleModels()}, time.Minute, time.Second)
 		status, raw := env.do(http.MethodPost, "/v1/workers", map[string]any{
-			"requestId": "omp-resolved-create", "projectId": "demo", "profileId": "omp-small", "brief": "resolved brief",
+			"requestId": "omp-resolved-create", "projectId": "demo", "profileId": "omp-small", "title": "OMP resolved", "brief": "resolved brief",
 		}, env.token)
 		if status != 201 {
 			t.Fatalf("create status=%d body=%s", status, raw)
@@ -321,7 +321,7 @@ func TestOmpWorkerCreateFreezesResolvedModel(t *testing.T) {
 			"tier-explicit": {Provider: "tier-prov", ModelID: "tier-real", ModelName: "Tier Display", Effort: "low", ContextWindow: 128_000},
 		}}, time.Minute, time.Second)
 		status, raw := env.do(http.MethodPost, "/v1/workers", map[string]any{
-			"requestId": "omp-explicit-create", "projectId": "demo", "profileId": "omp-good", "brief": "explicit brief",
+			"requestId": "omp-explicit-create", "projectId": "demo", "profileId": "omp-good", "title": "OMP explicit", "brief": "explicit brief",
 		}, env.token)
 		if status != 201 {
 			t.Fatalf("create status=%d body=%s", status, raw)

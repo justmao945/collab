@@ -20,6 +20,9 @@ func (s *Store) prepareNewWorkerLocked(rec *model.WorkerRecord) error {
 	if !validWorkerStatus(rec.Status) {
 		return errors.New("invalid worker status")
 	}
+	if !model.ValidWorkerTitle(rec.Title) {
+		return errors.New("invalid worker title")
+	}
 	now := nowUTC()
 	if rec.CreatedAt == "" {
 		rec.CreatedAt = now
@@ -301,7 +304,7 @@ func (s *Store) GetWorkerContext(workerID string) (model.WorkerContext, error) {
 
 // ReplaceWorkerContext replaces messages at a model boundary with no ledger.
 func (s *Store) ReplaceWorkerContext(workerID string, messages []model.ContextMessage, lastPromptTokens int) error {
-	if err := ValidateWorkerContext(model.WorkerRecord{Worker: model.Worker{ID: workerID}}, model.WorkerContext{
+	if err := ValidateWorkerContext(model.WorkerRecord{Worker: model.Worker{ID: workerID, Title: "Context update"}}, model.WorkerContext{
 		Messages: messages, AwaitingModel: true,
 	}); err != nil {
 		return err

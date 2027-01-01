@@ -65,7 +65,7 @@ func addWorker(t *testing.T, env *agentEnv, id, status, brief string) model.Work
 	rec := model.WorkerRecord{
 		Worker: model.Worker{
 			ID: id, ProjectID: "proj", ProfileID: "profile", ProfileRevision: 1,
-			Name: id, ModelAlias: "ds", ModelName: "DeepSeek", Effort: "high",
+			Name: id, Title: "Recovery task", ModelAlias: "ds", ModelName: "DeepSeek", Effort: "high",
 			Brief: brief, Status: status, CreatedAt: now, UpdatedAt: now,
 			ChangedPaths: []string{}, TestEvidence: []string{},
 		},

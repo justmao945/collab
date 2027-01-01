@@ -82,7 +82,7 @@ func testWorkerRecord(id, status, brief string) model.WorkerRecord {
 	return model.WorkerRecord{
 		Worker: model.Worker{
 			ID: id, ProjectID: "proj", ProfileID: "good", ProfileRevision: 2,
-			Name: id, ModelAlias: "deepseek-v4.1-flash", ModelName: "DeepSeek V4.1 Flash",
+			Name: id, Title: "Store test task", ModelAlias: "deepseek-v4.1-flash", ModelName: "DeepSeek V4.1 Flash",
 			Effort: "high", Brief: brief, Status: status, CreatedAt: now, UpdatedAt: now,
 			ChangedPaths: []string{}, TestEvidence: []string{},
 		},

@@ -104,7 +104,7 @@ func TestAgentSkillsAndMCPRoundTrip(t *testing.T) {
 	rec := model.WorkerRecord{
 		Worker: model.Worker{
 			ID: "worker-mcp", ProjectID: "proj", ProfileID: "good", ProfileRevision: 2,
-			Name: "Worker", ModelAlias: "ds", ModelName: "DeepSeek", Effort: "high",
+			Name: "Worker", Title: "Skills MCP task", ModelAlias: "ds", ModelName: "DeepSeek", Effort: "high",
 			Brief: "run skills and mcp", Status: "queued", CreatedAt: now, UpdatedAt: now,
 			ChangedPaths: []string{}, TestEvidence: []string{},
 		},

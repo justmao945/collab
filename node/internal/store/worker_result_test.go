@@ -19,7 +19,7 @@ func TestWorkerResultDigestFromLegacyJSONLWithoutResult(t *testing.T) {
 		"timestamp": "2026-01-01T00:00:00Z",
 		"worker": map[string]any{
 			"id": "w-legacy", "projectId": "proj", "profileId": "good", "profileRevision": 2,
-			"name": "legacy", "modelAlias": "deepseek-v4.1-flash", "modelName": "DeepSeek V4.1 Flash",
+			"name": "legacy", "title": "Legacy task", "modelAlias": "deepseek-v4.1-flash", "modelName": "DeepSeek V4.1 Flash",
 			"effort": "high", "brief": "brief", "status": "idle",
 			"createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:01Z",
 			"finishedAt": "2026-01-01T00:00:02.5Z",
@@ -43,7 +43,7 @@ func TestWorkerResultDigestFromLegacyJSONLWithoutResult(t *testing.T) {
 	if err != nil {
 		t.Fatalf("digest: %v", err)
 	}
-	if digest.Status != "idle" || digest.Result != "" || digest.FinishedAt != "2026-01-01T00:00:02Z" {
+	if digest.Status != "idle" || digest.Title != "Legacy task" || digest.Result != "" || digest.FinishedAt != "2026-01-01T00:00:02Z" {
 		t.Fatalf("digest=%+v", digest)
 	}
 	if digest.ChangedPaths == nil || len(digest.ChangedPaths) != 0 {
@@ -51,6 +51,31 @@ func TestWorkerResultDigestFromLegacyJSONLWithoutResult(t *testing.T) {
 	}
 	if digest.TestEvidenceCount != 0 || digest.RequestID != "" {
 		t.Fatalf("digest=%+v", digest)
+	}
+}
+
+func TestTaskSnapshotMissingTitleFailsClosed(t *testing.T) {
+	env := newTestStoreEnv(t, nil)
+	if err := env.st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	payload := map[string]any{
+		"version":   1,
+		"timestamp": "2026-01-01T00:00:00Z",
+		"worker": map[string]any{
+			"id": "w-notitle", "status": "idle",
+		},
+	}
+	line, err := marshalTaskEnvelope("snapshot", 1, "2026-01-01T00:00:00Z", payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tasksDir := filepath.Join(env.dir, tasksDirName)
+	if err := os.WriteFile(filepath.Join(tasksDir, "w-notitle.jsonl"), line, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(env.dir); err == nil || !strings.Contains(err.Error(), "invalid worker title") {
+		t.Fatalf("missing title open err = %v", err)
 	}
 }
 

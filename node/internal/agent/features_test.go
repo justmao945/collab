@@ -59,7 +59,7 @@ func newCustomAgentEnv(t *testing.T, streamer provider.Streamer, brief, provider
 	rec := model.WorkerRecord{
 		Worker: model.Worker{
 			ID: "worker-1", ProjectID: "proj", ProfileID: "profile", ProfileRevision: 1,
-			Name: "Worker", ModelAlias: "m", ModelName: "Model", Effort: "high",
+			Name: "Worker", Title: "Feature task", ModelAlias: "m", ModelName: "Model", Effort: "high",
 			Brief: brief, Status: "queued", CreatedAt: now, UpdatedAt: now,
 			ChangedPaths: []string{}, TestEvidence: []string{},
 		},
