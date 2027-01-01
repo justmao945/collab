@@ -1,72 +1,48 @@
 package app.collab.ui
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.collab.R
-import app.collab.data.ScheduleStore
 import app.collab.schedule.ScheduleEntry
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
+import app.collab.schedule.groupSchedules
 
 @Composable
-internal fun SchedulesSection(
-    schedules: List<ScheduleEntry>,
-) {
+internal fun SchedulesSection(schedules: List<ScheduleEntry>) {
+    val groups = remember(schedules) { groupSchedules(schedules) }
+    val nowMillis = remember { System.currentTimeMillis() }
+    val isChinese = rememberIsChineseLocale()
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("schedules_section"),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth().testTag("schedules_section"),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.schedule_section_title),
-                style = MaterialTheme.typography.titleSmall,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = schedules.size.toString(),
-                style = MaterialTheme.typography.labelSmall,
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
         if (schedules.isEmpty()) {
             Text(
                 text = stringResource(R.string.schedules_empty_hint),
@@ -80,186 +56,25 @@ internal fun SchedulesSection(
                     .testTag("schedules_empty"),
             )
         } else {
-            for (schedule in schedules) {
-                ScheduleCard(schedule)
-            }
-        }
-    }
-}
-
-@Composable
-private fun ScheduleCard(schedule: ScheduleEntry) {
-    val displayName = scheduleDisplayName(schedule)
-    val cardAlpha = if (schedule.enabled) 1f else 0.5f
-    var promptExpanded by rememberSaveable(schedule.id) { mutableStateOf(false) }
-    var reportExpanded by rememberSaveable(schedule.id) { mutableStateOf(false) }
-    GlassCard(
-        spec = GlassSpec.card(isSystemInDarkTheme()),
-        shape = RoundedCornerShape(18.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .alpha(cardAlpha)
-            .testTag("schedule_row_${schedule.id}"),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                Text(
-                    text = displayName,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (schedule.builtin) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        modifier = Modifier.testTag("schedule_builtin_badge_${schedule.id}"),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.schedule_builtin_badge),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                    }
+                if (groups.upcoming.isNotEmpty()) {
+                    ScheduleCardSection(
+                        title = stringResource(R.string.schedule_card_section_upcoming),
+                        schedules = groups.upcoming,
+                        nowMillis = nowMillis,
+                        isChinese = isChinese,
+                    )
                 }
-            }
-            if (schedule.prompt.isNotBlank()) {
-                Text(
-                    text = schedule.prompt,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontSize = 12.sp,
-                    lineHeight = 18.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = if (promptExpanded) Int.MAX_VALUE else 3,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(role = Role.Button) { promptExpanded = !promptExpanded }
-                        .testTag("schedule_prompt_${schedule.id}"),
-                )
-                Text(
-                    text = stringResource(
-                        if (promptExpanded) {
-                            R.string.schedule_prompt_collapse
-                        } else {
-                            R.string.schedule_prompt_expand
-                        },
-                    ),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .clickable(role = Role.Button) { promptExpanded = !promptExpanded }
-                        .padding(vertical = 2.dp)
-                        .testTag("schedule_prompt_toggle_${schedule.id}"),
-                )
-            }
-            Text(
-                text = cadenceLabel(schedule),
-                style = MaterialTheme.typography.labelMedium,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            if (schedule.enabled) {
-                Text(
-                    text = nextRunLabel(schedule),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontSize = 11.5.sp,
-                    lineHeight = 16.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                Text(
-                    text = stringResource(R.string.schedule_paused),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontSize = 11.5.sp,
-                    lineHeight = 16.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            val lastStatus = schedule.lastStatus
-            val lastRunAt = schedule.lastRunAt
-            val lastReport = schedule.lastReport?.trim().orEmpty()
-            if (lastStatus != null || lastRunAt != null || lastReport.isNotEmpty()) {
-                Hairline(modifier = Modifier.padding(vertical = 2.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.schedule_last_run_title),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        if (lastStatus != null) {
-                            ScheduleStatusChip(
-                                status = lastStatus,
-                                modifier = Modifier.testTag("schedule_last_status_${schedule.id}"),
-                            )
-                        }
-                        if (lastRunAt != null) {
-                            Text(
-                                text = rememberFormattedTime(lastRunAt),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontSize = 10.5.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    if (lastReport.isNotEmpty()) {
-                        Text(
-                            text = lastReport,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontSize = 11.5.sp,
-                            lineHeight = 16.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = if (reportExpanded) Int.MAX_VALUE else 4,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(role = Role.Button) { reportExpanded = !reportExpanded }
-                                .testTag("schedule_last_report_${schedule.id}"),
-                        )
-                        Text(
-                            text = stringResource(
-                                if (reportExpanded) {
-                                    R.string.schedule_prompt_collapse
-                                } else {
-                                    R.string.schedule_prompt_expand
-                                },
-                            ),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .clickable(role = Role.Button) { reportExpanded = !reportExpanded }
-                                .padding(vertical = 2.dp)
-                                .testTag("schedule_last_report_toggle_${schedule.id}"),
-                        )
-                    }
+                if (groups.paused.isNotEmpty()) {
+                    ScheduleCardSection(
+                        title = stringResource(R.string.schedule_card_section_paused),
+                        schedules = groups.paused,
+                        nowMillis = nowMillis,
+                        isChinese = isChinese,
+                    )
                 }
             }
         }
@@ -267,74 +82,144 @@ private fun ScheduleCard(schedule: ScheduleEntry) {
 }
 
 @Composable
-private fun ScheduleStatusChip(status: String, modifier: Modifier = Modifier) {
-    val container = when (status) {
-        ScheduleEntry.STATUS_ERROR -> MaterialTheme.colorScheme.errorContainer
-        ScheduleEntry.STATUS_SUCCESS -> MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-        ScheduleEntry.STATUS_RUNNING -> MaterialTheme.colorScheme.secondaryContainer
-        else -> MaterialTheme.colorScheme.surfaceVariant
+private fun ScheduleCardSection(
+    title: String,
+    schedules: List<ScheduleEntry>,
+    nowMillis: Long,
+    isChinese: Boolean,
+) {
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        ScheduleSectionHeader(title = title, count = schedules.size)
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            for (schedule in schedules) {
+                ScheduleTaskCard(
+                    schedule = schedule,
+                    nowMillis = nowMillis,
+                    isChinese = isChinese,
+                )
+            }
+        }
     }
-    val content = when (status) {
-        ScheduleEntry.STATUS_ERROR -> MaterialTheme.colorScheme.onErrorContainer
-        ScheduleEntry.STATUS_SUCCESS -> MaterialTheme.colorScheme.primary
-        ScheduleEntry.STATUS_RUNNING -> MaterialTheme.colorScheme.onSecondaryContainer
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = container,
+}
+
+@Composable
+private fun ScheduleSectionHeader(title: String, count: Int, modifier: Modifier = Modifier) {
+    val palette = schedulePalette()
+    Row(
+        modifier = modifier.fillMaxWidth().padding(horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            text = statusLabel(status),
-            style = MaterialTheme.typography.labelSmall,
-            fontSize = 10.sp,
+            text = title,
+            fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
-            color = content,
-            modifier = modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            letterSpacing = 0.4.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        Box(
+            modifier = Modifier
+                .defaultMinSize(minWidth = 20.dp)
+                .height(20.dp)
+                .clip(RoundedCornerShape(50))
+                .background(palette.field),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = count.toString(),
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = palette.tertiary,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                modifier = Modifier.padding(horizontal = 5.dp),
+            )
+        }
     }
 }
 
 @Composable
-private fun scheduleDisplayName(schedule: ScheduleEntry): String =
-    if (schedule.builtin && schedule.id == ScheduleStore.BUILTIN_CONSOLIDATE_ID) {
-        stringResource(R.string.schedule_builtin_consolidate_name)
-    } else {
-        schedule.name
-    }
+internal fun rememberIsChineseLocale(): Boolean {
+    val configuration = LocalConfiguration.current
+    return configuration.locales[0].language.lowercase().startsWith("zh")
+}
 
-@Composable
-internal fun cadenceLabel(schedule: ScheduleEntry): String = when (schedule.kind) {
-    ScheduleEntry.KIND_DAILY -> stringResource(
-        R.string.schedule_kind_daily,
-        schedule.localTime.orEmpty(),
+private fun scheduleIcon(name: String, build: ImageVector.Builder.() -> Unit): ImageVector =
+    ImageVector.Builder(
+        name = name,
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply(build).build()
+
+private fun ImageVector.Builder.strokePath(
+    build: androidx.compose.ui.graphics.vector.PathBuilder.() -> Unit,
+) {
+    path(
+        stroke = SolidColor(Color.Black),
+        strokeLineWidth = 1.9f,
+        strokeLineCap = StrokeCap.Round,
+        strokeLineJoin = StrokeJoin.Round,
+        pathBuilder = build,
     )
-    else -> stringResource(R.string.schedule_kind_interval, schedule.everyMinutes ?: 0)
 }
 
-@Composable
-private fun nextRunLabel(schedule: ScheduleEntry): String {
-    val next = schedule.nextRunAt
-    if (next == null) return stringResource(R.string.schedule_not_scheduled)
-    val formatted = rememberFormattedTime(next)
-    return stringResource(R.string.schedule_next_run, formatted)
+private fun androidx.compose.ui.graphics.vector.PathBuilder.circlePath(cx: Float, cy: Float, r: Float) {
+    val k = r * 0.5523f
+    moveTo(cx, cy - r)
+    curveTo(cx + k, cy - r, cx + r, cy - k, cx + r, cy)
+    curveTo(cx + r, cy + k, cx + k, cy + r, cx, cy + r)
+    curveTo(cx - k, cy + r, cx - r, cy + k, cx - r, cy)
+    curveTo(cx - r, cy - k, cx - k, cy - r, cx, cy - r)
+    close()
 }
 
-@Composable
-private fun rememberFormattedTime(epochMillis: Long): String {
-    return remember(epochMillis) {
-        DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
-            .format(Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()))
+internal val ScheduleClockIcon: ImageVector by lazy {
+    scheduleIcon("ScheduleClock") {
+        strokePath {
+            circlePath(12f, 12f, 10f)
+            moveTo(12f, 6f)
+            verticalLineTo(12f)
+            lineTo(16f, 14f)
+        }
     }
 }
 
-@Composable
-private fun statusLabel(status: String): String = stringResource(
-    when (status) {
-        ScheduleEntry.STATUS_RUNNING -> R.string.schedule_status_running
-        ScheduleEntry.STATUS_SUCCESS -> R.string.schedule_status_success
-        ScheduleEntry.STATUS_ERROR -> R.string.schedule_status_error
-        ScheduleEntry.STATUS_STOPPED -> R.string.schedule_status_stopped
-        else -> R.string.schedule_status_running
-    },
-)
+internal val ScheduleCheckCircleIcon: ImageVector by lazy {
+    scheduleIcon("ScheduleCheckCircle") {
+        strokePath {
+            circlePath(12f, 12f, 10f)
+            moveTo(16f, 9f)
+            lineTo(10.5f, 14.5f)
+            lineTo(8f, 12f)
+        }
+    }
+}
+
+internal val ScheduleChevronDownIcon: ImageVector by lazy {
+    scheduleIcon("ScheduleChevronDown") {
+        strokePath {
+            moveTo(6f, 9f)
+            lineTo(12f, 15f)
+            lineTo(18f, 9f)
+        }
+    }
+}
+
+internal val ScheduleSparklesIcon: ImageVector by lazy {
+    scheduleIcon("ScheduleSparkles") {
+        strokePath {
+            moveTo(11f, 2f)
+            quadTo(11.8f, 10.2f, 20f, 11f)
+            quadTo(11.8f, 11.8f, 11f, 20f)
+            quadTo(10.2f, 11.8f, 2f, 11f)
+            quadTo(10.2f, 10.2f, 11f, 2f)
+            close()
+            moveTo(19.5f, 2f)
+            lineTo(19.5f, 6f)
+            moveTo(17.5f, 4f)
+            lineTo(21.5f, 4f)
+            circlePath(4f, 20f, 1.5f)
+        }
+    }
+}

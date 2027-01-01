@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="schedule_card_section_upcoming">Upcoming</string>
+    <string name="schedule_card_section_paused">Paused</string>
+    <string name="schedule_card_next_run">Next run</string>
+    <string name="schedule_card_last_run">Last run</string>
+    <string name="schedule_card_never_run">Never run</string>
+    <string name="schedule_card_latest_result">Latest result</string>
+    <string name="schedule_card_latest_error">Latest error</string>
+    <string name="schedule_card_waiting_first_run">Waiting for its first run</string>
+    <string name="schedule_card_no_runs_yet">No runs yet</string>
+</resources>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="schedule_card_section_upcoming">即将运行</string>
+    <string name="schedule_card_section_paused">已暂停</string>
+    <string name="schedule_card_next_run">下次运行</string>
+    <string name="schedule_card_last_run">上次运行</string>
+    <string name="schedule_card_never_run">还没有运行</string>
+    <string name="schedule_card_latest_result">最近结果</string>
+    <string name="schedule_card_latest_error">最近错误</string>
+    <string name="schedule_card_waiting_first_run">等待首次运行</string>
+    <string name="schedule_card_no_runs_yet">还没有运行记录</string>
+</resources>

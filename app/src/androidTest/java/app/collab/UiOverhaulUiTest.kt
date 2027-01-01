@@ -3,6 +3,7 @@ package app.collab
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -10,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -20,6 +22,9 @@ import app.collab.model.WorkerCounts
 import app.collab.model.WorkerSummary
 import app.collab.model.WorkerUsage
 import app.collab.schedule.ScheduleEntry
+import app.collab.schedule.ScheduleStatusKind
+import app.collab.schedule.cadenceShortLabel
+import app.collab.schedule.scheduleStatusLabel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertTrue
@@ -115,7 +120,7 @@ class UiOverhaulUiTest {
         composeRule.onNodeWithTag("tasks_mode_schedules").performClick()
         waitForTag("schedules_section")
         composeRule.onNodeWithTag("tasks_mode_schedules").assertIsSelected()
-        composeRule.onNodeWithText(context.getString(R.string.schedule_section_title))
+        composeRule.onNodeWithText(context.getString(R.string.schedule_card_section_upcoming))
             .assertIsDisplayed()
         composeRule.onNodeWithText("Daily audit").assertIsDisplayed()
         assertTrue(
@@ -133,12 +138,14 @@ class UiOverhaulUiTest {
     @Test
     fun scheduleCardShowsPromptAndHasNoReadOnlyControls() {
         assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), FakeUiKimiGateway()) })
+        val longPrompt = "Check workers and report status. Look for stalled turns, failed " +
+            "retries, and anything that needs attention before the next run."
         val ids = runBlocking {
             val store = app.container.stores!!.schedules
             val custom = store.add(
                 ScheduleEntry(
                     name = "Hourly check",
-                    prompt = "Check workers and report status.",
+                    prompt = longPrompt,
                     kind = ScheduleEntry.KIND_INTERVAL,
                     everyMinutes = 60,
                 ),
@@ -153,17 +160,25 @@ class UiOverhaulUiTest {
         composeRule.onNodeWithTag("tasks_mode_schedules").performClick()
         waitForTag("schedules_section")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val isChinese = context.resources.configuration.locales[0].language.lowercase().startsWith("zh")
+        composeRule.onNodeWithTag("schedule_row_${ids.first}").performScrollTo()
         composeRule.onNodeWithText("Hourly check").assertIsDisplayed()
         composeRule.onNodeWithTag("schedule_prompt_${ids.first}").assertIsDisplayed()
-        composeRule.onNodeWithText("Check workers and report status.").assertIsDisplayed()
+        composeRule.onNodeWithText(longPrompt).assertIsDisplayed()
         composeRule.onNodeWithTag("schedule_prompt_toggle_${ids.first}")
             .assertTextEquals(context.getString(R.string.schedule_prompt_expand))
             .performClick()
         composeRule.onNodeWithTag("schedule_prompt_toggle_${ids.first}")
             .assertTextEquals(context.getString(R.string.schedule_prompt_collapse))
-        composeRule.onNodeWithText(context.getString(R.string.schedule_paused)).assertIsDisplayed()
-        composeRule.onNodeWithText(context.getString(R.string.schedule_kind_interval, 60))
+        composeRule.onNodeWithTag("schedule_last_status_${ids.first}")
+            .assertTextEquals(scheduleStatusLabel(ScheduleStatusKind.PAUSED, isChinese))
             .assertIsDisplayed()
+        composeRule.onNodeWithText(
+            cadenceShortLabel(
+                ScheduleEntry(kind = ScheduleEntry.KIND_INTERVAL, everyMinutes = 60),
+                isChinese,
+            ),
+        ).assertIsDisplayed()
 
         val forbidden = listOf(
             "schedule_switch_${ids.first}",
@@ -182,11 +197,17 @@ class UiOverhaulUiTest {
 
     @Test
     fun scheduleCardShowsLastRunReportAndExpands() {
-        val report = "Last run found three stale branches.\n" +
-            "Branch audit finished.\n" +
-            "Line four of the report.\n" +
-            "Line five of the report.\n" +
-            "Line six of the report."
+        val report = buildString {
+            appendLine("Last run found three stale branches that still point at merged work.")
+            repeat(6) { index ->
+                appendLine(
+                    "Detail line ${index + 1}: branch audit finished with no conflicts " +
+                        "and the workspace stayed clean throughout the check.",
+                )
+            }
+            append("Final line of the report.")
+        }.trim()
+        assertTrue("report fixture must exceed the 260-char clamp", report.length > 260)
         assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), FakeUiKimiGateway()) })
         val id = runBlocking {
             app.container.stores!!.schedules.add(
@@ -207,10 +228,13 @@ class UiOverhaulUiTest {
         composeRule.onNodeWithTag("tasks_mode_schedules").performClick()
         waitForTag("schedules_section")
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        composeRule.onNodeWithText(context.getString(R.string.schedule_last_run_title))
+        val isChinese = context.resources.configuration.locales[0].language.lowercase().startsWith("zh")
+        composeRule.onNodeWithTag("schedule_row_$id").performScrollTo()
+        composeRule.onNodeWithTag("schedule_row_$id").assertIsDisplayed()
+        composeRule.onNodeWithText(context.getString(R.string.schedule_card_latest_error))
             .assertIsDisplayed()
         composeRule.onNodeWithTag("schedule_last_status_$id")
-            .assertTextEquals(context.getString(R.string.schedule_status_error))
+            .assertTextEquals(scheduleStatusLabel(ScheduleStatusKind.ATTENTION, isChinese))
             .assertIsDisplayed()
         composeRule.onNodeWithTag("schedule_last_report_$id").assertIsDisplayed()
         composeRule.onNodeWithText(report).assertIsDisplayed()

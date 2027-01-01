@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.os.SystemClock
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -86,12 +87,19 @@ class ScheduleBuiltinUiTest {
         composeRule.onNodeWithTag("tasks_mode_schedules").performClick()
         waitForTag("schedules_section")
         composeRule.onNodeWithTag("tasks_mode_schedules").assertIsSelected()
+        composeRule.onNodeWithText("即将运行").assertIsDisplayed()
         composeRule.onNodeWithTag("tasks_list")
             .performScrollToNode(hasTestTag("schedule_row_$builtinId"))
         composeRule.onNodeWithTag("schedule_row_$builtinId").assertIsDisplayed()
         composeRule.onNodeWithTag("schedule_builtin_badge_$builtinId").assertIsDisplayed()
         composeRule.onNodeWithText("整理记忆").assertIsDisplayed()
-        composeRule.onNodeWithText("每天 03:30").assertIsDisplayed()
+        composeRule.onNodeWithText("内置 · 每天").assertIsDisplayed()
+        composeRule.onNodeWithText("下次运行").assertIsDisplayed()
+        composeRule.onNodeWithTag("schedule_last_status_$builtinId")
+            .assertTextEquals("已排期")
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("schedule_idle_$builtinId").assertIsDisplayed()
+        composeRule.onNodeWithText("等待首次运行").assertIsDisplayed()
         composeRule.onNodeWithTag("schedule_prompt_$builtinId").assertIsDisplayed()
         composeRule.onNodeWithTag("schedule_prompt_toggle_$builtinId").assertIsDisplayed()
         assertTrue(
