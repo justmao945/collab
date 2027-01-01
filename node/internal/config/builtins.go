@@ -20,19 +20,20 @@ type ModelDef struct {
 // /v1/agents/{id} exposes only this public built-in instruction plus fixed
 // tool metadata.
 type AgentDef struct {
-	ID          string
-	Name        string
-	Tier        string
-	Executor    string
-	Provider    string
-	ModelAlias  string
-	ModelName   string
-	ModelID     string
-	Effort      string
-	Role        string
-	Revision    int
-	IntendedUse string
-	Prompt      string
+	ID                      string
+	Name                    string
+	Tier                    string
+	Executor                string
+	Provider                string
+	ModelAlias              string
+	ModelName               string
+	ModelID                 string
+	Effort                  string
+	Role                    string
+	Revision                int
+	ContextThresholdPercent int
+	IntendedUse             string
+	Prompt                  string
 	// ContextWindow is populated for omp agents from non-billable omp role
 	// resolution; built-in detail reads the native catalog instead.
 	ContextWindow int

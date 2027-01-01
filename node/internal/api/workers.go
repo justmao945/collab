@@ -255,11 +255,13 @@ func (s *Node) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 	providerID, modelID := profileDef.Provider, profileDef.ModelID
 	executor := ""
 	contextWindow := 0
+	contextThresholdPercent := 0
 	if isOmp {
 		executor = "omp"
 		providerID = "omp"
 	} else {
 		contextWindow = spec.ContextWindow
+		contextThresholdPercent = profileDef.ContextThresholdPercent
 	}
 	rec := model.WorkerRecord{
 		Worker: model.Worker{
@@ -281,16 +283,17 @@ func (s *Node) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
 			ChangedPaths:    []string{},
 			TestEvidence:    []string{},
 		},
-		ProjectName:      project.Name(),
-		ProjectRoot:      project.Root,
-		ProfileName:      profileDef.Name,
-		ProfilePrompt:    profileDef.Prompt,
-		SessionID:        idgen.UUID(),
-		Tier:             profileDef.Tier,
-		Executor:         executor,
-		Provider:         providerID,
-		ModelID:          modelID,
-		OmpResolvedModel: profileDef.ModelResolved,
+		ProjectName:             project.Name(),
+		ProjectRoot:             project.Root,
+		ProfileName:             profileDef.Name,
+		ProfilePrompt:           profileDef.Prompt,
+		SessionID:               idgen.UUID(),
+		Tier:                    profileDef.Tier,
+		Executor:                executor,
+		Provider:                providerID,
+		ModelID:                 modelID,
+		ContextThresholdPercent: contextThresholdPercent,
+		OmpResolvedModel:        profileDef.ModelResolved,
 	}
 	response, err := json.Marshal(rec.Summary(time.Now().UTC()))
 	if err != nil {

@@ -141,8 +141,8 @@ func TestHealthPairCatalogsNodeAndRemovedRoutes(t *testing.T) {
 		t.Fatalf("agent detail status=%d body=%s", status, raw)
 	}
 	detail := decodeBody[map[string]any](t, raw)
-	if config.ContextCompactionPercent != 50 {
-		t.Fatalf("ContextCompactionPercent = %d, want 50", config.ContextCompactionPercent)
+	if config.DefaultContextCompactionPercent != 50 {
+		t.Fatalf("DefaultContextCompactionPercent = %d, want 50", config.DefaultContextCompactionPercent)
 	}
 	detailKeys := map[string]bool{}
 	for k := range listKeys {
@@ -166,7 +166,7 @@ func TestHealthPairCatalogsNodeAndRemovedRoutes(t *testing.T) {
 		detail["effort"] != "low" || detail["role"] != "" || detail["revision"] != float64(2) ||
 		detail["configured"] != true ||
 		detail["contextWindow"] != float64(1000000) ||
-		detail["contextThresholdPercent"] != float64(config.ContextCompactionPercent) ||
+		detail["contextThresholdPercent"] != float64(config.DefaultContextCompactionPercent) ||
 		detail["prompt"] != smallDef.Prompt {
 		t.Fatalf("small agent detail = %v", detail)
 	}
@@ -196,7 +196,7 @@ func TestHealthPairCatalogsNodeAndRemovedRoutes(t *testing.T) {
 		slowDetail["modelId"] != "k3.1-pro" || slowDetail["effort"] != "max" ||
 		slowDetail["revision"] != float64(2) || slowDetail["prompt"] != slowDef.Prompt ||
 		slowDetail["contextWindow"] != float64(1048576) ||
-		slowDetail["contextThresholdPercent"] != float64(config.ContextCompactionPercent) {
+		slowDetail["contextThresholdPercent"] != float64(config.DefaultContextCompactionPercent) {
 		t.Fatalf("slow detail = %v", slowDetail)
 	}
 	slowTools, ok := slowDetail["tools"].([]any)

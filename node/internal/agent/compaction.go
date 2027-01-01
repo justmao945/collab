@@ -21,13 +21,16 @@ func dialogueDigest(messages []provider.Message) string {
 	for _, m := range messages {
 		switch m.Role {
 		case "user":
-			if strings.HasPrefix(strings.TrimSpace(m.Content), compactionNote) {
-				if d := strings.TrimSpace(priorDigest(m.Content)); d != "" {
-					blocks = append(blocks, d)
+			content := strings.TrimSpace(m.Content)
+			if strings.HasPrefix(content, compactionNote) {
+				if d := strings.TrimSpace(priorDigest(content)); d != "" {
+					if d = stripPersistentState(d); d != "" {
+						blocks = append(blocks, d)
+					}
 				}
 				continue
 			}
-			if strings.TrimSpace(m.Content) != "" {
+			if content != "" {
 				blocks = append(blocks, "[user]\n"+m.Content)
 			}
 		case "assistant":
@@ -40,10 +43,9 @@ func dialogueDigest(messages []provider.Message) string {
 	return elideDigest(digest, maxDigestChars)
 }
 
-// structuredDigest preserves changed paths, todo state, key decisions, the
-// last N tool results' first 2 KiB, and the carried-forward conversation.
-func (c *modelContext) structuredDigest(earlier []provider.Message) string {
-	var b strings.Builder
+// writePersistentStateDigest writes the exact code-owned changed paths and
+// todo state blocks shared by local and LLM-assisted compaction.
+func (c *modelContext) writePersistentStateDigest(b *strings.Builder) {
 	b.WriteString("[changed paths]\n")
 	if len(c.ChangedPaths) == 0 {
 		b.WriteString("(none)\n")
@@ -75,6 +77,19 @@ func (c *modelContext) structuredDigest(earlier []provider.Message) string {
 		}
 		b.WriteString(truncateUTF8String(t.String(), digestTodosMax))
 	}
+}
+
+func (c *modelContext) persistentStateDigest() string {
+	var b strings.Builder
+	c.writePersistentStateDigest(&b)
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// structuredDigest preserves changed paths, todo state, key decisions, the
+// last N tool results' first 2 KiB, and the carried-forward conversation.
+func (c *modelContext) structuredDigest(earlier []provider.Message) string {
+	var b strings.Builder
+	c.writePersistentStateDigest(&b)
 
 	b.WriteString("\n[key decisions]\n")
 	decisions := extractDecisions(earlier)

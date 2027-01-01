@@ -116,7 +116,7 @@ func (s *Node) handleGetAgent(w http.ResponseWriter, r *http.Request, id string)
 			})
 		}
 		contextWindow = spec.ContextWindow
-		threshold = config.ContextCompactionPercent
+		threshold = agent.ContextThresholdPercent
 	}
 	writeJSON(w, 200, agentDetail{
 		ID: agent.ID, Name: agent.Name, Description: agent.IntendedUse, Tier: agent.Tier,

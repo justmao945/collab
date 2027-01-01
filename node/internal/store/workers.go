@@ -335,6 +335,12 @@ func (s *Store) ReplaceWorkerContext(workerID string, messages []model.ContextMe
 		{Op: "context.messages_replace", Messages: &msgs},
 		{Op: "context.header", Header: &contextHeader{AwaitingModel: true, LastPromptTokens: lastPromptTokens}},
 	}
+	if lastPromptTokens > 0 && st.rec.UsageState.Context != lastPromptTokens {
+		rec := copyWorkerRecord(st.rec)
+		rec.UsageState.Context = lastPromptTokens
+		rec.SyncUsage()
+		ops = append(ops, taskOp{Op: "worker.put", Worker: &rec})
+	}
 	return s.commitTaskOpsLocked(st, ops, false)
 }
 

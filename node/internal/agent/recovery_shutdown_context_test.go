@@ -146,6 +146,9 @@ func TestRecoveryPersistedCompactionAfterLengthResponse(t *testing.T) {
 	var mu sync.Mutex
 	var requests []provider.Request
 	streamer := streamFunc(func(ctx context.Context, req provider.Request, onOutput func()) (provider.Result, error) {
+		if len(req.Tools) == 0 {
+			return provider.Result{Message: provider.Message{Role: "assistant"}}, nil
+		}
 		n := atomic.AddInt32(&calls, 1)
 		mu.Lock()
 		requests = append(requests, req)

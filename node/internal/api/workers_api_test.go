@@ -84,9 +84,10 @@ func TestWorkerCreateValidationPrecheckSummaryAndPolling(t *testing.T) {
 
 	env := newAPIEnv(t)
 	for name, extra := range map[string]map[string]any{
-		"modelAlias": {"modelAlias": "deepseek-v4.1-flash"},
-		"effort":     {"effort": "max"},
-		"unknown":    {"unexpected": true},
+		"modelAlias":              {"modelAlias": "deepseek-v4.1-flash"},
+		"effort":                  {"effort": "max"},
+		"contextThresholdPercent": {"contextThresholdPercent": 30},
+		"unknown":                 {"unexpected": true},
 	} {
 		body := map[string]any{"requestId": "r-" + name, "projectId": "demo", "profileId": "good", "title": "Validation", "brief": "hello"}
 		for k, v := range extra {

@@ -20,8 +20,7 @@ type ProjectDetail struct {
 	ActiveWorkers int    `json:"activeWorkers"`
 }
 
-// WorkerUsageState is the node-only measured accumulator behind the public
-// summary usage metrics.
+// WorkerUsageState is the node-only measured accumulator behind public summary usage metrics.
 type WorkerUsageState struct {
 	Input          int     `json:"input"`
 	Output         int     `json:"output"`
@@ -37,8 +36,7 @@ type WorkerUsageState struct {
 	ToolLatencyMs  []int64 `json:"toolLatencyMs,omitempty"`
 }
 
-// MaxToolLatencySamples bounds retained per-Worker tool latency samples used
-// for the public p50/max stats.
+// MaxToolLatencySamples bounds retained per-Worker tool latency samples used for public p50/max stats.
 const MaxToolLatencySamples = 256
 
 // MaxWorkerToolStats bounds retained per-Worker tool call counts.
@@ -67,8 +65,7 @@ func RecordToolStat(stats []ToolStat, name string) []ToolStat {
 	return append(stats, ToolStat{Name: name, Count: 1})
 }
 
-// RecordToolLatency appends one measured tool latency sample, keeping the most
-// recent bounded window.
+// RecordToolLatency appends one measured tool latency sample, keeping the most recent bounded window.
 func (s *WorkerUsageState) RecordToolLatency(ms int64) {
 	if ms < 0 {
 		ms = 0
@@ -180,20 +177,21 @@ type WorkerTodo struct {
 // terminal history remain meaningful after Workspace deletion.
 type WorkerRecord struct {
 	Worker
-	ProjectName      string           `json:"projectName,omitempty"`
-	ProjectRoot      string           `json:"projectRoot,omitempty"`
-	ProfileName      string           `json:"profileName,omitempty"`
-	ProfilePrompt    string           `json:"profilePrompt,omitempty"`
-	SessionID        string           `json:"sessionId,omitempty"`
-	Tier             string           `json:"tier,omitempty"`
-	Executor         string           `json:"executor,omitempty"`
-	Provider         string           `json:"provider,omitempty"`
-	ModelID          string           `json:"modelId,omitempty"`
-	OmpResolvedModel bool             `json:"ompResolvedModel,omitempty"`
-	UsageState       WorkerUsageState `json:"usageState"`
-	Skills           []SkillSnapshot  `json:"skills,omitempty"`
-	MCP              *MCPSnapshot     `json:"mcp,omitempty"`
-	ToolStats        []ToolStat       `json:"toolStats,omitempty"`
+	ProjectName             string           `json:"projectName,omitempty"`
+	ProjectRoot             string           `json:"projectRoot,omitempty"`
+	ProfileName             string           `json:"profileName,omitempty"`
+	ProfilePrompt           string           `json:"profilePrompt,omitempty"`
+	SessionID               string           `json:"sessionId,omitempty"`
+	Tier                    string           `json:"tier,omitempty"`
+	Executor                string           `json:"executor,omitempty"`
+	Provider                string           `json:"provider,omitempty"`
+	ModelID                 string           `json:"modelId,omitempty"`
+	ContextThresholdPercent int              `json:"contextThresholdPercent,omitempty"`
+	OmpResolvedModel        bool             `json:"ompResolvedModel,omitempty"`
+	UsageState              WorkerUsageState `json:"usageState"`
+	Skills                  []SkillSnapshot  `json:"skills,omitempty"`
+	MCP                     *MCPSnapshot     `json:"mcp,omitempty"`
+	ToolStats               []ToolStat       `json:"toolStats,omitempty"`
 }
 
 // SkillSnapshot is the internal frozen skill catalog entry persisted with a

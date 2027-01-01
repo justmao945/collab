@@ -120,9 +120,9 @@ func TestCompactionSkipsUncompressibleTinyContext(t *testing.T) {
 		t.Fatal("tiny context should not be compacted under threshold")
 	}
 }
-func TestMaybeCompactUsesFixedContextThresholdPercent(t *testing.T) {
-	if config.ContextCompactionPercent != 50 {
-		t.Fatalf("ContextCompactionPercent = %d, want 50", config.ContextCompactionPercent)
+func TestMaybeCompactUsesDefaultContextThresholdPercent(t *testing.T) {
+	if config.DefaultContextCompactionPercent != 50 {
+		t.Fatalf("DefaultContextCompactionPercent = %d, want 50", config.DefaultContextCompactionPercent)
 	}
 	earlier := strings.Repeat("E", 21_000)
 	recent := strings.Repeat("R", 21_000)
@@ -142,14 +142,14 @@ func TestMaybeCompactUsesFixedContextThresholdPercent(t *testing.T) {
 	// equality compacts, while trigger=estimate+1 does not.
 	atThreshold := newContext()
 	if !atThreshold.MaybeCompact(nil, provider.Spec{ContextWindow: 2 * estimate}) {
-		t.Fatal("expected compaction at the fixed 50% threshold")
+		t.Fatal("expected compaction at the default 50% threshold")
 	}
 	if len(atThreshold.Messages) != 3 || !strings.HasPrefix(atThreshold.Messages[1].Content, compactionNote) {
 		t.Fatalf("compacted context = %+v", atThreshold.Messages)
 	}
 	belowThreshold := newContext()
 	if belowThreshold.MaybeCompact(nil, provider.Spec{ContextWindow: 2 * (estimate + 1)}) {
-		t.Fatal("compaction ran below the fixed 50% threshold")
+		t.Fatal("compaction ran below the default 50% threshold")
 	}
 	if len(belowThreshold.Messages) != 4 {
 		t.Fatalf("context changed below threshold: %+v", belowThreshold.Messages)

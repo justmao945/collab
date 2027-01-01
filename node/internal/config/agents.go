@@ -6,11 +6,14 @@ import (
 )
 
 // BuiltinTierConfig is one optional native tier override. Empty values use the
-// tier's default model and effort.
+// tier's default model and effort. ContextThresholdPercent is a pointer so an
+// omitted value uses DefaultContextCompactionPercent while an explicit 0 is
+// rejected by validation.
 type BuiltinTierConfig struct {
-	Model  string   `json:"model,omitempty"`
-	Effort string   `json:"effort,omitempty"`
-	MCP    []string `json:"mcp,omitempty"`
+	Model                   string   `json:"model,omitempty"`
+	Effort                  string   `json:"effort,omitempty"`
+	MCP                     []string `json:"mcp,omitempty"`
+	ContextThresholdPercent *int     `json:"contextThresholdPercent,omitempty"`
 }
 
 // OmpTierConfig is one optional omp tier override. Empty values fall back to
@@ -85,6 +88,9 @@ func validateBuiltinTier(path string, tier *BuiltinTierConfig, spec tierSpec, mc
 	if !containsString(def.Efforts, effectiveEffort) {
 		return fmt.Errorf("%s.effort must be one of %s for model %q", path, strings.Join(def.Efforts, ", "), def.Alias)
 	}
+	if p := tier.ContextThresholdPercent; p != nil && (*p < 10 || *p > 95) {
+		return fmt.Errorf("%s.contextThresholdPercent must be between 10 and 95", path)
+	}
 	if err := ValidateMCPTierAllowlist(path+".mcp", tier.MCP, mcpDefined); err != nil {
 		return err
 	}
@@ -157,9 +163,9 @@ func CopyAgentsConfig(c *AgentsConfig) *AgentsConfig {
 	out := *c
 	if c.Builtin != nil {
 		b := *c.Builtin
-		b.Small.MCP = append([]string(nil), c.Builtin.Small.MCP...)
-		b.Good.MCP = append([]string(nil), c.Builtin.Good.MCP...)
-		b.Slow.MCP = append([]string(nil), c.Builtin.Slow.MCP...)
+		b.Small = copyBuiltinTierConfig(c.Builtin.Small)
+		b.Good = copyBuiltinTierConfig(c.Builtin.Good)
+		b.Slow = copyBuiltinTierConfig(c.Builtin.Slow)
 		out.Builtin = &b
 	}
 	if c.Omp != nil {
@@ -167,6 +173,33 @@ func CopyAgentsConfig(c *AgentsConfig) *AgentsConfig {
 		out.Omp = &o
 	}
 	return &out
+}
+
+func copyBuiltinTierConfig(tier BuiltinTierConfig) BuiltinTierConfig {
+	out := tier
+	out.MCP = append([]string(nil), tier.MCP...)
+	if tier.ContextThresholdPercent != nil {
+		v := *tier.ContextThresholdPercent
+		out.ContextThresholdPercent = &v
+	}
+	return out
+}
+
+func builtinContextThresholdPercent(tier BuiltinTierConfig) int {
+	if tier.ContextThresholdPercent == nil {
+		return DefaultContextCompactionPercent
+	}
+	return *tier.ContextThresholdPercent
+}
+
+// ContextThresholdPercentFor returns the configured compaction threshold for
+// one builtin tier, falling back to DefaultContextCompactionPercent.
+func ContextThresholdPercentFor(cfg *AgentsConfig, tier string) int {
+	switch tier {
+	case "small", "good", "slow":
+		return builtinContextThresholdPercent(builtinTierConfig(cfg, tier))
+	}
+	return DefaultContextCompactionPercent
 }
 
 func builtinTierConfig(c *AgentsConfig, tier string) BuiltinTierConfig {
@@ -216,7 +249,9 @@ func resolveBuiltinAgent(spec tierSpec, tier BuiltinTierConfig) AgentDef {
 	return AgentDef{
 		ID: spec.Tier, Name: spec.BuiltinName, Tier: spec.Tier, Executor: executorBuiltin,
 		Provider: model.Provider, ModelAlias: model.Alias, ModelName: model.Name, ModelID: model.ModelID,
-		Effort: effort, Role: "", Revision: AgentRevision, IntendedUse: spec.Description, Prompt: spec.Prompt,
+		Effort: effort, Role: "", Revision: AgentRevision,
+		ContextThresholdPercent: builtinContextThresholdPercent(tier),
+		IntendedUse:             spec.Description, Prompt: spec.Prompt,
 	}
 }
 

@@ -297,6 +297,9 @@ func TestLengthResponseCompactsWithoutExecutingTruncatedToolCall(t *testing.T) {
 	var mu sync.Mutex
 	var requests []provider.Request
 	streamer := streamFunc(func(ctx context.Context, req provider.Request, onOutput func()) (provider.Result, error) {
+		if len(req.Tools) == 0 {
+			return provider.Result{Message: provider.Message{Role: "assistant"}}, nil
+		}
 		mu.Lock()
 		requests = append(requests, req)
 		call := len(requests)
@@ -345,6 +348,9 @@ func TestLengthResponseCompactsWithoutExecutingTruncatedToolCall(t *testing.T) {
 func TestContextOverflowRetriesOnceThenFailsVisibly(t *testing.T) {
 	var calls int32
 	streamer := streamFunc(func(ctx context.Context, req provider.Request, onOutput func()) (provider.Result, error) {
+		if len(req.Tools) == 0 {
+			return provider.Result{Message: provider.Message{Role: "assistant"}}, nil
+		}
 		n := atomic.AddInt32(&calls, 1)
 		if n == 1 {
 			return toolResult("call-read", "read", map[string]any{"path": "large.txt"}, "tool_calls"), nil

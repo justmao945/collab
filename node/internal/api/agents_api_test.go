@@ -40,6 +40,7 @@ func TestTierWorkerCreateFreezesResolvedTier(t *testing.T) {
 			def, _ := config.FindAgent(defs, tc.tier)
 			if rec.Provider != tc.provider || rec.ModelID != tc.modelID || rec.Executor != "" ||
 				rec.Effort != tc.effort || rec.ContextWindow != tc.contextWindow ||
+				rec.ContextThresholdPercent != config.DefaultContextCompactionPercent ||
 				rec.ModelAlias != tc.modelAlias || rec.ModelName != tc.modelName ||
 				rec.ProfileName != tc.name || rec.ProfileRevision != 2 || rec.ProfilePrompt != def.Prompt {
 				t.Fatalf("record = %+v", rec)
@@ -142,4 +143,57 @@ func TestAgentCatalogReflectsAgentsConfig(t *testing.T) {
 			t.Fatalf("GET %s = %d %s", path, status, raw)
 		}
 	}
+}
+
+func TestAgentThresholdConfigAndFrozenWorker(t *testing.T) {
+	thirtyFive := 35
+	agents := &config.AgentsConfig{
+		Builtin: &config.BuiltinAgentsConfig{
+			Small: config.BuiltinTierConfig{ContextThresholdPercent: &thirtyFive},
+		},
+	}
+	env := newAPIEnvWithAgents(t, nil, agents)
+	status, raw := env.do(http.MethodGet, "/v1/agents/small", nil, env.token)
+	if status != 200 {
+		t.Fatalf("small detail status=%d body=%s", status, raw)
+	}
+	small := decodeBody[map[string]any](t, raw)
+	if small["contextThresholdPercent"] != float64(35) {
+		t.Fatalf("small threshold = %v, want 35", small["contextThresholdPercent"])
+	}
+	status, raw = env.do(http.MethodGet, "/v1/agents/good", nil, env.token)
+	if status != 200 {
+		t.Fatalf("good detail status=%d body=%s", status, raw)
+	}
+	good := decodeBody[map[string]any](t, raw)
+	if good["contextThresholdPercent"] != float64(config.DefaultContextCompactionPercent) {
+		t.Fatalf("good threshold = %v, want default 50", good["contextThresholdPercent"])
+	}
+	status, raw = env.do(http.MethodGet, "/v1/agents", nil, env.token)
+	if status != 200 || strings.Contains(string(raw), "contextThresholdPercent") {
+		t.Fatalf("agent list exposed threshold or failed: %d %s", status, raw)
+	}
+	status, raw = env.do(http.MethodGet, "/v1/agents/omp-good", nil, env.token)
+	if status != 200 || strings.Contains(string(raw), "contextThresholdPercent") {
+		t.Fatalf("omp detail exposed threshold or failed: %d %s", status, raw)
+	}
+
+	status, raw = env.do(http.MethodPost, "/v1/workers", map[string]any{
+		"requestId": "thr-small", "projectId": "demo", "profileId": "small", "title": "Threshold task", "brief": "brief",
+	}, env.token)
+	if status != 201 {
+		t.Fatalf("create small = %d %s", status, raw)
+	}
+	id := decodeBody[map[string]any](t, raw)["id"].(string)
+	if strings.Contains(string(raw), "contextThresholdPercent") {
+		t.Fatalf("created summary exposed threshold: %s", raw)
+	}
+	rec, err := env.st.GetWorker(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.ContextThresholdPercent != 35 {
+		t.Fatalf("frozen threshold = %d, want 35", rec.ContextThresholdPercent)
+	}
+	env.waitWorker(id, "idle")
 }

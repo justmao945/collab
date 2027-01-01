@@ -54,6 +54,12 @@ type modelContext struct {
 	// structured digest preserves them.
 	ChangedPaths []string
 	Todos        []model.WorkerTodo
+
+	// contextThresholdPercent is the frozen per-Worker compaction trigger.
+	// summarizer/tools are injected from the Worker setup.
+	contextThresholdPercent int
+	summarizer              SummarizeFunc
+	tools                   []provider.Tool
 }
 
 func newModelContext(profilePrompt, brief, projectInstructions string) *modelContext {
@@ -236,8 +242,9 @@ func findCompactionCut(messages []provider.Message) int {
 	return cut
 }
 
-// Compact replaces an earlier slice of context with a deterministic structured
-// local digest. It returns true only when it actually archived something.
+// Compact replaces an earlier slice of context with an LLM-assisted summary
+// (falling back to the deterministic local digest). It returns true only when
+// it actually archived something.
 func (c *modelContext) Compact(force bool) bool {
 	if len(c.Messages) <= 2 {
 		return false
@@ -257,7 +264,7 @@ func (c *modelContext) Compact(force bool) bool {
 	if !force && contextChars(earlier) < minCompactionChars {
 		return false
 	}
-	digest := c.structuredDigest(earlier)
+	digest := c.compactDigest(earlier)
 	note := provider.Message{Role: "user", Content: compactionMessage(digest)}
 	next := make([]provider.Message, 0, len(messages)-len(earlier))
 	next = append(next, messages[0], note)
@@ -265,17 +272,23 @@ func (c *modelContext) Compact(force bool) bool {
 	c.Messages = next
 	c.LastPromptTokens = 0
 	c.lastPromptChars = 0
+	c.LastPromptTokens = c.EstimateTokens(c.tools)
 	return true
 }
 
 func (c *modelContext) MaybeCompact(tools []provider.Tool, spec provider.Spec) bool {
-	trigger := spec.ContextWindow * config.ContextCompactionPercent / 100
+	percent := c.contextThresholdPercent
+	if percent <= 0 {
+		percent = config.DefaultContextCompactionPercent
+	}
+	trigger := spec.ContextWindow * percent / 100
 	if trigger <= 0 {
 		return false
 	}
 	if c.EstimateTokens(tools) < trigger {
 		return false
 	}
+	c.tools = tools
 	return c.Compact(false)
 }
 

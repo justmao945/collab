@@ -21,11 +21,13 @@ const (
 )
 
 type workerSetup struct {
-	root     string
-	spec     provider.Spec
-	registry *tools.Registry
-	toolDefs []provider.Tool
-	mcpTools map[string]mcpBinding
+	root                    string
+	spec                    provider.Spec
+	registry                *tools.Registry
+	toolDefs                []provider.Tool
+	mcpTools                map[string]mcpBinding
+	contextThresholdPercent int
+	summarizer              SummarizeFunc
 }
 
 func (s *workerSetup) Close() {
@@ -161,6 +163,7 @@ func (a *workerRuntime) runFresh() error {
 		return interrupted(model.WorkerContextInconsistentError)
 	}
 	mc := modelContextFromWorkerContext(wc)
+	setup.configureContext(mc)
 	return a.drive(setup, mc, wc)
 }
 
@@ -194,6 +197,7 @@ func (a *workerRuntime) runResume() error {
 		return err
 	}
 	mc := modelContextFromWorkerContext(wc)
+	setup.configureContext(mc)
 	return a.drive(setup, mc, wc)
 }
 
@@ -222,6 +226,25 @@ func (a *workerRuntime) setupRuntime() (*workerSetup, error) {
 	}
 	a.mu.Unlock()
 	settings := a.sup.settings()
+	agentsCfg := settings.Agents
+	if agentsCfg == nil {
+		agentsCfg = a.sup.st.Config().Agents
+	}
+	threshold := a.rec.ContextThresholdPercent
+	if threshold <= 0 {
+		tier := strings.TrimSpace(a.rec.Tier)
+		if tier == "" {
+			tier = strings.TrimPrefix(strings.TrimSpace(a.rec.ProfileID), "omp-")
+		}
+		threshold = config.ContextThresholdPercentFor(agentsCfg, tier)
+	}
+	if threshold <= 0 {
+		threshold = config.DefaultContextCompactionPercent
+	}
+	sessionID := strings.TrimSpace(a.rec.SessionID)
+	if sessionID == "" {
+		sessionID = a.rec.ID
+	}
 	webCfg := settings.Web
 	if webCfg == nil {
 		webCfg = a.sup.st.Config().Web
@@ -251,10 +274,12 @@ func (a *workerRuntime) setupRuntime() (*workerSetup, error) {
 		a.sup.testRegistryHook(registry)
 	}
 	return &workerSetup{
-		root:     root,
-		spec:     spec,
-		registry: registry,
-		toolDefs: registry.Definitions(),
+		root:                    root,
+		spec:                    spec,
+		registry:                registry,
+		toolDefs:                registry.Definitions(),
+		contextThresholdPercent: threshold,
+		summarizer:              newProviderSummarizer(a.sup.streamer, spec, sessionID+"-summarize"),
 	}, nil
 }
 
