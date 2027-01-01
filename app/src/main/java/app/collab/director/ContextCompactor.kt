@@ -1,6 +1,9 @@
 package app.collab.director
 
 import app.collab.model.ModelMessage
+import app.collab.net.NodeJson
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 data class CompactionResult(
     val messages: List<ModelMessage>,
@@ -9,6 +12,8 @@ data class CompactionResult(
     val digestedGroups: Int,
     val keptMessages: Int,
     val changed: Boolean,
+    /** Pre-compaction messages in the compacted old window; empty when nothing changed. */
+    val compactedMessages: List<ModelMessage> = emptyList(),
 )
 
 /**
@@ -27,27 +32,20 @@ object ContextCompactor {
      * allowlist: some of these tools still mutate local caches, cards, or active tracking.
      */
     val READ_ONLY_TOOL_NAMES: Set<String> = setOf(
-        "web_search",
-        "fetch",
-        "project_list",
-        "project_read",
-        "agent_list",
-        "task_status",
-        "task_wait",
-        "task_list",
-        "project_grep",
-        "project_glob",
+        "web",
+        "project",
+        "agent",
+        "task",
+        "memory",
+        "schedule",
+        "todo",
     )
 
     /**
      * Read-only results the model depends on for current worker state: the most recent result of
      * each of these tools is never replaced by a placeholder during shaking.
      */
-    val KEEP_LATEST_TOOL_NAMES: Set<String> = setOf(
-        "task_status",
-        "task_wait",
-        "task_list",
-    )
+    val KEEP_LATEST_TOOL_NAMES: Set<String> = setOf("task")
 
     const val SHAKEN_TOOL_RESULT =
         """{"shaken":true,"note":"Old read-only tool result omitted during context compaction."}"""
@@ -119,12 +117,15 @@ object ContextCompactor {
         val oldGroups = groups.subList(0, suffixStart)
         val keptGroups = groups.subList(suffixStart, groups.size)
         val keptMessages = keptGroups.flatMap { it.messages }
+        val compactedMessages = oldGroups.flatMap { it.messages }
 
-        val toolNameByCallId = HashMap<String, String>()
+        val toolKeyByCallId = HashMap<String, String>()
         for (group in groups) {
             for (message in group.messages) {
                 if (message.role == "assistant") {
-                    for (call in message.toolCalls) toolNameByCallId[call.id] = call.name
+                    for (call in message.toolCalls) {
+                        toolKeyByCallId[call.id] = callKey(call.name, call.arguments)
+                    }
                 }
             }
         }
@@ -133,9 +134,11 @@ object ContextCompactor {
         for (group in groups) {
             for (message in group.messages) {
                 if (message.role == "tool") {
-                    val toolName = message.name?.takeIf { it.isNotBlank() }
-                        ?: toolNameByCallId[message.toolCallId]
-                    if (toolName in KEEP_LATEST_TOOL_NAMES) latestKeptIndex[toolName!!] = globalIndex
+                    val toolKey = toolKeyByCallId[message.toolCallId]
+                        ?: message.name?.takeIf { it.isNotBlank() }
+                    if (toolKey != null && toolKey.substringBefore(':') in KEEP_LATEST_TOOL_NAMES) {
+                        latestKeptIndex[toolKey] = globalIndex
+                    }
                 }
                 globalIndex++
             }
@@ -151,10 +154,12 @@ object ContextCompactor {
             val updated = group.messages.map { message ->
                 val currentIndex = shakeIndex++
                 if (message.role != "tool") return@map message
-                val toolName = message.name?.takeIf { it.isNotBlank() }
-                    ?: callsById[message.toolCallId]?.name
-                val protected = toolName != null && latestKeptIndex[toolName] == currentIndex
-                if (toolName in READ_ONLY_TOOL_NAMES && !protected &&
+                val call = callsById[message.toolCallId]
+                val toolKey = call?.let { callKey(it.name, it.arguments) }
+                    ?: message.name?.takeIf { it.isNotBlank() }
+                val baseName = toolKey?.substringBefore(':')
+                val protected = toolKey != null && latestKeptIndex[toolKey] == currentIndex
+                if (baseName in READ_ONLY_TOOL_NAMES && !protected &&
                     message.content != SHAKEN_TOOL_RESULT
                 ) {
                     shakenCount++
@@ -176,6 +181,7 @@ object ContextCompactor {
                 digestedGroups = 0,
                 keptMessages = shakenMessages.size,
                 changed = shakenCount > 0,
+                compactedMessages = if (shakenCount > 0) compactedMessages else emptyList(),
             )
         }
 
@@ -187,7 +193,16 @@ object ContextCompactor {
             digestedGroups = oldGroups.size,
             keptMessages = keptMessages.size,
             changed = true,
+            compactedMessages = compactedMessages,
         )
+    }
+
+    private fun callKey(name: String, arguments: String): String {
+        val action = runCatching {
+            val element = NodeJson.parseToJsonElement(arguments) as? JsonObject ?: return@runCatching null
+            (element["action"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        }.getOrNull()
+        return if (action.isNullOrBlank()) name else "$name:$action"
     }
 
     private data class MessageGroup(

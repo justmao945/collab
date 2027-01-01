@@ -77,6 +77,7 @@ class DirectorTaskWaitDirectTest {
         tools = DirectorTools(
             todos = TodoStore(FakeTodoDao(), clock = { 1L }),
             settings = settings,
+            memory = testMemoryStore(settings, { 1L }),
             cache = nodeData,
             workers = workers,
             gateway = gateway,
@@ -93,7 +94,7 @@ class DirectorTaskWaitDirectTest {
         workers.requestCatchUpCallback = { catchUps++ }
 
         val raw = tools.execute(
-            ModelToolCall("wait", "task_wait", """{"taskIds":["w-node"]}"""),
+            ModelToolCall("wait", "task", """{"action":"wait","taskIds":["w-node"]}"""),
             "assistant:1",
         )
         val obj = parse(raw)
@@ -118,7 +119,7 @@ class DirectorTaskWaitDirectTest {
         workers.requestCatchUpCallback = { catchUps++ }
         val wait = async {
             tools.execute(
-                ModelToolCall("wait", "task_wait", """{"taskIds":["w-live"],"timeoutSeconds":5}"""),
+                ModelToolCall("wait", "task", """{"action":"wait","taskIds":["w-live"],"timeoutSeconds":5}"""),
                 "assistant:1",
             )
         }
@@ -155,7 +156,7 @@ class DirectorTaskWaitDirectTest {
         workers.requestCatchUpCallback = { catchUps++ }
         val wait = launch {
             tools.execute(
-                ModelToolCall("wait", "task_wait", """{"taskIds":["w1"],"timeoutSeconds":30}"""),
+                ModelToolCall("wait", "task", """{"action":"wait","taskIds":["w1"],"timeoutSeconds":30}"""),
                 "assistant:1",
             )
         }
@@ -186,7 +187,7 @@ class DirectorTaskWaitDirectTest {
         }
         val wait = async {
             tools.execute(
-                ModelToolCall("wait", "task_wait", """{"taskIds":["w1"],"timeoutSeconds":4}"""),
+                ModelToolCall("wait", "task", """{"action":"wait","taskIds":["w1"],"timeoutSeconds":4}"""),
                 "assistant:1",
             )
         }
@@ -213,7 +214,7 @@ class DirectorTaskWaitDirectTest {
         gateway.getWorkerHandler = { throw NodeTransportException("offline") }
         val wait = async {
             tools.execute(
-                ModelToolCall("wait", "task_wait", """{"taskIds":["w1"],"timeoutSeconds":2}"""),
+                ModelToolCall("wait", "task", """{"action":"wait","taskIds":["w1"],"timeoutSeconds":2}"""),
                 "assistant:1",
             )
         }
@@ -238,7 +239,7 @@ class DirectorTaskWaitDirectTest {
     fun unsyncedFetchErrorsAreHonestAndDoNotFabricateWorkers() = runTest {
         gateway.getWorkerHandler = { throw NodeTransportException("offline") }
         val raw = tools.execute(
-            ModelToolCall("wait", "task_wait", """{"taskIds":["missing"]}"""),
+            ModelToolCall("wait", "task", """{"action":"wait","taskIds":["missing"]}"""),
             "assistant:1",
         )
         assertEquals("node_transport_error", errorCode(raw))
@@ -262,7 +263,7 @@ class DirectorTaskWaitDirectTest {
         }
         val wait = async {
             tools.execute(
-                ModelToolCall("wait", "task_wait", """{"taskIds":["w1"],"timeoutSeconds":3}"""),
+                ModelToolCall("wait", "task", """{"action":"wait","taskIds":["w1"],"timeoutSeconds":3}"""),
                 "assistant:1",
             )
         }
@@ -293,7 +294,7 @@ class DirectorTaskWaitDirectTest {
         )
         val wait = async {
             tools.execute(
-                ModelToolCall("wait", "task_wait", """{"taskIds":["w1"],"timeoutSeconds":3}"""),
+                ModelToolCall("wait", "task", """{"action":"wait","taskIds":["w1"],"timeoutSeconds":3}"""),
                 "assistant:1",
             )
         }
@@ -331,8 +332,8 @@ class DirectorTaskWaitDirectTest {
             tools.execute(
                 ModelToolCall(
                     "wait",
-                    "task_wait",
-                    """{"taskIds":${missingIds.joinToString(",", "[", "]") { "\"$it\"" }}}""",
+                    "task",
+                    """{"action":"wait","taskIds":${missingIds.joinToString(",", "[", "]") { "\"$it\"" }}}""",
                 ),
                 "assistant:1",
             ),
@@ -358,8 +359,8 @@ class DirectorTaskWaitDirectTest {
             tools.execute(
                 ModelToolCall(
                     "wait",
-                    "task_wait",
-                    """{"taskIds":${activeIds.joinToString(",", "[", "]") { "\"$it\"" }},"timeoutSeconds":2}""",
+                    "task",
+                    """{"action":"wait","taskIds":${activeIds.joinToString(",", "[", "]") { "\"$it\"" }},"timeoutSeconds":2}""",
                 ),
                 "assistant:1",
             ),

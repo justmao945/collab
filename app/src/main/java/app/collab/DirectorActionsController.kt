@@ -5,7 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-/** UI actions and settings-KV collectors for memory, schedules, approval gate and budgets. */
+/** UI actions and settings-KV collectors for memory and schedules. */
 class DirectorActionsController(
     private val container: AppContainer,
     private val scope: CoroutineScope,
@@ -17,16 +17,6 @@ class DirectorActionsController(
     fun attach(stores: AppStores) {
         jobs.forEach { it.cancel() }
         jobs.clear()
-        launchCollector {
-            stores.settings.observeAutoApprove().collect { value ->
-                update { it.copy(autoApprove = value) }
-            }
-        }
-        launchCollector {
-            stores.settings.observeTokenBudget().collect { value ->
-                update { it.copy(tokenBudget = value) }
-            }
-        }
         launchCollector {
             stores.memory.observe().collect { data ->
                 update { it.copy(memory = data) }
@@ -64,22 +54,6 @@ class DirectorActionsController(
         scope.launch { container.retryPrompt(promptId).onFailure(::report) }
     }
 
-    fun approve(requestId: String) {
-        container.approvalConfirmation.approve(requestId)
-    }
-
-    fun decline(requestId: String) {
-        container.approvalConfirmation.decline(requestId)
-    }
-
-    fun setAutoApprove(enabled: Boolean) {
-        scope.launch { container.setAutoApprove(enabled).onFailure(::report) }
-    }
-
-    fun setTokenBudget(tokens: Int) {
-        scope.launch { container.setTokenBudget(tokens).onFailure(::report) }
-    }
-
     fun deleteMemory(projectId: String?, key: String) {
         scope.launch { container.deleteMemoryEntry(projectId, key).onFailure(::report) }
     }
@@ -90,6 +64,10 @@ class DirectorActionsController(
 
     fun deleteSchedule(id: String) {
         scope.launch { container.deleteSchedule(id).onFailure(::report) }
+    }
+
+    fun updateScheduleTime(id: String, localTime: String) {
+        scope.launch { container.updateScheduleTime(id, localTime).onFailure(::report) }
     }
 
     private fun report(error: Throwable) {

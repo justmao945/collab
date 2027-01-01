@@ -6,7 +6,11 @@ import app.collab.model.NodeConnection
 import app.collab.model.NodeEndpoint
 import app.collab.model.NodeInfo
 import app.collab.model.NodeProvider
+import app.collab.model.ProjectGitRequest
+import app.collab.model.ProjectGitResult
+import app.collab.model.ProjectGlobRequest
 import app.collab.model.ProjectInfo
+import app.collab.model.ProjectReadRequest
 import app.collab.model.ProjectSearchRequest
 import app.collab.model.ProjectSearchResult
 import app.collab.model.WorkerCreateRequest
@@ -41,13 +45,26 @@ class FakeNodeGateway : NodeGateway {
     var getWorkerHandler: (suspend (String) -> WorkerSummary?)? = null
     var workerPages: List<WorkerPage>? = null
     var getWorkersHandler: (suspend (Boolean, String?, Int) -> WorkerPage)? = null
-    var readProjectResult: JsonObject = JsonObject(emptyMap())
+    var projectReadResult: JsonObject = JsonObject(emptyMap())
+    var projectReadHandler: (suspend (NodeConnection, ProjectReadRequest) -> JsonObject)? = null
+    var projectListHandler: (suspend (NodeConnection) -> List<ProjectInfo>)? = null
     var workerResults: MutableMap<String, WorkerResult> = mutableMapOf()
     var workerResultHandler: (suspend (NodeConnection, String) -> WorkerResult)? = null
     var projectSearchResult: ProjectSearchResult = ProjectSearchResult()
     var projectSearchHandler: (suspend (NodeConnection, ProjectSearchRequest) -> ProjectSearchResult)? = null
+    var projectGrepResult: ProjectSearchResult = ProjectSearchResult()
+    var projectGrepHandler: (suspend (NodeConnection, ProjectSearchRequest) -> ProjectSearchResult)? = null
+    var projectGlobResult: ProjectSearchResult = ProjectSearchResult()
+    var projectGlobHandler: (suspend (NodeConnection, ProjectGlobRequest) -> ProjectSearchResult)? = null
+    var projectGitResult: ProjectGitResult = ProjectGitResult()
+    var projectGitHandler: (suspend (NodeConnection, ProjectGitRequest) -> ProjectGitResult)? = null
     var workerResultCalls: MutableList<Pair<String, String>> = mutableListOf()
     var projectSearchCalls: MutableList<ProjectSearchRequest> = mutableListOf()
+    var projectGrepCalls: MutableList<ProjectSearchRequest> = mutableListOf()
+    var projectGlobCalls: MutableList<ProjectGlobRequest> = mutableListOf()
+    var projectGitCalls: MutableList<ProjectGitRequest> = mutableListOf()
+    var projectReadCalls: MutableList<ProjectReadRequest> = mutableListOf()
+    var projectListCalls: Int = 0
     var pairHandler: (QrPayload, NodeEndpoint, String) -> NodeConnection = { qr, endpoint, _ ->
         NodeConnection(
             nodeId = qr.nodeId,
@@ -63,7 +80,6 @@ class FakeNodeGateway : NodeGateway {
     val workerLookups = mutableListOf<Pair<String, String>>()
     val workerSteerNodes = mutableListOf<String>()
     val workerAbortNodes = mutableListOf<String>()
-    val readProjectNodes = mutableListOf<String>()
     var getWorkerConnectionHandler: (suspend (NodeConnection, String) -> WorkerSummary?)? = null
     var createWorkerHandler: (WorkerCreateRequest) -> WorkerSummary = { request ->
         WorkerSummary(
@@ -119,18 +135,6 @@ class FakeNodeGateway : NodeGateway {
         return providers
     }
 
-    override suspend fun readProject(
-        connection: NodeConnection,
-        projectId: String,
-        path: String,
-        offset: Int,
-        limit: Int,
-    ): JsonObject {
-        calls += "readProject:$projectId:$path:$offset:$limit"
-        readProjectNodes += connection.nodeId
-        return readProjectResult
-    }
-
     override suspend fun getWorkers(
         connection: NodeConnection,
         activeOnly: Boolean,
@@ -168,14 +172,61 @@ class FakeNodeGateway : NodeGateway {
         return workerResults[id] ?: throw NodeException(404, "not_found", "No result for worker $id")
     }
 
-    override suspend fun searchProject(
+    override suspend fun projectList(connection: NodeConnection): List<ProjectInfo> {
+        calls += "projectList:${connection.nodeId}"
+        projectListCalls++
+        projectListHandler?.let { return it(connection) }
+        return nodeProjects[connection.nodeId] ?: projects
+    }
+
+    override suspend fun projectRead(
+        connection: NodeConnection,
+        request: ProjectReadRequest,
+    ): JsonObject {
+        calls += "projectRead:${connection.nodeId}:${request.path}"
+        projectReadCalls += request
+        projectReadHandler?.let { return it(connection, request) }
+        return projectReadResult
+    }
+
+    override suspend fun projectSearch(
         connection: NodeConnection,
         request: ProjectSearchRequest,
     ): ProjectSearchResult {
-        calls += "searchProject:${request.kind}:${request.query}"
+        calls += "projectSearch:${connection.nodeId}:${request.query}"
         projectSearchCalls += request
-        projectSearchHandler?.let { handler -> return handler(connection, request) }
+        projectSearchHandler?.let { return it(connection, request) }
         return projectSearchResult
+    }
+
+    override suspend fun projectGrep(
+        connection: NodeConnection,
+        request: ProjectSearchRequest,
+    ): ProjectSearchResult {
+        calls += "projectGrep:${connection.nodeId}:${request.query}"
+        projectGrepCalls += request
+        projectGrepHandler?.let { return it(connection, request) }
+        return projectGrepResult
+    }
+
+    override suspend fun projectGlob(
+        connection: NodeConnection,
+        request: ProjectGlobRequest,
+    ): ProjectSearchResult {
+        calls += "projectGlob:${connection.nodeId}:${request.pattern}"
+        projectGlobCalls += request
+        projectGlobHandler?.let { return it(connection, request) }
+        return projectGlobResult
+    }
+
+    override suspend fun projectGit(
+        connection: NodeConnection,
+        request: ProjectGitRequest,
+    ): ProjectGitResult {
+        calls += "projectGit:${connection.nodeId}:${request.command}:${request.path}"
+        projectGitCalls += request
+        projectGitHandler?.let { handler -> return handler(connection, request) }
+        return projectGitResult
     }
 
     override suspend fun createWorker(

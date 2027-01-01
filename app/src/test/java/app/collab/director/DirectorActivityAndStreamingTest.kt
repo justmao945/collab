@@ -253,6 +253,7 @@ private class PhaseKimiGateway : DirectorGateway {
         reasoningEffort: String,
         onDelta: (ModelDelta) -> Unit,
     ): ModelCompletion {
+        maintenanceCompletion(messages)?.let { return it }
         return when (streamCalls.getAndIncrement()) {
             0 -> {
                 streamStarted.complete(Unit)
@@ -263,7 +264,7 @@ private class PhaseKimiGateway : DirectorGateway {
                     content = "Partial",
                     reasoning = "Use web search",
                     toolCalls = listOf(
-                        ModelToolCall("phase_tool", "web_search", """{"query":"phase"}"""),
+                        ModelToolCall("phase_tool", "web", """{"action":"search","query":"phase"}"""),
                     ),
                     usage = null,
                     finishReason = "tool_calls",
@@ -349,6 +350,7 @@ private class ActivityFixture {
         val tools = DirectorTools(
             todos = TodoStore(FakeTodoDao()) { 100L },
             settings = settings,
+            memory = testMemoryStore(settings, { 100L }),
             cache = FakeNodeDataStore(paired = null),
                 workers = WorkerSummaryStore(),
             gateway = FakeNodeGateway(),
@@ -392,6 +394,7 @@ private class GatedScriptedKimiGateway(
         reasoningEffort: String,
         onDelta: (ModelDelta) -> Unit,
     ): ModelCompletion {
+        maintenanceCompletion(messages)?.let { return it }
         val index = call.getAndIncrement()
         started[index].complete(Unit)
         release[index].await()
@@ -426,6 +429,7 @@ private class DeltaKimiGateway(
         reasoningEffort: String,
         onDelta: (ModelDelta) -> Unit,
     ): ModelCompletion {
+        maintenanceCompletion(messages)?.let { return it }
         onDelta(ModelDelta(reasoning = reasoning))
         for (chunk in chunks) {
             delay(DirectorEngine.STREAM_COALESCE_MS + 30)

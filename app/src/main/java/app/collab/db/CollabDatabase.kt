@@ -27,8 +27,10 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
         PendingPromptEntity::class,
         IdempotencyEntity::class,
         DirectorTriggerEntity::class,
+        MemoryEntity::class,
+        MemoryFtsEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = true,
 )
 abstract class CollabDatabase : RoomDatabase() {
@@ -46,6 +48,7 @@ abstract class CollabDatabase : RoomDatabase() {
     abstract fun pendingPromptDao(): PendingPromptDao
     abstract fun idempotencyDao(): IdempotencyDao
     abstract fun triggerDao(): DirectorTriggerDao
+    abstract fun memoryDao(): MemoryDao
 }
 
 object CollabDatabaseFactory {

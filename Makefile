@@ -1,8 +1,8 @@
-# Go-only Agent Node and relay build and tests. There is no web console build.
+# Agent Node and relay build/tests plus the Android emulator test command. There is no web console build.
 BIN := bin/collab-node
 RELAY_BIN := bin/collab-relay
 
-.PHONY: build test vet gofmt smoke clean
+.PHONY: build test vet gofmt smoke clean emulator-test
 
 build:
 	mkdir -p bin
@@ -24,6 +24,10 @@ gofmt:
 # Run the deterministic fake-provider CLI, QR/file-pairing, smoke, and restart tests.
 smoke: build
 	cd node && go test -count=1 ./cmd/collab-node -run 'Test(CLIUsageErrorsAndRemovedFlags|QROfflineRequiresConfigAndWritesFreshLockedPairing|QRIncludesRelayEndpointAndFailsClosedOnMissingChannel|SingleBinarySmokeWithFakeProvider|SingleBinaryRestartResumesActiveWorkerWithoutToolReplay)'
+
+# Run the Android instrumentation tests on the headless emulator; the emulator is stopped afterwards.
+emulator-test:
+	scripts/emulator-test.sh
 
 clean:
 	rm -f $(BIN) $(RELAY_BIN)

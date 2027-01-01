@@ -1,4 +1,5 @@
 package app.collab.director
+import app.collab.FakeMemoryDao
 
 import app.collab.FakeNodeDataStore
 import app.collab.FakeNodeGateway
@@ -47,13 +48,14 @@ class MemoryStoreTest {
     @Test
     fun memoryPersistsAcrossInstancesAndEnforcesEntryValueAndInjectionBounds() = runBlocking {
         val dao = FakeSettingsDao()
+        val memoryDao = FakeMemoryDao()
         var now = 1_000L
-        val store = MemoryStore(settings(dao)) { now++ }
+        val store = MemoryStore(memoryDao, settings(dao), { now++ })
         store.write("prefers", "tabs over spaces", null)
         store.write("module", "billing", "proj-a")
 
         var writeClock = 1_000L
-        val reloaded = MemoryStore(settings(dao)) { writeClock++ }
+        val reloaded = MemoryStore(memoryDao, settings(dao), { writeClock++ })
         assertEquals("tabs over spaces", reloaded.snapshot().global.single().value)
         assertEquals("billing", reloaded.snapshot().projects.getValue("proj-a").single().value)
         val listed = reloaded.list("proj-a")
@@ -65,13 +67,14 @@ class MemoryStoreTest {
         val blankKey = runCatching { reloaded.write(" ", "v", null) }
         assertTrue("blank key is rejected", blankKey.isFailure)
 
-        for (index in 0 until 205) {
+        for (index in 0 until 105) {
             reloaded.write("key-$index", "value-$index", null)
         }
         val global = reloaded.snapshot().global
-        assertEquals(MemoryStore.MAX_ENTRIES, global.size)
-        assertFalse("oldest entry dropped", global.any { it.key == "key-0" })
-        assertTrue("newest entry kept", global.any { it.key == "key-204" })
+        assertEquals(106, global.size)
+        assertTrue("no entry cap drops oldest", global.any { it.key == "key-0" })
+        assertTrue("newest entry kept", global.any { it.key == "key-104" })
+        assertTrue("pre-existing entry kept", global.any { it.key == "prefers" })
 
         val forgetMissing = reloaded.forget("missing", null)
         assertFalse(forgetMissing)
@@ -83,7 +86,7 @@ class MemoryStoreTest {
     fun memoryInjectionIsBoundedAndDropsOldestEntries() = runBlocking {
         val dao = FakeSettingsDao()
         var now = 1_000L
-        val store = MemoryStore(settings(dao)) { now++ }
+        val store = MemoryStore(FakeMemoryDao(), settings(dao), { now++ })
         for (index in 0 until 40) {
             store.write("k$index", "v".repeat(120), null)
         }
@@ -103,7 +106,7 @@ class MemoryStoreTest {
     @Test
     fun memoryToolsWriteListAndForgetThroughStrictToolBoundary() = runBlocking {
         val dao = FakeSettingsDao()
-        val store = MemoryStore(settings(dao)) { 5_000L }
+        val store = MemoryStore(FakeMemoryDao(), settings(dao), { 5_000L })
         val tools = DirectorTools(
             todos = TodoStore(FakeTodoDao()) { 5_000L },
             settings = settings(dao),
@@ -116,33 +119,44 @@ class MemoryStoreTest {
             memory = store,
         )
         val write = tools.execute(
-            ModelToolCall("m1", "memory_write", """{"key":"style","value":"short answers"}"""),
+            ModelToolCall(
+                "m1",
+                "memory",
+                """{"action":"write","key":"style","value":"short answers"}""",
+            ),
             "assistant:1",
         )
         assertEquals("short answers", parse(write)["memory"]!!.jsonObject["value"]!!.jsonPrimitive.content)
         tools.execute(
             ModelToolCall(
                 "m2",
-                "memory_write",
-                """{"key":"pkey","value":"project fact","projectId":"proj-a"}""",
+                "memory",
+                """{"action":"write","key":"pkey","value":"project fact","projectId":"proj-a"}""",
             ),
             "assistant:1",
         )
-        val listAll = tools.execute(ModelToolCall("m3", "memory_list", "{}"), "assistant:1")
+        val listAll = tools.execute(
+            ModelToolCall("m3", "memory", """{"action":"read"}"""),
+            "assistant:1",
+        )
         assertEquals(1, parse(listAll)["memories"]!!.jsonArray.size)
         val listProject = tools.execute(
-            ModelToolCall("m4", "memory_list", """{"projectId":"proj-a"}"""),
+            ModelToolCall("m4", "memory", """{"action":"read","projectId":"proj-a"}"""),
             "assistant:1",
         )
         assertEquals(2, parse(listProject)["memories"]!!.jsonArray.size)
 
         val forgotten = tools.execute(
-            ModelToolCall("m5", "memory_forget", """{"key":"pkey","projectId":"proj-a"}"""),
+            ModelToolCall(
+                "m5",
+                "memory",
+                """{"action":"forget","key":"pkey","projectId":"proj-a"}""",
+            ),
             "assistant:1",
         )
         assertTrue(parse(forgotten)["deleted"]!!.jsonPrimitive.content.toBoolean())
         val missing = tools.execute(
-            ModelToolCall("m6", "memory_forget", """{"key":"nope"}"""),
+            ModelToolCall("m6", "memory", """{"action":"forget","key":"nope"}"""),
             "assistant:1",
         )
         assertEquals("not_found", parse(missing)["error"]!!.jsonObject["code"]!!.jsonPrimitive.content)
@@ -155,7 +169,7 @@ class MemoryStoreTest {
             val dao = FakeSettingsDao()
             val settings = settings(dao)
             settings.saveApiKey("key")
-            val memory = MemoryStore(settings) { 9_000L }
+            val memory = MemoryStore(FakeMemoryDao(), settings, { 9_000L })
             memory.write("global-fact", "repo uses Compose", null)
             val pendingDao = FakePendingPromptDao()
             val chat = ChatStore(FakeTimelineDao(), pendingDao, FakeTriggerDao(), InlineTestRunner) { 9_000L }
@@ -168,8 +182,8 @@ class MemoryStoreTest {
                         toolCalls = listOf(
                             ModelToolCall(
                                 id = "call-mem",
-                                name = "memory_write",
-                                arguments = """{"key":"project-fact","value":"billing uses cents","projectId":"proj-a"}""",
+                                name = "memory",
+                                arguments = """{"action":"write","key":"project-fact","value":"billing uses cents","projectId":"proj-a"}""",
                             ),
                         ),
                         usage = TokenUsage(promptTokens = 100, completionTokens = 10, totalTokens = 110),

@@ -111,14 +111,15 @@ private class SequentialSearchGateway(
         reasoningEffort: String,
         onDelta: (ModelDelta) -> Unit,
     ): ModelCompletion {
+        maintenanceCompletion(messages)?.let { return it }
         requests += messages
         return if (streamCalls++ == 0) {
             ModelCompletion(
                 content = null,
                 reasoning = "Search both queries.",
                 toolCalls = listOf(
-                    ModelToolCall("c1", "web_search", """{"query":"first"}"""),
-                    ModelToolCall("c2", "web_search", """{"query":"second"}"""),
+                    ModelToolCall("c1", "web", """{"action":"search","query":"first"}"""),
+                    ModelToolCall("c2", "web", """{"action":"search","query":"second"}"""),
                 ),
                 usage = TokenUsage(promptTokens = 100, completionTokens = 10, totalTokens = 110),
                 finishReason = "tool_calls",

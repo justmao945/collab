@@ -1,7 +1,10 @@
 package app.collab.director
 
+import app.collab.data.MemoryEntry
+import app.collab.data.MemoryKinds
 import app.collab.data.MemoryStore
 import app.collab.data.ScheduleStore
+import app.collab.data.ScopedMemory
 import app.collab.schedule.ScheduleEntry
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
@@ -12,51 +15,67 @@ import kotlinx.serialization.json.put
 internal class DirectorMemoryTools(
     private val memory: MemoryStore,
     private val schedules: ScheduleStore,
-    private val gate: DirectorTaskGate,
+    private val maintenance: MemoryMaintenance,
 ) {
-    suspend fun memoryWrite(args: JsonObject): String {
+    suspend fun memoryTool(action: String, args: JsonObject): String = when (action) {
+        MEMORY_ACTION_WRITE -> memoryWrite(args)
+        MEMORY_ACTION_READ -> memoryRead(args)
+        MEMORY_ACTION_FORGET -> memoryForget(args)
+        MEMORY_ACTION_SEARCH -> memorySearch(args)
+        MEMORY_ACTION_CONSOLIDATE -> memoryConsolidate()
+        else -> throw IllegalArgumentException("Unsupported memory action '$action'.")
+    }
+
+    suspend fun scheduleTool(action: String, args: JsonObject): String = when (action) {
+        SCHEDULE_ACTION_ADD -> scheduleAdd(args)
+        SCHEDULE_ACTION_LIST -> scheduleList()
+        SCHEDULE_ACTION_GET -> scheduleGet(args)
+        SCHEDULE_ACTION_UPDATE -> scheduleUpdate(args)
+        SCHEDULE_ACTION_CANCEL -> scheduleCancel(args)
+        else -> throw IllegalArgumentException("Unsupported schedule action '$action'.")
+    }
+
+    private suspend fun memoryWrite(args: JsonObject): String {
         val key = args.requireString("key")
         val value = args.requireString("value")
-        val projectId = args.optionalString("projectId")?.trim()?.takeIf { it.isNotEmpty() }
-        val entry = memory.write(key, value, projectId)
+        val projectId = optionalProjectId(args)
+        val kind = args.optionalString("kind")?.trim()?.takeIf { it.isNotEmpty() } ?: MemoryKinds.FACT
+        val importance = args.optionalInt("importance") ?: 3
+        val confidence = args.optionalDouble("confidence") ?: 0.8
+        val tags = args.optionalStringArray("tags", MemoryStore.MAX_TAGS) ?: emptyList()
+        val entry = memory.write(
+            key = key,
+            value = value,
+            projectId = projectId,
+            kind = kind,
+            importance = importance,
+            confidence = confidence,
+            tags = tags,
+        )
         return buildJsonObject {
             put(
                 "memory",
-                buildJsonObject {
-                    put("key", entry.key)
-                    put("value", entry.value)
-                    put("updatedAt", entry.updatedAt)
-                    if (projectId != null) put("projectId", projectId)
-                },
+                memoryEntryJson(entry, projectId),
             )
         }.toString()
     }
 
-    suspend fun memoryList(args: JsonObject): String {
-        val projectId = args.optionalString("projectId")?.trim()?.takeIf { it.isNotEmpty() }
+    private suspend fun memoryRead(args: JsonObject): String {
+        val projectId = optionalProjectId(args)
         val entries = memory.list(projectId)
         return buildJsonObject {
             put(
                 "memories",
                 buildJsonArray {
-                    for (scoped in entries) {
-                        add(
-                            buildJsonObject {
-                                put("key", scoped.entry.key)
-                                put("value", scoped.entry.value)
-                                put("updatedAt", scoped.entry.updatedAt)
-                                if (scoped.projectId != null) put("projectId", scoped.projectId)
-                            },
-                        )
-                    }
+                    for (scoped in entries) add(memoryEntryJson(scoped.entry, scoped.projectId))
                 },
             )
         }.toString()
     }
 
-    suspend fun memoryForget(args: JsonObject): String {
+    private suspend fun memoryForget(args: JsonObject): String {
         val key = args.requireString("key")
-        val projectId = args.optionalString("projectId")?.trim()?.takeIf { it.isNotEmpty() }
+        val projectId = optionalProjectId(args)
         if (!memory.forget(key, projectId)) {
             return toolErrorJson("not_found", "Memory entry not found.")
         }
@@ -67,13 +86,52 @@ internal class DirectorMemoryTools(
         }.toString()
     }
 
-    suspend fun scheduleAdd(args: JsonObject): String {
+    private suspend fun memorySearch(args: JsonObject): String {
+        val query = args.requireString("query")
+        val projectId = optionalProjectId(args)
+        val topK = args.optionalInt("top_k") ?: MemoryStore.MAX_TOP_K
+        val maxTokens = args.optionalInt("max_tokens") ?: MemoryStore.MAX_SEARCH_TOKENS
+        val recencyDays = args.optionalInt("recency_window_days") ?: MemoryStore.DEFAULT_RECENCY_DAYS
+        val result = memory.search(
+            query = query,
+            projectId = projectId,
+            topK = topK,
+            maxTokens = maxTokens,
+            recencyWindowDays = recencyDays,
+        )
+        return buildJsonObject {
+            put(
+                "memories",
+                buildJsonArray {
+                    for (scoped: ScopedMemory in result.entries) {
+                        add(memoryEntryJson(scoped.entry, scoped.projectId))
+                    }
+                },
+            )
+            put("count", result.entries.size)
+            put("tokens", result.tokens)
+        }.toString()
+    }
+
+    private suspend fun memoryConsolidate(): String {
+        val outcome = maintenance.consolidate()
+        outcome.error?.let { return toolErrorJson("consolidation_failed", it) }
+        val counts = outcome.counts
+        return buildJsonObject {
+            put("kept", counts.kept)
+            put("merged", counts.merged)
+            put("dropped", counts.dropped)
+            put("updated", counts.updated)
+        }.toString()
+    }
+
+    private suspend fun scheduleAdd(args: JsonObject): String {
         val name = args.requireString("name").trim()
         val prompt = args.requireString("prompt").trim()
         val kind = args.requireString("kind").trim()
         val everyMinutes = args.optionalInt("everyMinutes")
         val localTime = args.optionalString("localTime")
-        val projectId = args.optionalString("projectId")?.trim()?.takeIf { it.isNotEmpty() }
+        val projectId = optionalProjectId(args)
         val tier = args.optionalString("tier")?.trim()?.takeIf { it.isNotEmpty() } ?: "good"
         val candidate = ScheduleEntry(
             name = name,
@@ -84,25 +142,95 @@ internal class DirectorMemoryTools(
             projectId = projectId,
             tier = tier,
         )
-        // Validate through the store's rules before asking the user.
         validateSchedule(candidate)
-        val cadence = cadenceLabel(candidate)
-        if (!gate.confirmSchedule(name, cadence, prompt)) {
-            return toolErrorJson("declined_by_user", "The user declined to create this schedule.")
-        }
         val created = schedules.add(candidate)
         return buildJsonObject { put("schedule", scheduleJson(created)) }.toString()
     }
 
-    suspend fun scheduleList(): String {
+    private suspend fun scheduleList(): String {
         val entries = schedules.snapshot().sortedBy { it.createdAt }
         return buildJsonObject {
             put("schedules", buildJsonArray { entries.forEach { add(scheduleJson(it)) } })
         }.toString()
     }
 
-    suspend fun scheduleCancel(args: JsonObject): String {
+    private suspend fun scheduleGet(args: JsonObject): String {
         val id = args.requireString("id").trim()
+        val entry = schedules.get(id) ?: return toolErrorJson("not_found", "Schedule not found.")
+        return buildJsonObject { put("schedule", scheduleJson(entry)) }.toString()
+    }
+
+    private suspend fun scheduleUpdate(args: JsonObject): String {
+        val id = args.requireString("id").trim()
+        val existing = schedules.get(id) ?: return toolErrorJson("not_found", "Schedule not found.")
+        if (existing.builtin) {
+            val extra = args.keys - setOf("action", "id", "enabled", "localTime")
+            if (extra.isNotEmpty()) {
+                return toolErrorJson(
+                    "invalid_arguments",
+                    "Builtin schedule only allows enabled and localTime updates.",
+                )
+            }
+            val updated = schedules.update(id) { current ->
+                current.copy(
+                    localTime = if ("localTime" in args) {
+                        args.optionalString("localTime")
+                    } else {
+                        current.localTime
+                    },
+                    enabled = if ("enabled" in args) {
+                        args.optionalBoolean("enabled")
+                            ?: throw IllegalArgumentException("enabled must be a boolean.")
+                    } else {
+                        current.enabled
+                    },
+                )
+            } ?: return toolErrorJson("not_found", "Schedule not found.")
+            return buildJsonObject { put("schedule", scheduleJson(updated)) }.toString()
+        }
+        val updated = schedules.update(id) { current ->
+            current.copy(
+                name = if ("name" in args) args.requireString("name").trim() else current.name,
+                prompt = if ("prompt" in args) args.requireString("prompt").trim() else current.prompt,
+                kind = if ("kind" in args) args.requireString("kind").trim() else current.kind,
+                everyMinutes = if ("everyMinutes" in args) {
+                    args.optionalInt("everyMinutes")
+                } else {
+                    current.everyMinutes
+                },
+                localTime = if ("localTime" in args) {
+                    args.optionalString("localTime")
+                } else {
+                    current.localTime
+                },
+                projectId = if ("projectId" in args) {
+                    args.optionalString("projectId")?.trim()?.takeIf { it.isNotEmpty() }
+                } else {
+                    current.projectId
+                },
+                tier = if ("tier" in args) {
+                    args.optionalString("tier")?.trim()?.takeIf { it.isNotEmpty() } ?: current.tier
+                } else {
+                    current.tier
+                },
+                enabled = if ("enabled" in args) {
+                    args.optionalBoolean("enabled")
+                        ?: throw IllegalArgumentException("enabled must be a boolean.")
+                } else {
+                    current.enabled
+                },
+            )
+        } ?: return toolErrorJson("not_found", "Schedule not found.")
+        if (updated.id != existing.id) return toolErrorJson("not_found", "Schedule not found.")
+        return buildJsonObject { put("schedule", scheduleJson(updated)) }.toString()
+    }
+
+    private suspend fun scheduleCancel(args: JsonObject): String {
+        val id = args.requireString("id").trim()
+        val existing = schedules.get(id) ?: return toolErrorJson("not_found", "Schedule not found.")
+        if (existing.builtin) {
+            return toolErrorJson("builtin_schedule", "builtin schedule cannot be deleted")
+        }
         if (!schedules.cancel(id)) {
             return toolErrorJson("not_found", "Schedule not found.")
         }
@@ -141,9 +269,23 @@ internal class DirectorMemoryTools(
         }
     }
 
-    private fun cadenceLabel(entry: ScheduleEntry): String = when (entry.kind) {
-        ScheduleEntry.KIND_INTERVAL -> "every ${entry.everyMinutes ?: 0} min"
-        else -> "daily ${entry.localTime.orEmpty()}"
+    private fun optionalProjectId(args: JsonObject): String? =
+        args.optionalString("projectId")?.trim()?.takeIf { it.isNotEmpty() }
+
+    private fun memoryEntryJson(entry: MemoryEntry, projectId: String?): JsonObject = buildJsonObject {
+        put("key", entry.key)
+        put("value", entry.value)
+        put("kind", entry.kind)
+        put("importance", entry.importance)
+        put("confidence", entry.confidence)
+        put("source", entry.source)
+        if (entry.sourceWorkerId.isNotEmpty()) put("sourceWorkerId", entry.sourceWorkerId)
+        put("tags", buildJsonArray { entry.tags.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } })
+        put("createdAt", entry.createdAt)
+        put("updatedAt", entry.updatedAt)
+        put("lastUsedAt", entry.lastUsedAt)
+        put("useCount", entry.useCount)
+        if (projectId != null) put("projectId", projectId)
     }
 }
 
@@ -157,6 +299,7 @@ internal fun scheduleJson(entry: ScheduleEntry): JsonObject = buildJsonObject {
     entry.projectId?.let { put("projectId", it) }
     put("tier", entry.tier)
     put("enabled", entry.enabled)
+    put("builtin", entry.builtin)
     entry.lastRunAt?.let { put("lastRunAt", it) }
     entry.nextRunAt?.let { put("nextRunAt", it) }
     entry.lastStatus?.let { put("lastStatus", it) }

@@ -21,9 +21,12 @@ class ScheduleStore(
 ) {
     private val mutex = Mutex()
 
-    fun observe(): Flow<List<ScheduleEntry>> = settings.observeSetting(KEY_SCHEDULES).map(::decode)
+    fun observe(): Flow<List<ScheduleEntry>> =
+        settings.observeSetting(KEY_SCHEDULES).map { raw -> withBuiltin(decode(raw)) }
 
-    suspend fun snapshot(): List<ScheduleEntry> = decode(settings.getSetting(KEY_SCHEDULES))
+    suspend fun snapshot(): List<ScheduleEntry> = mutex.withLock {
+        ensureBuiltinLocked(currentLocked())
+    }
 
     suspend fun get(id: String): ScheduleEntry? = snapshot().firstOrNull { it.id == id }
 
@@ -32,9 +35,15 @@ class ScheduleStore(
         zone: ZoneId = ZoneId.systemDefault(),
     ): List<ScheduleEntry> = ScheduleEvaluator.due(snapshot(), now, zone)
 
+    /** Seeds the fixed built-in consolidation schedule once; existing user edits are preserved. */
+    suspend fun ensureBuiltin(): ScheduleEntry = mutex.withLock {
+        val current = ensureBuiltinLocked(currentLocked())
+        current.first { it.id == BUILTIN_CONSOLIDATE_ID }
+    }
+
     suspend fun add(entry: ScheduleEntry): ScheduleEntry = mutex.withLock {
-        val normalized = validate(entry)
-        val current = currentLocked()
+        val current = ensureBuiltinLocked(currentLocked())
+        val normalized = validate(entry.copy(builtin = false))
         require(current.size < MAX_SCHEDULES) { "Too many scheduled tasks (max $MAX_SCHEDULES)." }
         val created = normalized.copy(
             id = normalized.id.ifBlank { UUID.randomUUID().toString() },
@@ -48,15 +57,44 @@ class ScheduleStore(
     }
 
     suspend fun cancel(id: String): Boolean = mutex.withLock {
-        val current = currentLocked()
-        val next = current.filterNot { it.id == id }
-        if (next.size == current.size) return@withLock false
-        persistLocked(next)
+        val current = ensureBuiltinLocked(currentLocked())
+        val existing = current.firstOrNull { it.id == id } ?: return@withLock false
+        if (existing.builtin) return@withLock false
+        persistLocked(current.filterNot { it.id == id })
         true
     }
 
+    /** Applies a validated partial update atomically and recomputes nextRunAt. */
+    suspend fun update(id: String, transform: (ScheduleEntry) -> ScheduleEntry): ScheduleEntry? = mutex.withLock {
+        val current = ensureBuiltinLocked(currentLocked())
+        val existing = current.firstOrNull { it.id == id } ?: return@withLock null
+        val candidate = transform(existing)
+        if (existing.builtin) {
+            require(
+                candidate.name == existing.name &&
+                    candidate.prompt == existing.prompt &&
+                    candidate.kind == existing.kind &&
+                    candidate.everyMinutes == existing.everyMinutes &&
+                    candidate.projectId == existing.projectId &&
+                    candidate.tier == existing.tier,
+            ) { "Builtin schedule only allows enabled and localTime updates." }
+        }
+        val validated = validate(candidate).copy(
+            id = existing.id,
+            builtin = existing.builtin,
+            createdAt = existing.createdAt,
+            lastRunAt = existing.lastRunAt,
+            lastStatus = existing.lastStatus,
+        )
+        val next = validated.copy(
+            nextRunAt = if (validated.enabled) ScheduleEvaluator.nextRun(validated, clock()) else null,
+        )
+        persistLocked(current.map { if (it.id == id) next else it })
+        next
+    }
+
     suspend fun setEnabled(id: String, enabled: Boolean): ScheduleEntry? = mutex.withLock {
-        val current = currentLocked()
+        val current = ensureBuiltinLocked(currentLocked())
         val existing = current.firstOrNull { it.id == id } ?: return@withLock null
         val updated = existing.copy(enabled = enabled)
         val next = updated.copy(
@@ -68,7 +106,7 @@ class ScheduleStore(
 
     /** Marks a run as started at [now]; lastRunAt prevents re-firing the same occurrence. */
     suspend fun markStarted(id: String, now: Long): ScheduleEntry? = mutex.withLock {
-        val current = currentLocked()
+        val current = ensureBuiltinLocked(currentLocked())
         val existing = current.firstOrNull { it.id == id } ?: return@withLock null
         val started = existing.copy(
             lastRunAt = now,
@@ -82,12 +120,64 @@ class ScheduleStore(
     }
 
     suspend fun markStatus(id: String, status: String): ScheduleEntry? = mutex.withLock {
-        val current = currentLocked()
+        val current = ensureBuiltinLocked(currentLocked())
         val existing = current.firstOrNull { it.id == id } ?: return@withLock null
         val updated = existing.copy(lastStatus = status)
         persistLocked(current.map { if (it.id == id) updated else it })
         updated
     }
+
+    private suspend fun ensureBuiltinLocked(current: List<ScheduleEntry>): List<ScheduleEntry> {
+        val existing = current.firstOrNull { it.id == BUILTIN_CONSOLIDATE_ID }
+        if (existing == null) {
+            val next = listOf(builtinEntry(clock())) + current
+            persistLocked(next)
+            return next
+        }
+        val time = ScheduleEvaluator.parseLocalTime(existing.localTime)
+            ?: ScheduleEvaluator.parseLocalTime(BUILTIN_CONSOLIDATE_TIME)!!
+        val localTime = "%02d:%02d".format(time.hour, time.minute)
+        if (existing.builtin && existing.name == BUILTIN_CONSOLIDATE_NAME &&
+            existing.prompt == BUILTIN_CONSOLIDATE_PROMPT && existing.kind == ScheduleEntry.KIND_DAILY &&
+            existing.localTime == localTime && existing.everyMinutes == null
+        ) {
+            return current
+        }
+        val repaired = existing.copy(
+            name = BUILTIN_CONSOLIDATE_NAME,
+            prompt = BUILTIN_CONSOLIDATE_PROMPT,
+            kind = ScheduleEntry.KIND_DAILY,
+            everyMinutes = null,
+            localTime = localTime,
+            builtin = true,
+        ).let { entry ->
+            entry.copy(nextRunAt = if (entry.enabled) ScheduleEvaluator.nextRun(entry, clock()) else null)
+        }
+        val next = current.map { if (it.id == BUILTIN_CONSOLIDATE_ID) repaired else it }
+        persistLocked(next)
+        return next
+    }
+
+    private fun builtinEntry(now: Long): ScheduleEntry {
+        val base = ScheduleEntry(
+            id = BUILTIN_CONSOLIDATE_ID,
+            name = BUILTIN_CONSOLIDATE_NAME,
+            prompt = BUILTIN_CONSOLIDATE_PROMPT,
+            kind = ScheduleEntry.KIND_DAILY,
+            localTime = BUILTIN_CONSOLIDATE_TIME,
+            enabled = true,
+            builtin = true,
+            createdAt = now,
+        )
+        return base.copy(nextRunAt = ScheduleEvaluator.nextRun(base, now))
+    }
+
+    private fun withBuiltin(entries: List<ScheduleEntry>): List<ScheduleEntry> =
+        if (entries.any { it.id == BUILTIN_CONSOLIDATE_ID }) {
+            entries
+        } else {
+            listOf(builtinEntry(clock())) + entries
+        }
 
     private suspend fun currentLocked(): List<ScheduleEntry> = decode(settings.getSetting(KEY_SCHEDULES))
 
@@ -156,6 +246,14 @@ class ScheduleStore(
 
     companion object {
         const val KEY_SCHEDULES = "director_schedules_v1"
+        const val BUILTIN_CONSOLIDATE_ID = "builtin-memory-consolidate"
+        const val BUILTIN_CONSOLIDATE_NAME = "Consolidate memory"
+        const val BUILTIN_CONSOLIDATE_TIME = "03:30"
+        const val BUILTIN_CONSOLIDATE_PROMPT =
+            "Run the scheduled memory consolidation. Call the memory tool with " +
+                "{\"action\":\"consolidate\"}, review the returned counts (kept, merged, dropped, " +
+                "updated), and report a one-line summary. Do not edit memory entries directly unless " +
+                "consolidation reports an error."
         const val MAX_SCHEDULES = 50
         const val MAX_NAME_CHARS = 100
         const val MAX_PROMPT_CHARS = 4000

@@ -146,7 +146,6 @@ fun CollabApp(viewModel: CollabViewModel) {
                         AppRoute.Wallpaper -> WallpaperScreen(state = state, viewModel = viewModel)
                         AppRoute.Node -> NodeSettingsScreen(state = state, viewModel = viewModel)
                         AppRoute.PairScanner -> PairScannerScreen(state = state, viewModel = viewModel)
-                        AppRoute.About -> AboutScreen(state = state, viewModel = viewModel)
                     }
                 }
             }
@@ -179,13 +178,6 @@ fun CollabApp(viewModel: CollabViewModel) {
                 request = request,
                 onSelect = { nodeId -> viewModel.selectNodeForTask(request.id, nodeId) },
                 onDismiss = { viewModel.dismissNodeSelection(request.id) },
-            )
-        }
-        state.pendingApproval?.let { request ->
-            ApprovalDialog(
-                request = request,
-                onApprove = { viewModel.approveAction(request.id) },
-                onDecline = { viewModel.declineAction(request.id) },
             )
         }
     }

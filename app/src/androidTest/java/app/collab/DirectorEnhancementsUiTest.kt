@@ -1,8 +1,10 @@
 package app.collab
 
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -10,6 +12,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -63,8 +67,32 @@ class DirectorEnhancementsUiTest {
 
         composeRule.onNodeWithTag("composer_input").performTextInput("Write a long answer")
         composeRule.waitForIdle()
+        val sendBounds = composeRule.onNodeWithTag("composer_action_button").fetchSemanticsNode().boundsInRoot
+        val sendComposerTop = composeRule.onNodeWithTag("composer_bar").fetchSemanticsNode().boundsInRoot.top
         composeRule.onNodeWithTag("composer_action_button").performClick()
         waitForTag("composer_stop_button")
+        val stopNode = composeRule.onNodeWithTag("composer_stop_button").fetchSemanticsNode()
+        val stopBounds = stopNode.boundsInRoot
+        val stopComposerTop = composeRule.onNodeWithTag("composer_bar").fetchSemanticsNode().boundsInRoot.top
+        assertTrue(
+            "stop morphs in the same slot: send=$sendBounds stop=$stopBounds " +
+                "sendRel=${sendBounds.top - sendComposerTop} stopRel=${stopBounds.top - stopComposerTop}",
+            kotlin.math.abs(stopBounds.left - sendBounds.left) <= 1f &&
+                kotlin.math.abs(stopBounds.width - sendBounds.width) <= 1f &&
+                kotlin.math.abs(stopBounds.height - sendBounds.height) <= 1f &&
+                kotlin.math.abs(
+                    (stopBounds.top - stopComposerTop) - (sendBounds.top - sendComposerTop),
+                ) <= 1.5f,
+        )
+        val stopDescription = stopNode.config[SemanticsProperties.ContentDescription].joinToString(", ")
+        assertTrue(
+            "stop description toggles: $stopDescription",
+            stopDescription.startsWith("Stop the current reply"),
+        )
+        assertTrue(
+            "one FAB only", composeRule.onAllNodesWithTag("composer_action_button").fetchSemanticsNodes().isEmpty(),
+        )
+        assertEquals(48f, stopNode.boundsInRoot.height / composeRule.density.density, 1f)
         CollabTestSupport.waitFor("partial stream visible") {
             viewModel.uiState.value.streamingText == "Partial streamed"
         }
@@ -73,7 +101,14 @@ class DirectorEnhancementsUiTest {
         CollabTestSupport.waitFor("director stopped") {
             !viewModel.uiState.value.directorActive && viewModel.uiState.value.pendingTriggersZero()
         }
-        waitForTagGone("composer_stop_button")
+        waitForTag("composer_action_button")
+        assertTrue(composeRule.onAllNodesWithTag("composer_stop_button").fetchSemanticsNodes().isEmpty())
+        val revertDescription = composeRule.onNodeWithTag("composer_action_button")
+            .fetchSemanticsNode().config[SemanticsProperties.ContentDescription].joinToString(", ")
+        assertTrue(
+            "send description restored: $revertDescription",
+            revertDescription.startsWith("Send message"),
+        )
         val stopped = viewModel.uiState.value.timeline.firstOrNull { it.status == "stopped" }
         assertEquals("Partial streamed", stopped?.content)
         assertTrue(
@@ -83,43 +118,49 @@ class DirectorEnhancementsUiTest {
     }
 
     @Test
-    fun approvalDialogBlocksTaskUntilConfirmed() {
-        val gateway = FakeUiNodeGateway().apply {
-            projects = listOf(ProjectInfo("proj", "Collab App", "/work", 0))
-            agents = fakeNodeAgents()
-        }
-        val kimi = FakeUiKimiGateway().apply {
-            enqueue(taskCompletion("call_task"))
-            enqueue(textCompletion("Delegated safely"))
-        }
-        assertTrue(runBlocking { app.container.resetForTests(gateway, kimi) })
-        runBlocking {
-            val stores = app.container.stores!!
-            stores.cache.savePaired(CollabTestSupport.pairedNode())
-            stores.settings.saveApiKey("test-key")
-        }
+    fun composerActionMorphsBetweenSendAndStop() {
+        val kimi = BlockingUiKimiGateway("Streaming body")
+        assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), kimi) })
+        runBlocking { app.container.stores!!.settings.saveApiKey("test-key") }
         launch()
         waitForKeyPresent()
 
-        composeRule.onNodeWithTag("composer_input").performTextInput("Delegate the work")
+        composeRule.onNodeWithTag("composer_action_button").assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithTag("composer_stop_button").fetchSemanticsNodes().isEmpty())
+
+        composeRule.onNodeWithTag("composer_input").performTextInput("Start streaming")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("composer_action_button").performClick()
-        CollabTestSupport.waitFor("approval pending in state") {
-            viewModel.uiState.value.pendingApproval != null
+        CollabTestSupport.waitFor("stream active") {
+            viewModel.uiState.value.directorActive && viewModel.uiState.value.draft.isBlank()
         }
-        waitForTag("approval_dialog")
+        waitForTag("composer_stop_button")
+
+        // Long press still opens the context breakdown while the FAB shows Stop.
+        composeRule.onNodeWithTag("composer_stop_button").performTouchInput { longClick() }
+        waitForTag("context_detail_panel")
+        composeRule.onNodeWithTag("context_detail_scrim").performClick()
+        waitForTagGone("context_detail_panel")
+
+        // Typing flips the slot back to Send (send replaces the running turn).
+        composeRule.onNodeWithTag("composer_input").performTextInput("replace it")
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Project: proj").assertExists()
-        composeRule.onNodeWithText("Brief: UI approval task").assertExists()
-        composeRule.onNodeWithTag("approval_confirm").assertIsDisplayed()
-        assertTrue("worker must not be created before confirm", gateway.createWorkerRequests.isEmpty())
-        composeRule.onNodeWithTag("approval_confirm").performClick()
-        waitForTagGone("approval_dialog")
-        CollabTestSupport.waitFor("worker created after approval") { gateway.createWorkerRequests.size == 1 }
-        CollabTestSupport.waitFor("assistant answered after approval") {
-            viewModel.uiState.value.timeline.any { it.content == "Delegated safely" }
+        waitForTag("composer_action_button")
+        assertTrue(composeRule.onAllNodesWithTag("composer_stop_button").fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithTag("composer_action_button").performTouchInput { longClick() }
+        waitForTag("context_detail_panel")
+        composeRule.onNodeWithTag("context_detail_scrim").performClick()
+        waitForTagGone("context_detail_panel")
+
+        // Clearing the draft while streaming returns to Stop; a tap stops without sending.
+        composeRule.onNodeWithTag("composer_input").performTextReplacement("")
+        composeRule.waitForIdle()
+        waitForTag("composer_stop_button")
+        composeRule.onNodeWithTag("composer_stop_button").performClick()
+        CollabTestSupport.waitFor("stopped") {
+            !viewModel.uiState.value.directorActive && viewModel.uiState.value.pendingTriggersZero()
         }
-        assertEquals("proj", gateway.createWorkerRequests.single().projectId)
+        waitForTag("composer_action_button")
     }
 
     @Test
@@ -147,7 +188,7 @@ class DirectorEnhancementsUiTest {
         }
         launch()
         CollabTestSupport.waitFor("schedules loaded") {
-            viewModel.uiState.value.schedules.size == 2
+            viewModel.uiState.value.schedules.size == 3
         }
         composeRule.onNodeWithTag("composer_functions_button").performClick()
         waitForTag("function_sheet")
@@ -174,7 +215,7 @@ class DirectorEnhancementsUiTest {
     }
 
     @Test
-    fun agentSettingsShowsAutoApproveBudgetAndMemorySection() {
+    fun agentSettingsShowsMemorySectionWithoutApprovalControls() {
         assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), FakeUiKimiGateway()) })
         runBlocking {
             val stores = app.container.stores!!
@@ -196,13 +237,11 @@ class DirectorEnhancementsUiTest {
         composeRule.onNodeWithTag("agent_row_director").performClick()
         waitForTag("settings_agent_screen")
 
-        composeRule.onNodeWithTag("agent_auto_approve_switch", useUnmergedTree = true)
-            .performScrollTo()
-            .performClick()
-        CollabTestSupport.waitFor("auto approve persisted") {
-            runBlocking { app.container.stores!!.settings.isAutoApprove() }
-        }
-        composeRule.onNodeWithTag("agent_token_budget_text").performScrollTo().assertIsDisplayed()
+        assertTrue(
+            "approval toggle and token-budget field are removed",
+            listOf("agent_auto_approve_switch", "agent_token_budget_field", "agent_token_budget_text")
+                .all { tag -> composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty() },
+        )
 
         composeRule.onNodeWithTag("director_memory_section").performScrollTo()
         composeRule.onNodeWithTag("memory_entry_global_coding-style").performScrollTo().assertIsDisplayed()

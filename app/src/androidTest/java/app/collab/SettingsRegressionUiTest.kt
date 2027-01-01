@@ -160,7 +160,7 @@ class SettingsRegressionUiTest {
         waitForTag("child_agent_group_tier_good")
         waitForTag("child_agent_group_tier_slow")
         composeRule.onNodeWithText("Small").assertIsDisplayed()
-        composeRule.onNodeWithText("Lightweight").assertIsDisplayed()
+        composeRule.onNodeWithText("Single-step tasks").assertIsDisplayed()
         composeRule.onNodeWithTag("child_agent_group_tier_small").performClick()
         waitForTag("settings_child_agent_detail_screen")
         waitForTag("child_agent_detail_summary")

@@ -160,6 +160,7 @@ private class NoticeDirectorGateway(private val answer: String) : DirectorGatewa
         reasoningEffort: String,
         onDelta: (ModelDelta) -> Unit,
     ): ModelCompletion {
+        maintenanceCompletion(messages)?.let { return it }
         requests++
         onDelta(ModelDelta(content = answer))
         return ModelCompletion(
@@ -211,6 +212,7 @@ private class NoticeHarness {
         val tools = DirectorTools(
             todos = TodoStore(FakeTodoDao(), now),
             settings = settings,
+            memory = testMemoryStore(settings, now),
             cache = FakeNodeDataStore(paired = null),
                 workers = WorkerSummaryStore(),
             gateway = FakeNodeGateway(),

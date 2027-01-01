@@ -23,7 +23,7 @@ class DirectorMultiNodeCatalogTest : DirectorMultiNodeFixture() {
         gateway.nodeProjects["node-2"] = listOf(project("p2"))
         gateway.nodeAgents["node-2"] = listOf(agent(ChildAgentTier.SMALL))
 
-        val raw = tool("agent_list", "{}")
+        val raw = tool("agent", """{"action":"list"}""")
         val agents = parse(raw)["agents"]!!.jsonArray
         assertEquals(6, agents.size)
         val first = agents[0].jsonObject
@@ -65,17 +65,17 @@ class DirectorMultiNodeCatalogTest : DirectorMultiNodeFixture() {
 
         // A second call is served from the refreshed in-memory catalog without more Node calls.
         val callsBefore = gateway.calls.size
-        tool("agent_list", "{}", "second")
+        tool("agent", """{"action":"list"}""", "second")
         assertEquals(callsBefore, gateway.calls.size)
     }
 
     @Test
-    fun projectListAggregatesAllNodesWithLabelsAndFetchesCatalogs() = runTest {
+    fun projectListAggregatesAllNodesViaProjectListRoute() = runTest {
         catalogs("node-1", listOf(project("p1", "App One")), listOf(agent()))
-        gateway.nodeProjects["node-2"] = listOf(project("p2", "App Two"))
-        gateway.nodeAgents["node-2"] = listOf(agent())
+        catalogs("node-2", listOf(project("p2", "App Two")), listOf(agent()))
+        gateway.projectListHandler = { connection -> nodeData.catalog.projects(connection.nodeId) }
 
-        val projects = parse(tool("project_list", "{}"))["projects"]!!.jsonArray
+        val projects = parse(tool("project", """{"action":"list"}"""))["projects"]!!.jsonArray
         assertEquals(2, projects.size)
         assertEquals(
             listOf("nodeId", "nodeName", "id", "name", "root", "activeWorkers"),
@@ -88,8 +88,7 @@ class DirectorMultiNodeCatalogTest : DirectorMultiNodeFixture() {
         assertEquals("node-2", projects[1].jsonObject["nodeId"]!!.jsonPrimitive.content)
         assertEquals("Laptop", projects[1].jsonObject["nodeName"]!!.jsonPrimitive.content)
         assertEquals("p2", projects[1].jsonObject["id"]!!.jsonPrimitive.content)
-        assertEquals(listOf("p2"), nodeData.catalog.projects("node-2").map { it.id })
-        assertEquals(listOf("small"), nodeData.catalog.agents("node-2").map { it.id })
+        assertEquals(2, gateway.projectListCalls)
     }
 
     @Test
@@ -97,7 +96,7 @@ class DirectorMultiNodeCatalogTest : DirectorMultiNodeFixture() {
         catalogs("node-1", listOf(project("p1")), listOf(agent()))
         catalogs("node-2", listOf(project("p2")), listOf(agent()))
 
-        val raw = tool("task", """{"projectId":"p1","tier":"small","brief":"Build it"}""")
+        val raw = tool("task", """{"action":"start","projectId":"p1","tier":"small","brief":"Build it"}""")
         val created = parse(raw)
         assertTrue(created.containsKey("id"))
         assertNull(selection.pending.value)
@@ -127,7 +126,7 @@ class DirectorMultiNodeCatalogTest : DirectorMultiNodeFixture() {
         listOf("small", "good", "slow").forEach { tier ->
             val raw = tool(
                 "task",
-                """{"nodeId":"node-1","projectId":"p1","tier":"$tier","brief":"Omp $tier"}""",
+                """{"action":"start","nodeId":"node-1","projectId":"p1","tier":"$tier","brief":"Omp $tier"}""",
                 "omp-$tier",
             )
             assertTrue(parse(raw).containsKey("id"))
@@ -137,7 +136,7 @@ class DirectorMultiNodeCatalogTest : DirectorMultiNodeFixture() {
             gateway.workerCreateRequests.map { it.profileId },
         )
 
-        val rawList = tool("agent_list", "{}", "omp-list")
+        val rawList = tool("agent", """{"action":"list"}""", "omp-list")
         val rows = parse(rawList)["agents"]!!.jsonArray.map { it.jsonObject }
         assertEquals(6, rows.size)
         assertEquals(
@@ -161,7 +160,7 @@ class DirectorMultiNodeCatalogTest : DirectorMultiNodeFixture() {
 
         val raw = tool(
             "task",
-            """{"nodeId":"node-2","projectId":"p1","tier":"small","brief":"Build it"}""",
+            """{"action":"start","nodeId":"node-2","projectId":"p1","tier":"small","brief":"Build it"}""",
         )
         assertTrue(parse(raw).containsKey("id"))
         assertNull(selection.pending.value)
@@ -175,7 +174,7 @@ class DirectorMultiNodeCatalogTest : DirectorMultiNodeFixture() {
         catalogs("node-2", listOf(project("p1", "Shared")), listOf(agent()))
 
         val pendingResult = async {
-            tool("task", """{"projectId":"p1","tier":"small","brief":"Build it"}""")
+            tool("task", """{"action":"start","projectId":"p1","tier":"small","brief":"Build it"}""")
         }
         val request = awaitPending()
         assertEquals(listOf("node-1", "node-2"), request.candidates.map { it.nodeId })
@@ -196,7 +195,7 @@ class DirectorMultiNodeCatalogTest : DirectorMultiNodeFixture() {
         catalogs("node-2", listOf(project("p1")), listOf(agent()))
 
         val pendingResult = async {
-            tool("task", """{"projectId":"p1","tier":"small","brief":"Build it"}""")
+            tool("task", """{"action":"start","projectId":"p1","tier":"small","brief":"Build it"}""")
         }
         val request = awaitPending()
         assertTrue(selection.dismiss(request.id))
@@ -223,7 +222,7 @@ class DirectorMultiNodeCatalogTest : DirectorMultiNodeFixture() {
 
         val raw = tool(
             "task",
-            """{"nodeId":"node-missing","projectId":"p1","tier":"small","brief":"Build it"}""",
+            """{"action":"start","nodeId":"node-missing","projectId":"p1","tier":"small","brief":"Build it"}""",
         )
         assertEquals("no_such_agent_or_project", errorCode(raw))
         val candidates = error(raw)["candidates"]!!.jsonArray
@@ -238,7 +237,7 @@ class DirectorMultiNodeCatalogTest : DirectorMultiNodeFixture() {
 
         val missing = tool(
             "task",
-            """{"projectId":"missing","tier":"small","brief":"Build it"}""",
+            """{"action":"start","projectId":"missing","tier":"small","brief":"Build it"}""",
             "missing",
         )
         assertEquals("no_such_agent_or_project", errorCode(missing))
@@ -250,20 +249,20 @@ class DirectorMultiNodeCatalogTest : DirectorMultiNodeFixture() {
         catalogs("node-1", listOf(project("p1")), listOf(agent()))
         catalogs("node-2", listOf(project("p1")), listOf(agent()))
 
-        val ambiguous = tool("project_read", """{"projectId":"p1","path":"README.md"}""")
+        val ambiguous = tool("project", """{"action":"read","projectId":"p1","path":"README.md"}""")
         assertEquals("node_ambiguous", errorCode(ambiguous))
         val candidates = error(ambiguous)["candidates"]!!.jsonArray
         assertEquals(2, candidates.size)
         assertEquals("node-1", candidates[0].jsonObject["nodeId"]!!.jsonPrimitive.content)
-        assertTrue(gateway.readProjectNodes.isEmpty())
+        assertTrue(gateway.projectReadCalls.isEmpty())
 
         val explicit = tool(
-            "project_read",
-            """{"nodeId":"node-2","projectId":"p1","path":"README.md"}""",
+            "project",
+            """{"action":"read","nodeId":"node-2","projectId":"p1","path":"README.md"}""",
             "explicit",
         )
         assertTrue(parse(explicit).containsKey("content") || !explicit.contains("\"error\""))
-        assertEquals(listOf("node-2"), gateway.readProjectNodes)
+        assertEquals(listOf("node-2"), gateway.projectReadCalls.map { it.nodeId })
     }
 
     @Test
@@ -271,7 +270,7 @@ class DirectorMultiNodeCatalogTest : DirectorMultiNodeFixture() {
         catalogs("node-1", listOf(project("p1")), listOf(agent()))
         catalogs("node-2", listOf(project("p2")), listOf(agent()))
 
-        tool("project_read", """{"projectId":"p2"}""")
-        assertEquals(listOf("node-2"), gateway.readProjectNodes)
+        tool("project", """{"action":"read","projectId":"p2"}""")
+        assertEquals(listOf("node-2"), gateway.projectReadCalls.map { it.nodeId })
     }
 }

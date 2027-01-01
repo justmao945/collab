@@ -5,9 +5,8 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,7 +23,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -63,6 +62,7 @@ import app.collab.data.ChatStore
 import app.collab.director.DirectorPhase
 import app.collab.model.WorkerDisplay
 import app.collab.model.WorkerSummary
+import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 
@@ -107,12 +107,16 @@ internal fun TimelineRow(
     workerNodeLabel: String? = null,
     onOpenWorker: (String, String?) -> Unit,
     onRetry: (String) -> Unit = {},
+    hazeState: HazeState? = null,
+    glassReduced: Boolean = false,
 ) {
     when (item.role) {
-        ChatStore.ROLE_USER -> UserBubble(item)
-        ChatStore.ROLE_TASK -> TaskCard(item, worker, workerNodeId, workerNodeLabel, onOpenWorker)
+        ChatStore.ROLE_USER -> UserBubble(item, hazeState, glassReduced)
+        ChatStore.ROLE_TASK -> TaskCard(
+            item, worker, workerNodeId, workerNodeLabel, onOpenWorker, hazeState, glassReduced,
+        )
         ChatStore.ROLE_EVENT -> WorkerEventRow(item)
-        else -> AssistantRow(item, onRetry)
+        else -> AssistantRow(item, onRetry, hazeState, glassReduced)
     }
 }
 
@@ -137,8 +141,12 @@ private fun WorkerEventRow(item: TimelineItem) {
 }
 
 @Composable
-private fun UserBubble(item: TimelineItem) {
+private fun UserBubble(item: TimelineItem, hazeState: HazeState?, glassReduced: Boolean) {
     val palette = LocalCollabColors.current
+    val spec = GlassSpec.forStreaming(
+        GlassSpec.userBubble(isSystemInDarkTheme(), palette.userBubble),
+        glassReduced,
+    )
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -153,17 +161,16 @@ private fun UserBubble(item: TimelineItem) {
                     .testTag("timeline_schedule_badge"),
             )
         }
-        Surface(
+        GlassCard(
+            hazeState = hazeState,
+            spec = spec,
             shape = RoundedCornerShape(
                 topStart = 20.dp,
                 topEnd = 20.dp,
                 bottomEnd = 6.dp,
                 bottomStart = 20.dp,
             ),
-            color = palette.userBubble,
-            contentColor = palette.onUserBubble,
-            tonalElevation = 0.dp,
-            shadowElevation = 0.dp,
+            border = false,
             modifier = Modifier
                 .align(Alignment.End)
                 .widthIn(max = 296.dp),
@@ -173,6 +180,7 @@ private fun UserBubble(item: TimelineItem) {
                 style = MaterialTheme.typography.bodyLarge,
                 fontSize = 15.sp,
                 lineHeight = 23.sp,
+                color = palette.onUserBubble,
                 modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
             )
         }
@@ -180,218 +188,85 @@ private fun UserBubble(item: TimelineItem) {
 }
 
 @Composable
-private fun AssistantRow(item: TimelineItem, onRetry: (String) -> Unit) {
+private fun AssistantRow(
+    item: TimelineItem,
+    onRetry: (String) -> Unit,
+    hazeState: HazeState?,
+    glassReduced: Boolean,
+) {
+    val dark = isSystemInDarkTheme()
+    val cardSpec = GlassSpec.forStreaming(GlassSpec.card(dark), glassReduced)
+    val errorSpec = GlassSpec.forStreaming(
+        GlassSpec.error(dark, MaterialTheme.colorScheme.errorContainer),
+        glassReduced,
+    )
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 12.dp)
+            .padding(top = 4.dp, bottom = 12.dp)
             .testTag("timeline_assistant"),
     ) {
         AssistantMessageHeader()
-        when {
-            item.status == ChatStore.STATUS_ERROR_NO_KEY -> {
-                Spacer(Modifier.height(9.dp))
-                ErrorMessage(text = stringResource(R.string.error_no_api_key))
-                RetryRow(item, onRetry)
-            }
-
-            item.status == ChatStore.STATUS_ERROR -> {
-                Spacer(Modifier.height(9.dp))
-                ErrorMessage(
-                    text = if (item.content.isBlank()) {
-                        stringResource(R.string.message_error_generic)
-                    } else {
-                        stringResource(R.string.message_error_label, item.content)
-                    },
-                )
-                RetryRow(item, onRetry)
-            }
-
-            item.status == ChatStore.STATUS_STOPPED -> {
-                if (item.content.isNotBlank()) {
-                    Spacer(Modifier.height(9.dp))
-                    MarkdownText(
-                        markdown = item.content,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+        Spacer(Modifier.height(10.dp))
+        GlassCard(
+            hazeState = hazeState,
+            spec = cardSpec,
+            shape = RoundedCornerShape(20.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                item.activePhase?.let { phase -> DirectorActivityIndicator(phase) }
+                when {
+                    item.status == ChatStore.STATUS_ERROR_NO_KEY -> ErrorMessage(
+                        text = stringResource(R.string.error_no_api_key),
+                        spec = errorSpec,
+                        hazeState = hazeState,
                     )
-                    Spacer(Modifier.height(4.dp))
-                } else {
-                    Spacer(Modifier.height(9.dp))
-                }
-                Text(
-                    text = stringResource(R.string.message_stopped),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
 
-            else -> {
-                if (item.content.isNotBlank()) {
-                    Spacer(Modifier.height(9.dp))
-                    if (item.streaming) {
-                        SmoothStreamingText(text = item.content)
-                    } else {
-                        MarkdownText(
-                            markdown = item.content,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontSize = 15.sp,
+                    item.status == ChatStore.STATUS_ERROR -> ErrorMessage(
+                        text = if (item.content.isBlank()) {
+                            stringResource(R.string.message_error_generic)
+                        } else {
+                            stringResource(R.string.message_error_label, item.content)
+                        },
+                        spec = errorSpec,
+                        hazeState = hazeState,
+                    )
+
+                    item.status == ChatStore.STATUS_STOPPED -> {
+                        if (item.content.isNotBlank()) {
+                            MarkdownText(
+                                markdown = item.content,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.message_stopped),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                }
-                item.activePhase?.let { phase ->
-                    if (item.content.isNotBlank()) {
-                        Spacer(Modifier.height(8.dp))
-                    } else {
-                        Spacer(Modifier.height(4.dp))
+
+                    else -> if (item.content.isNotBlank()) {
+                        if (item.streaming) {
+                            SmoothStreamingText(text = item.content)
+                        } else {
+                            MarkdownText(
+                                markdown = item.content,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontSize = 15.sp,
+                            )
+                        }
                     }
-                    DirectorActivityIndicator(phase)
                 }
             }
         }
-    }
-}
-
-/**
- * Reveals streamed characters at a steady frame-paced cadence instead of exposing each network
- * burst as one large jump. Compose Text keeps live updates cheap; the completed reply switches to
- * the native Markwon renderer once the round settles.
- */
-@Composable
-private fun SmoothStreamingText(
-    text: String,
-    modifier: Modifier = Modifier,
-) {
-    var revealed by rememberSaveable { mutableIntStateOf(0) }
-    val latestText = rememberUpdatedState(text)
-    LaunchedEffect(Unit) {
-        var position = revealed.toFloat()
-        var lastFrame = withFrameNanos { it }
-        while (isActive) {
-            val targetLength = latestText.value.length
-            if (targetLength < position) position = targetLength.toFloat()
-            if (position >= targetLength) {
-                // Caught up: sleep until more text arrives instead of burning a frame every vsync.
-                snapshotFlow { latestText.value.length }.first { it > position.toInt() }
-                lastFrame = withFrameNanos { it }
-                continue
-            }
-            val frame = withFrameNanos { it }
-            val elapsedMs = ((frame - lastFrame) / 1_000_000L).coerceAtLeast(0L)
-            lastFrame = frame
-            val currentTarget = latestText.value.length
-            if (currentTarget < position) position = currentTarget.toFloat()
-            val next = StreamPacing.advance(position, currentTarget, elapsedMs)
-            if (next != position) {
-                position = next
-                val shown = position.toInt().coerceIn(0, currentTarget)
-                if (shown != revealed) revealed = shown
-            }
-        }
-    }
-    val visible = remember(text, revealed) {
-        text.take(revealed.coerceIn(0, text.length))
-    }
-    val transition = rememberInfiniteTransition(label = "stream cursor")
-    val cursorAlpha by transition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.9f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 700),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "stream cursor alpha",
-    )
-    val primary = MaterialTheme.colorScheme.primary
-    val display = remember(visible, cursorAlpha, primary) {
-        buildAnnotatedString {
-            append(visible)
-            withStyle(SpanStyle(color = primary.copy(alpha = cursorAlpha))) {
-                append("▍")
-            }
-        }
-    }
-    Text(
-        text = display,
-        modifier = modifier.testTag("assistant_stream_text"),
-        style = MaterialTheme.typography.bodyLarge.copy(
-            fontSize = 15.sp,
-            lineHeight = 26.sp,
-            color = MaterialTheme.colorScheme.onSurface,
-        ),
-    )
-}
-
-@Composable
-private fun DirectorActivityIndicator(phase: DirectorPhase) {
-    Row(
-        modifier = Modifier
-            .testTag("assistant_activity")
-            .semantics { liveRegion = LiveRegionMode.Polite }
-            .padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CircularProgressIndicator(
-            modifier = Modifier
-                .size(13.dp)
-                .testTag("assistant_activity_animation"),
-            strokeWidth = 1.7.dp,
-            color = MaterialTheme.colorScheme.primary,
-        )
-        Spacer(Modifier.width(6.dp))
-        Text(
-            text = stringResource(directorPhaseLabel(phase)),
-            style = MaterialTheme.typography.labelMedium,
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.testTag("assistant_activity_status"),
-        )
-    }
-}
-
-private fun directorPhaseLabel(phase: DirectorPhase): Int = when (phase) {
-    DirectorPhase.THINKING -> R.string.director_thinking
-    DirectorPhase.RESPONDING -> R.string.director_responding
-    DirectorPhase.TOOL_CALLING -> R.string.director_calling_tools
-}
-
-@Composable
-private fun RetryRow(item: TimelineItem, onRetry: (String) -> Unit) {
-    if (item.id.startsWith("error:worker:") || item.id == "error:context") return
-    if (!item.id.startsWith("error:")) return
-    val description = stringResource(R.string.director_retry_description)
-    TextButton(
-        onClick = { onRetry(item.id.removePrefix("error:")) },
-        modifier = Modifier
-            .testTag("timeline_retry")
-            .semantics { contentDescription = description },
-    ) {
-        Text(
-            text = stringResource(R.string.director_retry_action),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-            fontWeight = FontWeight.SemiBold,
-        )
-    }
-}
-
-@Composable
-private fun ErrorMessage(text: String) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.errorContainer,
-        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-        tonalElevation = 0.dp,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyMedium,
-            fontSize = 14.sp,
-            lineHeight = 21.sp,
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
-        )
+        RetryRow(item, onRetry)
     }
 }
 
@@ -402,6 +277,8 @@ private fun TaskCard(
     workerNodeId: String?,
     workerNodeLabel: String?,
     onOpenWorker: (String, String?) -> Unit,
+    hazeState: HazeState?,
+    glassReduced: Boolean,
 ) {
     val workerId = item.refId
     val title = worker?.name?.takeIf { it.isNotBlank() }
@@ -411,6 +288,8 @@ private fun TaskCard(
     val status = worker?.status ?: item.status
     val activity = worker?.currentActivity?.takeIf { it.isNotBlank() }
     val error = worker?.error?.takeIf { it.isNotBlank() }
+    val tier = worker?.let { WorkerCardLogic.tier(it) }
+    val spec = GlassSpec.forStreaming(GlassSpec.card(isSystemInDarkTheme()), glassReduced)
     // Legacy persisted task rows can contain old brief/result in item.content; always ignore it.
     val summary = when {
         error != null -> stringResource(R.string.worker_error_label, error)
@@ -427,9 +306,7 @@ private fun TaskCard(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.surface)
-            .border(1.dp, LocalCollabColors.current.cardBorder, shape)
+            .glassSurface(hazeState, shape, spec)
             .then(clickableModifier)
             .testTag("timeline_task"),
     ) {
@@ -440,7 +317,7 @@ private fun TaskCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(11.dp),
         ) {
-            WorkerGlyph(status = status, size = 40.dp)
+            TierIcon(tier = tier, size = 40.dp)
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -466,6 +343,16 @@ private fun TaskCard(
                         label = workerNodeLabel,
                         modifier = Modifier.testTag("timeline_task_node_${workerId.orEmpty()}"),
                     )
+                }
+                if (worker != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        WorkerTierChip(tier = tier)
+                        WorkerPhaseChip(worker = worker)
+                    }
+                    WorkerMetricsLine(worker = worker)
                 }
                 if (summary.isNotBlank()) {
                     Text(

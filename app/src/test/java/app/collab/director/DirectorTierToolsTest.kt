@@ -61,10 +61,10 @@ class DirectorTierToolsTest {
             FakeSettingsDao(),
             SecretBox(JvmAesGcmCipher(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())),
         )
-        kotlinx.coroutines.runBlocking { settings.setAutoApprove(true) }
         tools = DirectorTools(
             todos = TodoStore(FakeTodoDao(), clock = { 1000L }),
             settings = settings,
+            memory = testMemoryStore(settings, { 1000L }),
             cache = nodeData,
             workers = WorkerSummaryStore(),
             gateway = gateway,
@@ -99,7 +99,7 @@ class DirectorTierToolsTest {
         tiers.forEach { tier ->
             val raw = tool(
                 "task",
-                """{"projectId":"p1","tier":"$tier","brief":"Builtin $tier"}""",
+                """{"action":"start","projectId":"p1","tier":"$tier","brief":"Builtin $tier"}""",
                 "t-builtin-$tier",
             )
             assertTrue(parse(raw).containsKey("id"))
@@ -114,7 +114,7 @@ class DirectorTierToolsTest {
         tiers.forEach { tier ->
             val raw = tool(
                 "task",
-                """{"projectId":"p1","tier":"$tier","brief":"Omp $tier"}""",
+                """{"action":"start","projectId":"p1","tier":"$tier","brief":"Omp $tier"}""",
                 "t-omp-$tier",
             )
             assertTrue(parse(raw).containsKey("id"))
@@ -125,7 +125,7 @@ class DirectorTierToolsTest {
         )
         assertEquals(3, gateway.workerCreateRequests.size)
 
-        val invalid = tool("task", """{"projectId":"p1","tier":"huge","brief":"Bad"}""", "t-bad")
+        val invalid = tool("task", """{"action":"start","projectId":"p1","tier":"huge","brief":"Bad"}""", "t-bad")
         assertEquals("invalid_tier", errorCode(invalid))
         assertEquals(3, gateway.workerCreateRequests.size)
     }
@@ -138,7 +138,7 @@ class DirectorTierToolsTest {
             fakeNodeAgents(ompConfigured = false),
         )
         settings.setChildAgentExecutor(ChildAgentExecutorIds.OMP)
-        val rows = parse(tool("agent_list", "{}"))["agents"]!!.jsonArray.map { it.jsonObject }
+        val rows = parse(tool("agent", """{"action":"list"}"""))["agents"]!!.jsonArray.map { it.jsonObject }
         assertEquals(3, rows.size)
         assertEquals(listOf("omp", "omp", "omp"), rows.map { it["executor"]!!.jsonPrimitive.content })
         assertEquals(
@@ -175,13 +175,13 @@ class DirectorTierToolsTest {
 
         val created = tool(
             "task",
-            """{"projectId":"p1","tier":"small","brief":"Claude small"}""",
+            """{"action":"start","projectId":"p1","tier":"small","brief":"Claude small"}""",
             "t-claude",
         )
         assertTrue(parse(created).containsKey("id"))
         assertEquals(listOf("claude-small"), gateway.workerCreateRequests.map { it.profileId })
 
-        val rows = parse(tool("agent_list", "{}", "list-claude"))["agents"]!!
+        val rows = parse(tool("agent", """{"action":"list"}""", "list-claude"))["agents"]!!
             .jsonArray.map { it.jsonObject }
         val small = rows.first { it["tier"]!!.jsonPrimitive.content == "small" }
         assertEquals("claude", small["executor"]!!.jsonPrimitive.content)
@@ -189,7 +189,7 @@ class DirectorTierToolsTest {
         assertEquals(true, small["configured"]!!.jsonPrimitive.content.toBoolean())
 
         // Missing catalog rows for the single selected executor emit empty ids and configured:false.
-        val rowsAll = parse(tool("agent_list", "{}", "list-missing"))["agents"]!!
+        val rowsAll = parse(tool("agent", """{"action":"list"}""", "list-missing"))["agents"]!!
             .jsonArray.map { it.jsonObject }
         val good = rowsAll.first { it["tier"]!!.jsonPrimitive.content == "good" }
         assertEquals("claude", good["executor"]!!.jsonPrimitive.content)
@@ -199,7 +199,7 @@ class DirectorTierToolsTest {
 
         val absent = tool(
             "task",
-            """{"projectId":"p1","tier":"good","brief":"No claude good"}""",
+            """{"action":"start","projectId":"p1","tier":"good","brief":"No claude good"}""",
             "t-good-claude",
         )
         assertEquals("no_such_agent_or_project", errorCode(absent))

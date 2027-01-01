@@ -10,14 +10,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -29,7 +35,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.collab.R
+import app.collab.data.ScheduleStore
 import app.collab.schedule.ScheduleEntry
+import app.collab.schedule.ScheduleEvaluator
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -39,8 +47,20 @@ internal fun SchedulesSection(
     schedules: List<ScheduleEntry>,
     onToggle: (String, Boolean) -> Unit,
     onDelete: (String) -> Unit,
+    onUpdateTime: (String, String) -> Unit,
 ) {
     if (schedules.isEmpty()) return
+    var editing by remember { mutableStateOf<ScheduleEntry?>(null) }
+    editing?.let { schedule ->
+        ScheduleTimeDialog(
+            schedule = schedule,
+            onDismiss = { editing = null },
+            onSave = { time ->
+                onUpdateTime(schedule.id, time)
+                editing = null
+            },
+        )
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -75,6 +95,7 @@ internal fun SchedulesSection(
                 schedule = schedule,
                 onToggle = { enabled -> onToggle(schedule.id, enabled) },
                 onDelete = { onDelete(schedule.id) },
+                onEditTime = { editing = schedule },
             )
         }
     }
@@ -85,9 +106,11 @@ private fun ScheduleCard(
     schedule: ScheduleEntry,
     onToggle: (Boolean) -> Unit,
     onDelete: () -> Unit,
+    onEditTime: () -> Unit,
 ) {
-    val enabledDescription = stringResource(R.string.schedule_enabled_description, schedule.name)
-    val deleteDescription = stringResource(R.string.schedule_delete_description, schedule.name)
+    val displayName = scheduleDisplayName(schedule)
+    val enabledDescription = stringResource(R.string.schedule_enabled_description, displayName)
+    val deleteDescription = stringResource(R.string.schedule_delete_description, displayName)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -108,15 +131,38 @@ private fun ScheduleCard(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                Text(
-                    text = schedule.name,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = displayName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (schedule.builtin) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier.testTag("schedule_builtin_badge_${schedule.id}"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.schedule_builtin_badge),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
                 Text(
                     text = cadenceLabel(schedule),
                     style = MaterialTheme.typography.bodySmall,
@@ -149,21 +195,104 @@ private fun ScheduleCard(
                     .testTag("schedule_switch_${schedule.id}")
                     .semantics { contentDescription = enabledDescription },
             )
-            IconButton(
-                onClick = onDelete,
-                modifier = Modifier
-                    .size(44.dp)
-                    .testTag("schedule_delete_${schedule.id}"),
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Delete,
-                    contentDescription = deleteDescription,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
+            if (schedule.kind == ScheduleEntry.KIND_DAILY) {
+                TextButton(
+                    onClick = onEditTime,
+                    modifier = Modifier.testTag("schedule_time_edit_${schedule.id}"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.schedule_edit_time),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontSize = 12.sp,
+                    )
+                }
+            }
+            if (!schedule.builtin) {
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .testTag("schedule_delete_${schedule.id}"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = deleteDescription,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
         }
     }
+}
+
+@Composable
+private fun scheduleDisplayName(schedule: ScheduleEntry): String =
+    if (schedule.builtin && schedule.id == ScheduleStore.BUILTIN_CONSOLIDATE_ID) {
+        stringResource(R.string.schedule_builtin_consolidate_name)
+    } else {
+        schedule.name
+    }
+
+@Composable
+private fun ScheduleTimeDialog(
+    schedule: ScheduleEntry,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    var time by remember(schedule.id, schedule.localTime) {
+        mutableStateOf(schedule.localTime.orEmpty())
+    }
+    val valid = ScheduleEvaluator.parseLocalTime(time) != null
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("schedule_time_dialog"),
+        title = { Text(stringResource(R.string.schedule_time_dialog_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = scheduleDisplayName(schedule),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                OutlinedTextField(
+                    value = time,
+                    onValueChange = { time = it },
+                    label = { Text(stringResource(R.string.schedule_time_input_label)) },
+                    singleLine = true,
+                    isError = time.isNotBlank() && !valid,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("schedule_time_input"),
+                )
+                if (time.isNotBlank() && !valid) {
+                    Text(
+                        text = stringResource(R.string.schedule_time_invalid),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSave(time.trim()) },
+                enabled = valid,
+                modifier = Modifier.testTag("schedule_time_save"),
+            ) {
+                Text(stringResource(R.string.action_save))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("schedule_time_cancel"),
+            ) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        },
+    )
 }
 
 @Composable

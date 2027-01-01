@@ -289,22 +289,7 @@ internal fun ChildAgentGroupTierCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(13.dp))
-                        .background(
-                            if (item != null) accent.copy(alpha = 0.13f) else muted.copy(alpha = 0.10f),
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painter = painterResource(tierIconRes(tier)),
-                        contentDescription = null,
-                        tint = if (item != null) accent else muted.copy(alpha = 0.55f),
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
+                TierIcon(tier = tier, enabled = item != null, size = 40.dp)
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(2.dp),

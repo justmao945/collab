@@ -76,6 +76,7 @@ class DirectorTaskWaitTest {
         tools = DirectorTools(
             todos = TodoStore(FakeTodoDao(), clock = { 1L }),
             settings = settings,
+            memory = testMemoryStore(settings, { 1L }),
             cache = nodeData,
             workers = workers,
             gateway = gateway,
@@ -96,8 +97,8 @@ class DirectorTaskWaitTest {
         val raw = tools.execute(
             ModelToolCall(
                 "wait1",
-                "task_wait",
-                """{"taskIds":["w-failed","w-idle","w-failed"]}""",
+                "task",
+                """{"action":"wait","taskIds":["w-failed","w-idle","w-failed"]}""",
             ),
             "assistant:1",
         )
@@ -119,23 +120,23 @@ class DirectorTaskWaitTest {
     fun invalidAndUnknownTaskWaitArgumentsFailDeterministically() = runTest {
         workers.replaceAuthoritative("node-1", listOf(worker("w1", "idle")))
         val invalidCases = listOf(
-            """{"taskIds":[]}""",
-            """{"taskIds":"w1"}""",
-            """{"taskIds":[1]}""",
-            """{"taskIds":[" "]}""",
-            """{"taskIds":["w1"],"timeoutSeconds":0}""",
-            """{"taskIds":["w1"],"timeoutSeconds":121}""",
-            """{"taskIds":["w1"],"timeoutSeconds":"5"}""",
-            """{"taskIds":["w1"],"extra":true}""",
+            """{"action":"wait","taskIds":[]}""",
+            """{"action":"wait","taskIds":"w1"}""",
+            """{"action":"wait","taskIds":[1]}""",
+            """{"action":"wait","taskIds":[" "]}""",
+            """{"action":"wait","taskIds":["w1"],"timeoutSeconds":0}""",
+            """{"action":"wait","taskIds":["w1"],"timeoutSeconds":121}""",
+            """{"action":"wait","taskIds":["w1"],"timeoutSeconds":"5"}""",
+            """{"action":"wait","taskIds":["w1"],"extra":true}""",
         )
         for (args in invalidCases) {
-            val raw = tools.execute(ModelToolCall("bad", "task_wait", args), "assistant:1")
+            val raw = tools.execute(ModelToolCall("bad", "task", args), "assistant:1")
             assertEquals("$args -> ${parse(raw)}", "invalid_arguments", errorCode(raw))
         }
         assertTrue("invalid arguments must not talk to the Node", gateway.calls.isEmpty())
 
         val unknown = tools.execute(
-            ModelToolCall("bad", "task_wait", """{"taskIds":["w1","missing"]}"""),
+            ModelToolCall("bad", "task", """{"action":"wait","taskIds":["w1","missing"]}"""),
             "assistant:1",
         )
         assertEquals("unknown_task", errorCode(unknown))
@@ -150,7 +151,7 @@ class DirectorTaskWaitTest {
         gateway.workers = listOf(worker("w1", "running"), worker("w2", "queued"))
         val wait = async {
             tools.execute(
-                ModelToolCall("wait", "task_wait", """{"taskIds":["w1","w2"],"timeoutSeconds":5}"""),
+                ModelToolCall("wait", "task", """{"action":"wait","taskIds":["w1","w2"],"timeoutSeconds":5}"""),
                 "assistant:1",
             )
         }
@@ -186,7 +187,7 @@ class DirectorTaskWaitTest {
         gateway.workers = listOf(worker("w1", "running"))
         val wait = async {
             tools.execute(
-                ModelToolCall("timeout", "task_wait", """{"taskIds":["w1","w2"],"timeoutSeconds":3}"""),
+                ModelToolCall("timeout", "task", """{"action":"wait","taskIds":["w1","w2"],"timeoutSeconds":3}"""),
                 "assistant:1",
             )
         }
@@ -206,7 +207,7 @@ class DirectorTaskWaitTest {
 
         val cancelled = launch {
             tools.execute(
-                ModelToolCall("cancel", "task_wait", """{"taskIds":["w1"],"timeoutSeconds":30}"""),
+                ModelToolCall("cancel", "task", """{"action":"wait","taskIds":["w1"],"timeoutSeconds":30}"""),
                 "assistant:1",
             )
         }

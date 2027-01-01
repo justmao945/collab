@@ -185,6 +185,14 @@ fun WorkerDetailScreen(
                             profileName = profileName,
                         )
                     }
+                    if (!state.workerBriefs[workerId].isNullOrBlank()) {
+                        item(key = "brief") {
+                            TaskBriefCard(
+                                workerId = workerId,
+                                brief = state.workerBriefs[workerId].orEmpty(),
+                            )
+                        }
+                    }
                     item(key = "agent") {
                         WorkerAgentCard(
                             worker = worker,

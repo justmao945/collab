@@ -84,6 +84,7 @@ class DirectorEngineTest {
             val tools = DirectorTools(
                 todos = todos,
                 settings = settings,
+                memory = testMemoryStore(settings, { 100L }),
                 cache = nodeData,
                 workers = WorkerSummaryStore(),
                 gateway = nodeGateway,
@@ -199,6 +200,7 @@ class DirectorEngineTest {
             val tools = DirectorTools(
                 todos = TodoStore(FakeTodoDao()) { 10L },
                 settings = settings,
+                memory = testMemoryStore(settings, { 100L }),
                 cache = FakeNodeDataStore(paired = null),
                 workers = WorkerSummaryStore(),
                 gateway = FakeNodeGateway(),
@@ -320,8 +322,8 @@ class DirectorEngineTest {
                         toolCalls = listOf(
                             ModelToolCall(
                                 id = "call_cancel_1",
-                                name = "task_cancel",
-                                arguments = """{"workerId":"w-cancel"}""",
+                                name = "task",
+                                arguments = """{"action":"cancel","workerId":"w-cancel"}""",
                             ),
                         ),
                         usage = null,
@@ -332,6 +334,7 @@ class DirectorEngineTest {
             val tools = DirectorTools(
                 todos = TodoStore(FakeTodoDao()) { 100L },
                 settings = settings,
+                memory = testMemoryStore(settings, { 100L }),
                 cache = nodeData,
                 workers = workerStore,
                 gateway = gateway,
@@ -374,7 +377,7 @@ class DirectorEngineTest {
             val loaded = context.load()
             assertEquals(0, loaded.eventCount)
             val assistantCall = loaded.messages.first { it.toolCalls.any { call -> call.id == "call_cancel_1" } }
-            assertEquals("task_cancel", assistantCall.toolCalls.single().name)
+            assertEquals("task", assistantCall.toolCalls.single().name)
             val repairedResult = loaded.messages.first { it.role == "tool" && it.toolCallId == "call_cancel_1" }
             assertEquals(ContextRepair.CANCELLED_TOOL_RESULT, repairedResult.content)
             assertTrue(contextDao.getCheckpoint()!!.messagesJson.contains("call_cancel_1"))

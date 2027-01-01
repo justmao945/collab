@@ -44,6 +44,8 @@
     <string name="director_calling_tools">Calling tools…</string>
     <string name="director_responding">Replying…</string>
     <string name="timeline_worker_completion">Received worker completion: %1$s</string>
+    <string name="timeline_jump_latest">↓ Latest</string>
+    <string name="timeline_jump_latest_description">Jump to the latest message</string>
 
     <string name="task_cancel_dialog_title">Cancel worker?</string>
     <string name="task_cancel_dialog_worker">Worker: %1$s</string>
@@ -82,7 +84,15 @@
     <string name="worker_status_interrupted">Interrupted</string>
     <string name="worker_status_cancelled">Cancelled</string>
     <string name="worker_status_unknown">Unknown</string>
+    <string name="worker_phase_waiting">Waiting</string>
+    <string name="worker_phase_thinking">Thinking</string>
+    <string name="worker_phase_working">Working</string>
+    <string name="worker_phase_completed">Completed</string>
+    <string name="worker_phase_failed">Failed</string>
     <string name="worker_role_subagent">Child agent</string>
+    <string name="worker_detail_brief_title">Task brief</string>
+    <string name="worker_detail_brief_expand">Expand task brief</string>
+    <string name="worker_detail_brief_collapse">Collapse task brief</string>
     <string name="worker_field_model">Model</string>
     <string name="worker_field_project">Project</string>
     <string name="worker_field_profile">Profile</string>
@@ -145,11 +155,11 @@
     <string name="child_agents_refresh_description">Refresh child agents</string>
     <string name="child_agents_unpaired">Pair a node in Capabilities to load its child-agent tiers.</string>
     <string name="child_agent_tier_small">Small</string>
-    <string name="child_agent_tier_small_subtitle">Lightweight</string>
+    <string name="child_agent_tier_small_subtitle">Single-step tasks</string>
     <string name="child_agent_tier_good">Good</string>
-    <string name="child_agent_tier_good_subtitle">General</string>
+    <string name="child_agent_tier_good_subtitle">Default for most work</string>
     <string name="child_agent_tier_slow">Slow</string>
-    <string name="child_agent_tier_slow_subtitle">Deep</string>
+    <string name="child_agent_tier_slow_subtitle">Advisor: analysis, design, review</string>
     <string name="child_agent_executor_builtin_title">Built-in agent</string>
     <string name="child_agent_executor_omp_title">omp agent</string>
     <string name="child_agent_configured">Configured</string>
@@ -256,7 +266,7 @@
     <string name="provider_copy_key">Copy API key</string>
     <string name="provider_copied">API key copied</string>
     <string name="provider_clear_input">Clear</string>
-    <string name="child_agents_hint">Choose one agent for all three tiers (Lightweight, General, Deep); open one to see its tier configuration.</string>
+    <string name="child_agents_hint">Choose one agent for all three tiers; open one to see its tier configuration.</string>
     <string name="child_agents_sync_unavailable">Node sync unavailable — showing the last synced child-agent tiers. Refresh to retry.</string>
     <string name="child_agent_detail_unavailable_title">Child agent unavailable</string>
     <string name="child_agent_not_found">This child agent no longer exists on the node.</string>
@@ -335,34 +345,7 @@
     <string name="notif_worker_finished_title">%1$s finished</string>
     <string name="notif_worker_finished_text">Status: %1$s</string>
 
-    <!-- About and diagnostics -->
-    <string name="about_title">About</string>
-    <string name="about_row_summary">Collab %1$s (%2$d) · On-device app</string>
-    <string name="about_row_summary_unknown">Collab · On-device app</string>
-    <string name="about_version_label">Version</string>
-    <string name="about_build_label">Build</string>
-    <string name="about_build_debug">debug</string>
-    <string name="about_build_release">release</string>
-    <string name="about_nodes_title">Nodes</string>
-    <string name="about_no_nodes">No nodes paired</string>
     <string name="about_node_version">Version %1$s</string>
-    <string name="about_node_version_unknown">Version unknown</string>
-    <string name="about_diagnostics_action">Diagnostics</string>
-    <string name="diag_report_title">Diagnostics report</string>
-    <string name="diag_share">Share</string>
-    <string name="diag_share_chooser">Share diagnostics</string>
-    <string name="diag_close">Close</string>
-
-    <!-- Optional app lock -->
-    <string name="applock_setting_title">App lock</string>
-    <string name="applock_setting_subtitle">Require unlock on launch and after returning from background</string>
-    <string name="applock_title">App locked</string>
-    <string name="applock_message">Unlock to continue.</string>
-    <string name="applock_unlock">Unlock</string>
-    <string name="applock_cancel">Cancel</string>
-    <string name="applock_prompt_title">Unlock Collab</string>
-    <string name="applock_prompt_subtitle">Confirm your identity to continue</string>
-    <string name="applock_error_unavailable">Unlock failed. Set up a screen lock on this device and try again.</string>
 
     <string name="director_memory_section">Memory</string>
     <string name="director_memory_hint">Durable facts and preferences shared with Chat; saved on this device only.</string>
@@ -376,6 +359,12 @@
     <string name="director_memory_tool_forget">Delete a saved memory</string>
     <string name="schedule_section_title">Scheduled tasks</string>
     <string name="schedule_badge">Scheduled · %1$s</string>
+    <string name="schedule_builtin_consolidate_name">Consolidate memory</string>
+    <string name="schedule_builtin_badge">Built-in</string>
+    <string name="schedule_edit_time">Edit time</string>
+    <string name="schedule_time_dialog_title">Edit schedule time</string>
+    <string name="schedule_time_input_label">Time (HH:MM)</string>
+    <string name="schedule_time_invalid">Use HH:MM in 24-hour time.</string>
     <string name="schedule_kind_interval">Every %1$d min</string>
     <string name="schedule_kind_daily">Daily %1$s</string>
     <string name="schedule_next_run">Next: %1$s</string>
@@ -390,30 +379,10 @@
     <string name="schedule_tool_add">Create a scheduled prompt</string>
     <string name="schedule_tool_list">List scheduled tasks</string>
     <string name="schedule_tool_cancel">Delete a scheduled task</string>
-    <string name="approval_dialog_title">Confirm action</string>
-    <string name="approval_dialog_task_title">Start a child agent?</string>
-    <string name="approval_dialog_project">Project: %1$s</string>
-    <string name="approval_dialog_tier">Tier: %1$s (%2$s)</string>
-    <string name="approval_dialog_executor">Executor: %1$s</string>
-    <string name="approval_dialog_brief">Brief: %1$s</string>
-    <string name="approval_dialog_schedule_title">Create a scheduled task?</string>
-    <string name="approval_dialog_schedule_name">Name: %1$s</string>
-    <string name="approval_dialog_schedule_cadence">Schedule: %1$s</string>
-    <string name="approval_dialog_schedule_prompt">Prompt: %1$s</string>
-    <string name="approval_confirm">Approve</string>
-    <string name="approval_decline">Decline</string>
-    <string name="approval_auto_title">Auto-approve actions</string>
-    <string name="approval_auto_hint">Skip the confirmation dialog for task delegation and scheduled tasks.</string>
-    <string name="approval_auto_description">Toggle auto-approve</string>
-    <string name="director_stop_action">Stop</string>
     <string name="director_stop_description">Stop the current reply</string>
     <string name="director_retry_action">Retry</string>
     <string name="director_retry_description">Retry this message</string>
     <string name="director_retry_failed">Could not retry this message.</string>
-    <string name="director_budget_title">Token budget per turn</string>
-    <string name="director_budget_current">Current limit: %1$s tokens per turn</string>
-    <string name="director_budget_hint">Stops a turn after this many prompt and completion tokens (50,000–2,000,000).</string>
-    <string name="director_budget_invalid">Enter 50,000 to 2,000,000 tokens.</string>
     <string name="agent_tool_task_list">List worker summaries across all paired nodes</string>
     <string name="agent_tool_project_grep">Search file contents inside a project on a node</string>
     <string name="agent_tool_project_glob">List project files matching a glob on a node</string>

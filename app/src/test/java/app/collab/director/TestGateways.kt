@@ -6,6 +6,31 @@ import app.collab.model.ToolSpec
 import app.collab.net.DirectorGateway
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+/** Background memory maintenance prompts are answered without consuming test scripts or logs. */
+internal fun maintenanceCompletion(messages: JsonArray): ModelCompletion? {
+    val system = ((messages.firstOrNull() as? JsonObject)?.get("content") as? JsonPrimitive)
+        ?.content.orEmpty()
+    return when {
+        system.contains(MEMORY_EXTRACTION_MARKER) -> ModelCompletion(
+            content = """{"entries":[]}""",
+            reasoning = null,
+            toolCalls = emptyList(),
+            usage = null,
+            finishReason = "stop",
+        )
+        system.contains(MEMORY_CONSOLIDATION_MARKER) -> ModelCompletion(
+            content = """{"keep":[],"merge":[],"drop":[],"update":[]}""",
+            reasoning = null,
+            toolCalls = emptyList(),
+            usage = null,
+            finishReason = "stop",
+        )
+        else -> null
+    }
+}
 
 /** Scripted Director gateway whose script can be swapped between triggers. */
 internal class MutableScriptKimiGateway : DirectorGateway {
@@ -24,6 +49,7 @@ internal class MutableScriptKimiGateway : DirectorGateway {
         reasoningEffort: String,
         onDelta: (ModelDelta) -> Unit,
     ): ModelCompletion {
+        maintenanceCompletion(messages)?.let { return it }
         requests += Triple(apiKey, messages, tools)
         efforts += reasoningEffort
         val completion = script.getOrNull(call) ?: error("No scripted completion for call $call")
@@ -63,6 +89,7 @@ internal class BlockingStreamKimiGateway(private val partial: String) : Director
         reasoningEffort: String,
         onDelta: (ModelDelta) -> Unit,
     ): ModelCompletion {
+        maintenanceCompletion(messages)?.let { return it }
         requests += messages
         if (partial.isNotEmpty()) onDelta(ModelDelta(content = partial))
         started.complete(Unit)
@@ -104,6 +131,7 @@ internal class FailThenAnswerKimiGateway(private val answer: String) : DirectorG
         reasoningEffort: String,
         onDelta: (ModelDelta) -> Unit,
     ): ModelCompletion {
+        maintenanceCompletion(messages)?.let { return it }
         requests += messages
         if (remainingFailures > 0) {
             remainingFailures--

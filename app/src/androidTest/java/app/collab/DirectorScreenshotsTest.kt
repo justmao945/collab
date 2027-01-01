@@ -67,9 +67,8 @@ class DirectorScreenshotsTest {
     }
 
     @Test
-    fun captureStopApprovalSchedulesAndMemory() {
+    fun captureStopSchedulesAndMemory() {
         captureStopButton()
-        captureApprovalDialog()
         captureSchedules()
         captureMemorySettings()
     }
@@ -92,48 +91,6 @@ class DirectorScreenshotsTest {
         capture("director_stop")
         composeRule.onNodeWithTag("composer_stop_button").performClick()
         CollabTestSupport.waitFor("stopped") { !viewModel.uiState.value.directorActive }
-        closeScenario()
-    }
-
-    private fun captureApprovalDialog() {
-        val gateway = FakeUiNodeGateway().apply {
-            projects = listOf(ProjectInfo("proj", "Collab App", "/work", 0))
-            agents = fakeNodeAgents()
-        }
-        val kimi = FakeUiKimiGateway().apply {
-            enqueue(
-                ModelCompletion(
-                    content = null,
-                    reasoning = "委派任务",
-                    toolCalls = listOf(
-                        ModelToolCall(
-                            "call_task",
-                            "task",
-                            """{"projectId":"proj","tier":"good","brief":"实现账单页面的金额格式化并补充单元测试"}""",
-                        ),
-                    ),
-                    usage = null,
-                    finishReason = "tool_calls",
-                ),
-            )
-        }
-        runBlocking {
-            app.container.resetForTests(gateway, kimi)
-            val stores = app.container.stores!!
-            stores.cache.savePaired(CollabTestSupport.pairedNode())
-            stores.settings.saveApiKey("test-key")
-        }
-        launch()
-        waitForKeyPresent()
-        composeRule.onNodeWithTag("composer_input").performTextInput("帮我实现账单页面")
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("composer_action_button").performClick()
-        waitForTag("approval_dialog")
-        composeRule.waitForIdle()
-        capture("director_approval")
-        composeRule.onNodeWithTag("approval_decline").performClick()
-        waitForTagGone("approval_dialog")
-        CollabTestSupport.waitFor("idle") { !viewModel.uiState.value.directorActive }
         closeScenario()
     }
 
@@ -193,9 +150,6 @@ class DirectorScreenshotsTest {
         waitForTag("settings_agents_screen")
         composeRule.onNodeWithTag("agent_row_director").performClick()
         waitForTag("settings_agent_screen")
-        composeRule.onNodeWithTag("agent_token_budget_field").performScrollTo()
-        composeRule.waitForIdle()
-        capture("director_approval_budget")
         composeRule.onNodeWithTag("director_memory_section").performScrollTo()
         composeRule.waitForIdle()
         capture("director_memory")

@@ -81,6 +81,7 @@ class DirectorNewToolsTest {
         tools = DirectorTools(
             todos = TodoStore(FakeTodoDao()) { 1_000L },
             settings = settings,
+            memory = testMemoryStore(settings, { 1_000L }),
             cache = nodeData,
             workers = WorkerSummaryStore(),
             gateway = gateway,
@@ -102,7 +103,11 @@ class DirectorNewToolsTest {
         )
         val filtered = parse(
             tools.execute(
-                ModelToolCall("1", "task_list", """{"projectId":"p1","status":"running","limit":5}"""),
+                ModelToolCall(
+                    "1",
+                    "task",
+                    """{"action":"list","projectId":"p1","status":"running","limit":5}""",
+                ),
                 "assistant:1",
             ),
         )
@@ -113,7 +118,7 @@ class DirectorNewToolsTest {
 
         val truncated = parse(
             tools.execute(
-                ModelToolCall("2", "task_list", """{"projectId":"p1","limit":1}"""),
+                ModelToolCall("2", "task", """{"action":"list","projectId":"p1","limit":1}"""),
                 "assistant:1",
             ),
         )
@@ -126,15 +131,15 @@ class DirectorNewToolsTest {
 
     @Test
     fun projectGrepAndGlobUseNewSearchRouteWithBoundedResults() = runBlocking {
-        gateway.projectSearchResult = ProjectSearchResult(
+        gateway.projectGrepResult = ProjectSearchResult(
             matches = listOf(ProjectSearchMatch(path = "src/A.kt", line = 3, column = 2, preview = "val answer = 42")),
             truncated = true,
         )
         val grepRaw = tools.execute(
             ModelToolCall(
                 "g1",
-                "project_grep",
-                """{"projectId":"p1","query":"answer","glob":"*.kt","maxResults":10}""",
+                "project",
+                """{"action":"grep","projectId":"p1","query":"answer","glob":"*.kt","maxResults":10}""",
             ),
             "assistant:1",
         )
@@ -144,28 +149,29 @@ class DirectorNewToolsTest {
         assertEquals("src/A.kt", match["path"]!!.jsonPrimitive.content)
         assertEquals("3", match["line"]!!.jsonPrimitive.content)
         assertEquals("val answer = 42", match["preview"]!!.jsonPrimitive.content)
-        val grepRequest = gateway.projectSearchCalls.single()
-        assertEquals("grep", grepRequest.kind)
+        val grepRequest = gateway.projectGrepCalls.single()
         assertEquals("p1", grepRequest.projectId)
         assertEquals("answer", grepRequest.query)
         assertEquals("*.kt", grepRequest.glob)
         assertEquals(10, grepRequest.maxResults)
 
-        gateway.projectSearchResult = ProjectSearchResult(
+        gateway.projectGlobResult = ProjectSearchResult(
             matches = listOf(ProjectSearchMatch(path = "src/B.kt")),
             truncated = false,
         )
         val glob = parse(
             tools.execute(
-                ModelToolCall("g2", "project_glob", """{"projectId":"p1","pattern":"**/*.kt"}"""),
+                ModelToolCall(
+                    "g2",
+                    "project",
+                    """{"action":"glob","projectId":"p1","pattern":"**/*.kt"}""",
+                ),
                 "assistant:1",
             ),
         )
         assertEquals("src/B.kt", glob["matches"]!!.jsonArray.single().jsonObject["path"]!!.jsonPrimitive.content)
-        val globRequest = gateway.projectSearchCalls.last()
-        assertEquals("glob", globRequest.kind)
-        assertEquals("**/*.kt", globRequest.query)
-        assertEquals("", globRequest.glob)
+        val globRequest = gateway.projectGlobCalls.single()
+        assertEquals("**/*.kt", globRequest.pattern)
         assertEquals(50, globRequest.maxResults)
     }
 
@@ -202,7 +208,7 @@ class DirectorNewToolsTest {
         val fallback = tools.workerDoneMessage("w-missing")
         assertTrue(fallback.startsWith("Worker completion event for w-missing."))
         assertFalse("404 falls back to stats-only text", fallback.contains("Terminal result digest"))
-        assertTrue(fallback.contains("task_status"))
+        assertTrue(fallback.contains("task action status"))
     }
 
     @Test
@@ -237,6 +243,7 @@ class DirectorNewToolsTest {
             val engineTools = DirectorTools(
                 todos = TodoStore(FakeTodoDao()) { 1_000L },
                 settings = settings,
+                memory = testMemoryStore(settings, { 1_000L }),
                 cache = nodeData,
                 workers = WorkerSummaryStore(),
                 gateway = gateway,
@@ -281,12 +288,12 @@ class DirectorNewToolsTest {
     @Test
     fun compactionKeepsLatestTaskStatusWaitAndListResultsIntact() {
         val groups = listOf(
-            toolExchange("0", "task_status", "OLD_STATUS" + "a".repeat(2000)),
-            toolExchange("1", "task_status", "NEW_STATUS"),
-            toolExchange("2", "task_wait", "WAIT_NEW"),
-            toolExchange("3", "task_list", "LIST_NEW"),
-            toolExchange("4", "project_list", "PROJECT_OLD" + "b".repeat(1200)),
-            toolExchange("5", "todo", "x".repeat(1600)),
+            toolExchange("0", "task", "OLD_STATUS" + "a".repeat(2000), """{"action":"status"}"""),
+            toolExchange("1", "task", "NEW_STATUS", """{"action":"status"}"""),
+            toolExchange("2", "task", "WAIT_NEW", """{"action":"wait"}"""),
+            toolExchange("3", "task", "LIST_NEW", """{"action":"list"}"""),
+            toolExchange("4", "project", "PROJECT_OLD" + "b".repeat(1200), """{"action":"list"}"""),
+            toolExchange("5", "todo", "x".repeat(1600), """{"action":"list"}"""),
         )
         val messages = listOf(ModelMessage(localId = "u", role = "user", content = "start")) +
             groups.flatten()
@@ -302,14 +309,19 @@ class DirectorNewToolsTest {
         assertEquals(ContextCompactor.SHAKEN_TOOL_RESULT, byLocalId["t4"]!!.content)
     }
 
-    private fun toolExchange(index: String, toolName: String, content: String): List<ModelMessage> {
+    private fun toolExchange(
+        index: String,
+        toolName: String,
+        content: String,
+        arguments: String = "{}",
+    ): List<ModelMessage> {
         val callId = "c$index"
         return listOf(
             ModelMessage(
                 localId = "a$index",
                 role = "assistant",
                 content = null,
-                toolCalls = listOf(ModelToolCall(callId, toolName, "{}")),
+                toolCalls = listOf(ModelToolCall(callId, toolName, arguments)),
             ),
             ModelMessage(
                 localId = "t$index",

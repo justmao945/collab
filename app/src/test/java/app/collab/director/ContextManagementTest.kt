@@ -73,18 +73,18 @@ class ContextManagementTest {
 
     @Test
     fun compactionShakesOldReadOnlyResultsBeforeDigesting() {
-        assertTrue("agent_list" in ContextCompactor.READ_ONLY_TOOL_NAMES)
-        assertTrue("task_wait" in ContextCompactor.READ_ONLY_TOOL_NAMES)
-        assertTrue("task" !in ContextCompactor.READ_ONLY_TOOL_NAMES)
+        assertTrue("agent" in ContextCompactor.READ_ONLY_TOOL_NAMES)
+        assertTrue("task" in ContextCompactor.READ_ONLY_TOOL_NAMES)
+        assertTrue("project" in ContextCompactor.READ_ONLY_TOOL_NAMES)
         val oldRead = ModelMessage(
             localId = "a1",
             role = "assistant",
-            toolCalls = listOf(ModelToolCall("c1", "project_read", "{}")),
+            toolCalls = listOf(ModelToolCall("c1", "project", """{"action":"read"}""")),
         )
         val messages = listOf(
             ModelMessage(role = "user", content = "old question"),
             oldRead,
-            ModelMessage(role = "tool", content = "x".repeat(4000), toolCallId = "c1", name = "project_read"),
+            ModelMessage(role = "tool", content = "x".repeat(4000), toolCallId = "c1", name = "project"),
             ModelMessage(role = "assistant", content = "old answer"),
             ModelMessage(role = "user", content = "recent question"),
             ModelMessage(role = "assistant", content = "recent answer"),
@@ -103,9 +103,14 @@ class ContextManagementTest {
             ModelMessage(role = "user", content = "old question"),
             ModelMessage(
                 role = "assistant",
-                toolCalls = listOf(ModelToolCall("w1", "task", "{}")),
+                toolCalls = listOf(ModelToolCall("w1", "non_read_only_tool", "{}")),
             ),
-            ModelMessage(role = "tool", content = "y".repeat(4000), toolCallId = "w1", name = "task"),
+            ModelMessage(
+                role = "tool",
+                content = "y".repeat(4000),
+                toolCallId = "w1",
+                name = "non_read_only_tool",
+            ),
             ModelMessage(role = "assistant", content = "old answer"),
             ModelMessage(role = "user", content = "recent"),
             ModelMessage(role = "assistant", content = "recent answer"),

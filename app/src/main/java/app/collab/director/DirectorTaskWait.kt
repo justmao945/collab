@@ -45,7 +45,7 @@ internal suspend fun executeTaskWaitTool(
     openConnection: suspend (String) -> NodeConnection,
     pollIntervalMs: Long = TASK_WAIT_POLL_INTERVAL_MS,
 ): String {
-    require(args.keys.all { it == "taskIds" || it == "timeoutSeconds" }) {
+    require(args.keys.all { it == "action" || it == "taskIds" || it == "timeoutSeconds" }) {
         "Unsupported task_wait argument."
     }
     val rawIds = args.requireStringArray("taskIds", TASK_WAIT_MAX_IDS)

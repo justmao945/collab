@@ -32,6 +32,12 @@ import kotlinx.serialization.json.put
 private class MissingApiKeyException(providerName: String) :
     Exception("No $providerName API key is saved.")
 
+data class WorkerDoneContent(
+    val baseMessage: String,
+    val content: String,
+    val digest: String? = null,
+)
+
 /**
  * Strict allowlisted native Director tools. Every result is a JSON object string; failures are
  * JSON error objects rather than process exceptions. No bash, eval, arbitrary file paths, or
@@ -49,16 +55,12 @@ class DirectorTools(
     private val cancelConfirmation: TaskCancelConfirmation = DeclineTaskCancelConfirmation,
     private val router: NodeRouter = NodeRouter(),
     private val nodeSelectionConfirmation: NodeSelectionConfirmation = DismissNodeSelectionConfirmation,
-    val memory: MemoryStore = MemoryStore(settings, clock),
+    val memory: MemoryStore,
     val schedules: ScheduleStore = ScheduleStore(settings, clock),
-    private val approvalConfirmation: ApprovalConfirmation = DeclineApprovalConfirmation,
 ) {
     private val todoMutex = kotlinx.coroutines.sync.Mutex()
     internal val nodes = DirectorNodeResolver(cache, workers, gateway, router)
-    private val gate = DirectorTaskGate(
-        autoApprove = { settings.isAutoApprove() },
-        confirmation = approvalConfirmation,
-    )
+    private val dedupe = DirectorTaskDedupe()
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -77,10 +79,11 @@ class DirectorTools(
         cancelConfirmation = cancelConfirmation,
         nodeSelectionConfirmation = nodeSelectionConfirmation,
         nodes = nodes,
-        gate = gate,
+        dedupe = dedupe,
         json = json,
     )
-    private val memoryTools = DirectorMemoryTools(memory, schedules, gate)
+    private val memoryMaintenance = MemoryMaintenance(settings, memory, directorGateway, clock)
+    private val memoryTools = DirectorMemoryTools(memory, schedules, memoryMaintenance)
     private val searchTools = DirectorSearchTools(nodes, gateway, workers, json)
 
     /** Current project scope used for bounded memory injection; updated by project-scoped tools. */
@@ -90,40 +93,46 @@ class DirectorTools(
 
     val toolNames: Set<String> = setOf(
         "todo",
-        "web_search",
-        "fetch",
-        "project_list",
-        "project_read",
-        "agent_list",
+        "web",
+        "project",
+        "agent",
         "task",
-        "task_status",
-        "task_wait",
-        "task_steer",
-        "task_cancel",
-        "task_list",
-        "project_grep",
-        "project_glob",
-        "memory_write",
-        "memory_list",
-        "memory_forget",
-        "schedule_add",
-        "schedule_list",
-        "schedule_cancel",
+        "memory",
+        "schedule",
     )
 
     private val toolSpecs: List<ToolSpec> = directorToolSpecs()
 
     fun specs(): List<ToolSpec> = toolSpecs
 
-    suspend fun memorySection(): String = memory.injection(currentProjectId)
+    suspend fun memorySection(query: String? = null): String = memory.injection(currentProjectId, query)
 
     suspend fun workerDoneMessage(workerId: String): String = searchTools.workerDoneMessage(workerId)
 
-    fun workerDoneBaseMessage(workerId: String): String =
-        searchTools.workerDoneBaseMessage(workerId)
+    fun workerDoneBaseMessage(workerId: String): String = searchTools.workerDoneBaseMessage(workerId)
 
-    suspend fun workerDoneDigest(workerId: String): String? =
-        searchTools.workerDoneDigest(workerId)
+    suspend fun workerDoneDigest(workerId: String): String? = searchTools.workerDoneDigest(workerId)
+
+    /** Base message plus memory-only result digest (never persisted to Room). */
+    suspend fun workerDoneContent(workerId: String): WorkerDoneContent {
+        val base = searchTools.workerDoneBaseMessage(workerId)
+        val result = searchTools.fetchWorkerResult(workerId)
+            ?: return WorkerDoneContent(base, base, null)
+        val digest = searchTools.digestText(workerId, result)
+        return WorkerDoneContent(base, "$base\n\n$digest", digest)
+    }
+
+    internal suspend fun workerProjectId(workerId: String): String? {
+        workers.get(workerId)?.projectId?.takeIf { it.isNotBlank() }?.let { return it }
+        return try {
+            nodes.resolveWorker(workerId, fetchOnKnownNode = true).worker?.projectId
+                ?.takeIf { it.isNotBlank() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     suspend fun projectAvailable(projectId: String?): Boolean = nodeTools.projectAvailable(projectId)
 
@@ -139,25 +148,12 @@ class DirectorTools(
         val raw = try {
             when (toolCall.name) {
                 "todo" -> todoTool(args, toolCall, assistantLocalId)
-                "web_search" -> webSearchTool(args)
-                "fetch" -> fetchTool(args)
-                "project_list" -> nodeTools.projectListTool()
-                "project_read" -> nodeTools.projectReadTool(args)
-                "agent_list" -> nodeTools.agentListTool()
-                "task" -> nodeTools.taskTool(args, toolCall, assistantLocalId)
-                "task_status" -> nodeTools.taskStatusTool(args)
-                "task_wait" -> nodeTools.taskWaitTool(args)
-                "task_steer" -> nodeTools.taskSteerTool(args, toolCall, assistantLocalId)
-                "task_cancel" -> nodeTools.taskCancelTool(args, toolCall, assistantLocalId)
-                "task_list" -> searchTools.taskListTool(args)
-                "project_grep" -> searchTools.projectGrepTool(args)
-                "project_glob" -> searchTools.projectGlobTool(args)
-                "memory_write" -> memoryTools.memoryWrite(args)
-                "memory_list" -> memoryTools.memoryList(args)
-                "memory_forget" -> memoryTools.memoryForget(args)
-                "schedule_add" -> memoryTools.scheduleAdd(args)
-                "schedule_list" -> memoryTools.scheduleList()
-                "schedule_cancel" -> memoryTools.scheduleCancel(args)
+                "web" -> webTool(args)
+                "project" -> projectTool(args)
+                "agent" -> agentTool(args)
+                "task" -> taskTool(args, toolCall, assistantLocalId)
+                "memory" -> memoryTool(args)
+                "schedule" -> scheduleTool(args)
                 else -> error("unknown_tool", "Tool is not allowed.")
             }
         } catch (e: ToolErrorException) {
@@ -190,50 +186,172 @@ class DirectorTools(
         return capToolResult(raw)
     }
 
+    private suspend fun projectTool(args: JsonObject): String {
+        val action = args.requireAction(PROJECT_ACTIONS)
+        val allowed = when (action) {
+            PROJECT_ACTION_LIST -> setOf("action")
+            PROJECT_ACTION_READ -> setOf("action", "projectId", "nodeId", "path", "offset", "limit")
+            PROJECT_ACTION_SEARCH -> setOf(
+                "action", "projectId", "nodeId", "query", "glob", "maxResults",
+            )
+            PROJECT_ACTION_GREP -> setOf(
+                "action", "projectId", "nodeId", "query", "glob", "maxResults",
+            )
+            PROJECT_ACTION_GLOB -> setOf(
+                "action", "projectId", "nodeId", "pattern", "maxResults",
+            )
+            PROJECT_ACTION_GIT -> setOf(
+                "action", "projectId", "nodeId", "command", "path", "ref", "limit",
+            )
+            else -> emptySet()
+        }
+        args.rejectUnknownKeys(allowed)
+        return when (action) {
+            PROJECT_ACTION_LIST -> nodeTools.projectListTool()
+            PROJECT_ACTION_READ -> nodeTools.projectReadTool(args)
+            else -> searchTools.projectAction(action, args)
+        }
+    }
+
+    private suspend fun agentTool(args: JsonObject): String {
+        args.requireAction(AGENT_ACTIONS)
+        args.rejectUnknownKeys(setOf("action"))
+        return nodeTools.agentListTool()
+    }
+
+    private suspend fun webTool(args: JsonObject): String {
+        val action = args.requireAction(WEB_ACTIONS)
+        return when (action) {
+            WEB_ACTION_SEARCH -> {
+                args.rejectUnknownKeys(setOf("action", "query", "count", "need_content"))
+                webSearchTool(args)
+            }
+            WEB_ACTION_FETCH -> {
+                args.rejectUnknownKeys(setOf("action", "url"))
+                fetchTool(args)
+            }
+            else -> throw IllegalArgumentException("Unsupported web action '$action'.")
+        }
+    }
+
+    private suspend fun taskTool(
+        args: JsonObject,
+        call: ModelToolCall,
+        assistantLocalId: String,
+    ): String {
+        val action = args.requireAction(TASK_ACTIONS)
+        val allowed = when (action) {
+            TASK_ACTION_START -> setOf("action", "projectId", "nodeId", "tier", "brief")
+            TASK_ACTION_LIST -> setOf("action", "projectId", "status", "limit")
+            TASK_ACTION_STATUS -> setOf("action", "workerId")
+            TASK_ACTION_STEER -> setOf("action", "workerId", "message")
+            TASK_ACTION_CANCEL -> setOf("action", "workerId")
+            TASK_ACTION_WAIT -> setOf("action", "taskIds", "timeoutSeconds")
+            else -> emptySet()
+        }
+        args.rejectUnknownKeys(allowed)
+        return when (action) {
+            TASK_ACTION_START -> nodeTools.taskStartTool(args, call, assistantLocalId)
+            TASK_ACTION_LIST -> searchTools.taskListTool(args)
+            TASK_ACTION_STATUS -> nodeTools.taskStatusTool(args)
+            TASK_ACTION_STEER -> nodeTools.taskSteerTool(args, call, assistantLocalId)
+            TASK_ACTION_CANCEL -> nodeTools.taskCancelTool(args, call, assistantLocalId)
+            TASK_ACTION_WAIT -> nodeTools.taskWaitTool(args)
+            else -> throw IllegalArgumentException("Unsupported task action '$action'.")
+        }
+    }
+
+    private suspend fun memoryTool(args: JsonObject): String {
+        val action = args.requireAction(MEMORY_ACTIONS)
+        val allowed = when (action) {
+            MEMORY_ACTION_WRITE -> setOf(
+                "action", "key", "value", "projectId", "kind", "importance", "confidence", "tags",
+            )
+            MEMORY_ACTION_READ -> setOf("action", "projectId")
+            MEMORY_ACTION_FORGET -> setOf("action", "key", "projectId")
+            MEMORY_ACTION_SEARCH -> setOf(
+                "action", "query", "projectId", "top_k", "max_tokens", "recency_window_days",
+            )
+            MEMORY_ACTION_CONSOLIDATE -> setOf("action")
+            else -> emptySet()
+        }
+        args.rejectUnknownKeys(allowed)
+        return memoryTools.memoryTool(action, args)
+    }
+
+    private suspend fun scheduleTool(args: JsonObject): String {
+        val action = args.requireAction(SCHEDULE_ACTIONS)
+        val allowed = when (action) {
+            SCHEDULE_ACTION_ADD -> setOf(
+                "action", "name", "prompt", "kind", "everyMinutes", "localTime", "projectId", "tier",
+            )
+            SCHEDULE_ACTION_LIST -> setOf("action")
+            SCHEDULE_ACTION_GET -> setOf("action", "id")
+            SCHEDULE_ACTION_UPDATE -> setOf(
+                "action", "id", "name", "prompt", "kind", "everyMinutes", "localTime",
+                "projectId", "tier", "enabled",
+            )
+            SCHEDULE_ACTION_CANCEL -> setOf("action", "id")
+            else -> emptySet()
+        }
+        args.rejectUnknownKeys(allowed)
+        return memoryTools.scheduleTool(action, args)
+    }
+
     private suspend fun todoTool(
         args: JsonObject,
         call: ModelToolCall,
         assistantLocalId: String,
-    ): String = todoMutex.withLock {
-        val action = args.requireString("action")
-        return when (action) {
-            "list" -> buildJsonObject {
-                put(
-                    "todos",
-                    buildJsonArray {
-                        for (todo in todos.list()) add(app.collab.director.todoJson(todo))
-                    },
-                )
-            }.toString()
-
-            "add" -> {
-                val text = args.requireString("text")
-                require(text.trim().length <= TodoStore.MAX_TEXT_LENGTH) { "To-do text is too long." }
-                val key = "director:todo:add:$assistantLocalId:${call.id}"
-                val todoId = cache.requestIdForKey(key, "todo_add")
-                val todo = todos.add(text, todoId)
-                buildJsonObject { put("todo", todoJson(todo)) }.toString()
-            }
-
-            "update" -> {
-                val id = args.requireString("id")
-                val text = args.optionalString("text")
-                val done = args.optionalBoolean("done")
-                val updated = todos.update(id, text, done)
-                    ?: return error("not_found", "To-do item not found.")
-                buildJsonObject { put("todo", app.collab.director.todoJson(updated)) }.toString()
-            }
-
-            "delete" -> {
-                val id = args.requireString("id")
-                if (!todos.delete(id)) return error("not_found", "To-do item not found.")
-                buildJsonObject {
-                    put("deleted", true)
-                    put("id", id)
+    ): String {
+        val action = args.requireAction(TODO_ACTIONS)
+        val allowed = when (action) {
+            "list" -> setOf("action")
+            "add" -> setOf("action", "text")
+            "update" -> setOf("action", "id", "text", "done")
+            "delete" -> setOf("action", "id")
+            else -> emptySet()
+        }
+        args.rejectUnknownKeys(allowed)
+        return todoMutex.withLock {
+            when (action) {
+                "list" -> buildJsonObject {
+                    put(
+                        "todos",
+                        buildJsonArray {
+                            for (todo in todos.list()) add(todoJson(todo))
+                        },
+                    )
                 }.toString()
-            }
 
-            else -> throw IllegalArgumentException("Unsupported todo action.")
+                "add" -> {
+                    val text = args.requireString("text")
+                    require(text.trim().length <= TodoStore.MAX_TEXT_LENGTH) { "To-do text is too long." }
+                    val key = "director:todo:add:$assistantLocalId:${call.id}"
+                    val todoId = cache.requestIdForKey(key, "todo_add")
+                    val todo = todos.add(text, todoId)
+                    buildJsonObject { put("todo", todoJson(todo)) }.toString()
+                }
+
+                "update" -> {
+                    val id = args.requireString("id")
+                    val text = args.optionalString("text")
+                    val done = args.optionalBoolean("done")
+                    val updated = todos.update(id, text, done)
+                        ?: return error("not_found", "To-do item not found.")
+                    buildJsonObject { put("todo", todoJson(updated)) }.toString()
+                }
+
+                "delete" -> {
+                    val id = args.requireString("id")
+                    if (!todos.delete(id)) return error("not_found", "To-do item not found.")
+                    buildJsonObject {
+                        put("deleted", true)
+                        put("id", id)
+                    }.toString()
+                }
+
+                else -> throw IllegalArgumentException("Unsupported todo action.")
+            }
         }
     }
 

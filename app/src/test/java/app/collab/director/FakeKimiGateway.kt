@@ -23,7 +23,8 @@ internal class FakeKimiGateway : DirectorGateway {
         tools: List<ToolSpec>,
         reasoningEffort: String,
         onDelta: (ModelDelta) -> Unit,
-    ): ModelCompletion = throw UnsupportedOperationException("Not used by tool tests")
+    ): ModelCompletion = maintenanceCompletion(messages)
+        ?: throw UnsupportedOperationException("Not used by tool tests")
 
     override suspend fun webSearch(
         providerId: String,

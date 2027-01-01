@@ -8,7 +8,11 @@ import app.collab.model.NodeInfo
 import app.collab.model.NodeProvider
 import app.collab.model.PairRequest
 import app.collab.model.PairResponse
+import app.collab.model.ProjectGitRequest
+import app.collab.model.ProjectGitResult
+import app.collab.model.ProjectGlobRequest
 import app.collab.model.ProjectInfo
+import app.collab.model.ProjectReadRequest
 import app.collab.model.ProjectSearchRequest
 import app.collab.model.ProjectSearchResult
 import app.collab.model.WorkerAbortRequest
@@ -154,29 +158,6 @@ class ChannelNodeClient internal constructor(
         return ChannelNodeCodec.decodeList(element, "providers", NodeProvider.serializer())
     }
 
-    override suspend fun readProject(
-        connection: NodeConnection,
-        projectId: String,
-        path: String,
-        offset: Int,
-        limit: Int,
-    ): JsonObject {
-        val body = buildJsonObject {
-            put("projectId", projectId)
-            put("path", path)
-            put("offset", offset)
-            put("limit", limit)
-        }.toString()
-        val element = executeJson(
-            connection,
-            "POST",
-            ChannelNodeCodec.buildPath(listOf("v1", "projects", "read")),
-            body = body.toByteArray(Charsets.UTF_8),
-            headers = ChannelNodeCodec.authorizedJsonHeaders(connection),
-        )
-        return element as? JsonObject ?: throw NodeException(0, null, "Invalid project read response.")
-    }
-
     override suspend fun getWorkers(
         connection: NodeConnection,
         activeOnly: Boolean,
@@ -221,20 +202,85 @@ class ChannelNodeClient internal constructor(
         return ChannelNodeCodec.decode(WorkerResult.serializer(), ChannelNodeCodec.requireObject(element, "result"))
     }
 
-    override suspend fun searchProject(
-        connection: NodeConnection,
-        request: ProjectSearchRequest,
-    ): ProjectSearchResult {
-        val body = json.encodeToString(ProjectSearchRequest.serializer(), request)
+    override suspend fun projectList(connection: NodeConnection): List<ProjectInfo> {
         val element = executeJson(
             connection,
             "POST",
-            ChannelNodeCodec.buildPath(listOf("v1", "project", "search")),
+            ChannelNodeCodec.buildPath(listOf("v1", "project", "list")),
+            body = "{}".toByteArray(Charsets.UTF_8),
+            headers = ChannelNodeCodec.authorizedJsonHeaders(connection),
+        )
+        val obj = element as? JsonObject ?: throw NodeException(0, null, "Invalid project list response.")
+        return ChannelNodeCodec.decodeArray(obj["projects"], "projects", ProjectInfo.serializer())
+    }
+
+    override suspend fun projectRead(
+        connection: NodeConnection,
+        request: ProjectReadRequest,
+    ): JsonObject {
+        val body = json.encodeToString(ProjectReadRequest.serializer(), request)
+        val element = executeJson(
+            connection,
+            "POST",
+            ChannelNodeCodec.buildPath(listOf("v1", "project", "read")),
             body = body.toByteArray(Charsets.UTF_8),
             headers = ChannelNodeCodec.authorizedJsonHeaders(connection),
         )
-        val obj = element as? JsonObject ?: throw NodeException(0, null, "Invalid project search response.")
+        return ChannelNodeCodec.requireObject(element, "projectRead")
+    }
+
+    override suspend fun projectSearch(
+        connection: NodeConnection,
+        request: ProjectSearchRequest,
+    ): ProjectSearchResult = postProjectSearch(connection, "search", request, null)
+
+    override suspend fun projectGrep(
+        connection: NodeConnection,
+        request: ProjectSearchRequest,
+    ): ProjectSearchResult = postProjectSearch(connection, "grep", request, null)
+
+    override suspend fun projectGlob(
+        connection: NodeConnection,
+        request: ProjectGlobRequest,
+    ): ProjectSearchResult = postProjectSearch(
+        connection,
+        "glob",
+        null,
+        json.encodeToString(ProjectGlobRequest.serializer(), request),
+    )
+
+    private suspend fun postProjectSearch(
+        connection: NodeConnection,
+        route: String,
+        textRequest: ProjectSearchRequest?,
+        encodedBody: String?,
+    ): ProjectSearchResult {
+        val body = encodedBody ?: json.encodeToString(ProjectSearchRequest.serializer(), textRequest!!)
+        val element = executeJson(
+            connection,
+            "POST",
+            ChannelNodeCodec.buildPath(listOf("v1", "project", route)),
+            body = body.toByteArray(Charsets.UTF_8),
+            headers = ChannelNodeCodec.authorizedJsonHeaders(connection),
+        )
+        val obj = element as? JsonObject ?: throw NodeException(0, null, "Invalid project $route response.")
         return NodeJson.decodeFromString(ProjectSearchResult.serializer(), obj.toString())
+    }
+
+    override suspend fun projectGit(
+        connection: NodeConnection,
+        request: ProjectGitRequest,
+    ): ProjectGitResult {
+        val body = json.encodeToString(ProjectGitRequest.serializer(), request)
+        val element = executeJson(
+            connection,
+            "POST",
+            ChannelNodeCodec.buildPath(listOf("v1", "project", "git")),
+            body = body.toByteArray(Charsets.UTF_8),
+            headers = ChannelNodeCodec.authorizedJsonHeaders(connection),
+        )
+        val obj = element as? JsonObject ?: throw NodeException(0, null, "Invalid project git response.")
+        return NodeJson.decodeFromString(ProjectGitResult.serializer(), obj.toString())
     }
 
     override suspend fun createWorker(

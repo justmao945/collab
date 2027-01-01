@@ -6,6 +6,7 @@ import app.collab.model.NodeConnection
 import app.collab.model.NodeEndpoint
 import app.collab.model.NodeInfo
 import app.collab.model.ProjectInfo
+import app.collab.model.ProjectReadRequest
 import app.collab.model.WorkerCreateRequest
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
@@ -178,7 +179,7 @@ class ChannelNodeClientTest {
                         """"role":"smol","configured":false,"tools":[]}"""
                 request.path == "/v1/providers" ->
                     """{"providers":[{"id":"kimi-code","name":"Kimi Code","configured":true}]}"""
-                request.path == "/v1/projects/read" ->
+                request.path == "/v1/project/read" ->
                     """{"path":"README.md","content":"hello"}"""
                 request.path == "/v1/workers?limit=200&active=true" ->
                     """{"workers":[${summaryJson()}],"nextCursor":"cursor-1"}"""
@@ -212,7 +213,11 @@ class ChannelNodeClientTest {
         assertEquals("smol", ompDetail.role)
         assertTrue(ompDetail.prompt.isEmpty() && ompDetail.tools.isEmpty() && ompDetail.contextWindow == 0)
         assertEquals("kimi-code", client.getProviders(connection).single().id)
-        assertEquals("hello", client.readProject(connection, "fixture", "README.md", 0, 10)["content"]!!.jsonPrimitive.content)
+        val read = client.projectRead(
+            connection,
+            ProjectReadRequest(projectId = "fixture", nodeId = "node-1", path = "README.md", offset = 0, limit = 10),
+        )
+        assertEquals("hello", read["content"]!!.jsonPrimitive.content)
         val page = client.getWorkers(connection, activeOnly = true, after = null, limit = 200)
         assertEquals("w1", page.workers.single().id)
         assertEquals("cursor-1", page.nextCursor)

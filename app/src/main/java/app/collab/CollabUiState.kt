@@ -5,10 +5,8 @@ import app.collab.data.MemoryData
 import app.collab.db.TimelineMessageEntity
 import app.collab.db.TodoEntity
 import app.collab.director.DirectorPhase
-import app.collab.director.PendingApprovalRequest
 import app.collab.director.PendingNodeSelectionRequest
 import app.collab.director.PendingTaskCancelRequest
-import app.collab.model.DEFAULT_TOKEN_BUDGET
 import app.collab.schedule.ScheduleEntry
 import app.collab.model.ACTIVE_WORKER_STATUSES
 import app.collab.model.AgentSettings
@@ -54,7 +52,6 @@ sealed interface AppRoute {
     data object Wallpaper : AppRoute
     data object Node : AppRoute
     data object PairScanner : AppRoute
-    data object About : AppRoute
 }
 
 object RouteCodec {
@@ -79,7 +76,6 @@ object RouteCodec {
         AppRoute.Wallpaper -> "settings:wallpaper"
         AppRoute.Node -> "settings:node"
         AppRoute.PairScanner -> "pair"
-        AppRoute.About -> "settings:about"
     }
 
     fun decode(value: String?): AppRoute {
@@ -120,8 +116,8 @@ object RouteCodec {
             raw == "settings:wallpaper" -> AppRoute.Wallpaper
             raw == "settings:node" -> AppRoute.Node
             raw == "pair" -> AppRoute.PairScanner
-            raw == "settings:about" -> AppRoute.About
-            // Saved routes from removed Node config/child-editor screens fall back safely.
+            // Saved routes from removed About and Node config/child-editor screens fall back safely.
+            raw == "settings:about" -> AppRoute.Settings
             raw == "settings:child-agents" -> AppRoute.ChildAgents
             raw.startsWith("settings:agent-edit:") -> AppRoute.Agents
             raw == "settings:node-projects" ||
@@ -139,7 +135,7 @@ object RouteCodec {
     fun parent(route: AppRoute): AppRoute? = when (route) {
         AppRoute.Chat -> null
         AppRoute.Tasks -> AppRoute.Chat
-        is AppRoute.WorkerDetail -> AppRoute.Tasks
+        is AppRoute.WorkerDetail -> AppRoute.Chat
         AppRoute.Settings -> AppRoute.Chat
         AppRoute.Agents -> AppRoute.Settings
         AppRoute.ChildAgents -> AppRoute.Agents
@@ -152,7 +148,6 @@ object RouteCodec {
         AppRoute.Wallpaper -> AppRoute.Settings
         AppRoute.Node -> AppRoute.Settings
         AppRoute.PairScanner -> AppRoute.Node
-        AppRoute.About -> AppRoute.Settings
     }
 
     /** Saved Back origin for a child-agent detail opened from ChildAgents or Capabilities/Node. */
@@ -170,14 +165,6 @@ object RouteCodec {
             encoded.startsWith(CHILD_AGENT_GROUP_PREFIX)
 
     private const val CHILD_AGENT_GROUP_PREFIX = "settings:agents:children:group:"
-
-    /** Missing or invalid saved origin restores safely to the child-agents list. */
-    fun childAgentBackParent(savedOrigin: String?): AppRoute {
-        if (savedOrigin.isNullOrBlank() || !isChildAgentOrigin(savedOrigin)) {
-            return AppRoute.ChildAgents
-        }
-        return decode(savedOrigin)
-    }
 }
 
 data class TimelineItem(
@@ -326,6 +313,7 @@ data class CollabUiState(
     val streamingText: String = "",
     val todo: List<TodoEntity> = emptyList(),
     val workers: List<WorkerSummary> = emptyList(),
+    val workerBriefs: Map<String, String> = emptyMap(),
     val agents: List<NodeAgentItem> = emptyList(),
     val childAgentExecutor: ChildAgentExecutorId = ChildAgentExecutorPrefs.default(),
     val projects: List<NodeProjectItem> = emptyList(),
@@ -333,7 +321,6 @@ data class CollabUiState(
     val syncStatusByNode: Map<String, SyncStatus> = emptyMap(),
     val nodeInfoByNode: Map<String, NodeInfo> = emptyMap(),
     val nodeRoutes: Map<String, NodeEndpoint> = emptyMap(),
-    val appLockEnabled: Boolean = false,
     val workerNodeIds: Map<String, String> = emptyMap(),
     val lastPromptTokens: Long? = null,
     val childAgentDetail: NodeAgentDetail? = null,
@@ -356,9 +343,6 @@ data class CollabUiState(
     val pairingResetRequired: Boolean = false,
     val pendingTaskCancel: PendingTaskCancelRequest? = null,
     val pendingNodeSelection: PendingNodeSelectionRequest? = null,
-    val pendingApproval: PendingApprovalRequest? = null,
-    val autoApprove: Boolean = false,
-    val tokenBudget: Int = DEFAULT_TOKEN_BUDGET,
     val memory: MemoryData = MemoryData(),
     val schedules: List<ScheduleEntry> = emptyList(),
     val message: UiText? = null,

@@ -49,7 +49,7 @@ internal class DirectorContextBuffer(
         work: WorkingContext,
         agentSettings: AgentSettings,
         systemPrompt: String,
-        onCompacted: () -> Unit = {},
+        onCompacted: (List<ModelMessage>) -> Unit = {},
     ) {
         val threshold = agentSettings.thresholdTokens
         val systemTokens = ContextCompactor.estimateTextTokens(systemPrompt).toLong()
@@ -72,7 +72,7 @@ internal class DirectorContextBuffer(
         work.digest = result.digest
         work.lastPromptTokens = 0
         saveCheckpoint(work)
-        onCompacted()
+        onCompacted(result.compactedMessages)
     }
 
     fun findFinalAssistant(messages: List<ModelMessage>, prefix: String): ModelMessage? {

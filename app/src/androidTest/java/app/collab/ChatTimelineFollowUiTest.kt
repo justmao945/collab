@@ -1,0 +1,325 @@
+package app.collab
+
+import android.os.SystemClock
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.collab.db.TimelineMessageEntity
+import app.collab.model.ModelCompletion
+import app.collab.model.ModelDelta
+import app.collab.model.ToolSpec
+import app.collab.net.DirectorGateway
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonArray
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Covers streaming status placement, stick-to-bottom pinning during bursts, and the jump chip. */
+@RunWith(AndroidJUnit4::class)
+class ChatTimelineFollowUiTest {
+    @get:Rule
+    val composeRule = createEmptyComposeRule()
+
+    private lateinit var app: CollabApplication
+    private lateinit var viewModel: CollabViewModel
+    private var scenario: ActivityScenario<MainActivity>? = null
+    private val density get() = composeRule.density.density
+
+    @Before
+    fun setUp() {
+        app = CollabTestSupport.app()
+        CollabTestSupport.grantPermissions()
+    }
+
+    @After
+    fun tearDown() {
+        runCatching { scenario?.close() }
+        scenario = null
+        runCatching { runBlocking { app.container.closeForTests() } }
+    }
+
+    @Test
+    fun streamingStatusSitsFirstBelowAvatarAndPinsToBottom() {
+        val gateway = BurstStreamGateway()
+        assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), gateway) })
+        runBlocking {
+            app.container.stores!!.settings.saveApiKey("test-key")
+            val dao = app.container.stores!!.database.timelineDao()
+            (0 until 8).forEach { index ->
+                dao.upsert(
+                    TimelineMessageEntity(
+                        id = "stream-history-$index",
+                        role = "user",
+                        content = "history item $index\n" + filler(),
+                        createdAt = (index + 1).toLong(),
+                        status = "complete",
+                    ),
+                )
+            }
+        }
+        launch()
+        waitForText("history item 7")
+        waitForTag("composer_input")
+
+        composeRule.onNodeWithTag("composer_input").performTextInput("Stream a detailed answer")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("composer_action_button").performClick()
+        CollabTestSupport.waitFor("first delta") { gateway.firstEmitted.isCompleted }
+        waitForTag("assistant_activity")
+        waitForTag("assistant_stream_text")
+        composeRule.waitForIdle()
+
+        val header = bounds("assistant_header")
+        val activity = bounds("assistant_activity")
+        val streamText = bounds("assistant_stream_text")
+        assertTrue(
+            "avatar-bottom to status-top >= 22dp: headerBottom=${header.bottom} activityTop=${activity.top}",
+            activity.top - header.bottom >= 21.5f * density,
+        )
+        assertTrue(
+            "status to streamed text gap >= 10dp: activityBottom=${activity.bottom} textTop=${streamText.top}",
+            streamText.top - activity.bottom >= 9.5f * density,
+        )
+        RedesignScreens.capture("chat_streaming_status")
+
+        // Emit several long bursts while the list stays latched; the last row must stay pinned so
+        // its trailing content padding (composer + 12dp) is fully visible above the composer.
+        gateway.more.complete(Unit)
+        waitForStreamLength(500)
+        assertPinnedToBottom()
+        waitForStreamLength(1_400)
+        assertPinnedToBottom()
+        assertTrue(burstsStillStreaming(gateway))
+        gateway.finish.complete(Unit)
+        CollabTestSupport.waitFor("director idle") { !viewModel.uiState.value.directorActive }
+        composeRule.waitForIdle()
+        val rowAfter = lastAssistantRowBounds()
+        val composerAfter = bounds("composer_bar")
+        assertTrue(
+            "completed row settles above composer: row=${rowAfter.bottom} composerTop=${composerAfter.top}",
+            rowAfter.bottom <= composerAfter.top + 1f,
+        )
+    }
+
+    @Test
+    fun detachChipRestoresLatestAndSendingReArmsFollowing() {
+        assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), FakeUiKimiGateway()) })
+        runBlocking {
+            val dao = app.container.stores!!.database.timelineDao()
+            (0 until 8).forEach { index ->
+                dao.upsert(
+                    TimelineMessageEntity(
+                        id = "follow-history-$index",
+                        role = "user",
+                        content = "history item $index\n" + filler(),
+                        createdAt = (index + 1).toLong(),
+                        status = "complete",
+                    ),
+                )
+            }
+        }
+        launch()
+        waitForText("history item 7")
+        assertTrue(
+            "chip is hidden while following",
+            composeRule.onAllNodesWithTag("timeline_jump_latest").fetchSemanticsNodes().isEmpty(),
+        )
+
+        repeat(3) {
+            composeRule.onNodeWithTag("timeline_list").performTouchInput { swipeDown() }
+            composeRule.waitForIdle()
+        }
+        waitForTag("timeline_jump_latest")
+        composeRule.onNodeWithTag("timeline_jump_latest")
+            .assertContentDescriptionEquals("Jump to the latest message")
+        RedesignScreens.capture("chat_detached_chip")
+
+        // A new row must not yank the detached reader.
+        val visibleTop = lastUserRowBounds()!!.top
+        appendRow(TimelineMessageEntity("follow-history-8", "user", "history item 8", 9, "complete"))
+        SystemClock.sleep(500)
+        composeRule.waitForIdle()
+        assertTrue(
+            "detached reader is not yanked by a new row",
+            composeRule.onAllNodesWithText("history item 8", useUnmergedTree = true)
+                .fetchSemanticsNodes().isEmpty(),
+        )
+        assertEquals(visibleTop, lastUserRowBounds()!!.top, 1f)
+
+        // Tapping the chip jumps to the latest row and re-latches.
+        composeRule.onNodeWithTag("timeline_jump_latest").performClick()
+        waitForText("history item 8")
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithTag("timeline_jump_latest").fetchSemanticsNodes().isEmpty()
+        }
+
+        // Detach again, then send a new prompt: sending always re-arms following.
+        repeat(3) {
+            composeRule.onNodeWithTag("timeline_list").performTouchInput { swipeDown() }
+            composeRule.waitForIdle()
+        }
+        waitForTag("timeline_jump_latest")
+        composeRule.onNodeWithTag("composer_input").performTextInput("fresh prompt")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("composer_action_button").performClick()
+        waitForText("fresh prompt")
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithTag("timeline_jump_latest").fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.waitForIdle()
+        assertTrue(
+            "sent prompt is visible at the bottom",
+            composeRule.onAllNodesWithText("fresh prompt", useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty(),
+        )
+    }
+
+    private fun assertPinnedToBottom() {
+        composeRule.waitForIdle()
+        val row = lastAssistantRowBounds()
+        val composerTop = bounds("composer_bar").top
+        val expected = composerTop - 12f * density
+        // While the reveal loop is catching up, one frame of growth can trail the pin; keep the
+        // row within the approved 12dp-of-bottom tolerance and always above the composer.
+        assertEquals(
+            "streaming row bottom stays pinned above composer padding: " +
+                "rowBottom=${row.bottom} expected=$expected composerTop=$composerTop",
+            expected,
+            row.bottom,
+            14f * density,
+        )
+        assertTrue(
+            "streaming row stays above the composer: rowBottom=${row.bottom} composerTop=$composerTop",
+            row.bottom <= composerTop,
+        )
+        RedesignScreens.capture("chat_streaming_pinned")
+    }
+
+    private fun burstsStillStreaming(gateway: BurstStreamGateway): Boolean =
+        viewModel.uiState.value.directorActive && !gateway.finish.isCompleted
+
+    private fun waitForStreamLength(minLength: Int) {
+        CollabTestSupport.waitFor("stream length >= $minLength") {
+            viewModel.uiState.value.streamingText.length >= minLength
+        }
+        composeRule.waitForIdle()
+        SystemClock.sleep(250)
+        composeRule.waitForIdle()
+    }
+
+    private fun lastAssistantRowBounds(): Rect =
+        composeRule.onAllNodesWithTag("timeline_assistant", useUnmergedTree = true)
+            .fetchSemanticsNodes().maxByOrNull { it.boundsInRoot.bottom }!!.boundsInRoot
+
+    private fun lastUserRowBounds(): Rect? =
+        composeRule.onAllNodesWithTag("timeline_user", useUnmergedTree = true)
+            .fetchSemanticsNodes().maxByOrNull { it.boundsInRoot.top }?.boundsInRoot
+
+    private fun rowTextTop(text: String): Float =
+        composeRule.onAllNodesWithText(text, substring = true, useUnmergedTree = true)
+            .fetchSemanticsNodes().minByOrNull { it.boundsInRoot.top }!!.boundsInRoot.top
+
+    private fun bounds(tag: String): Rect =
+        composeRule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+
+    private fun filler(): String =
+        "This paragraph keeps the row tall so a single swipe leaves the end of the timeline."
+
+    private fun launch() {
+        val launched = ActivityScenario.launch(MainActivity::class.java)
+        scenario = launched
+        launched.onActivity { activity ->
+            activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            viewModel = ViewModelProvider(activity)[CollabViewModel::class.java]
+        }
+        CollabTestSupport.waitFor("ui loaded") { !viewModel.uiState.value.loading }
+        composeRule.waitForIdle()
+    }
+
+    private fun appendRow(row: TimelineMessageEntity) {
+        runBlocking { app.container.stores!!.database.timelineDao().upsert(row) }
+    }
+
+    private fun waitForTag(tag: String) {
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.waitForIdle()
+    }
+
+    private fun waitForText(text: String) {
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithText(text, substring = true, useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.waitForIdle()
+    }
+
+    /** Emits a first line, then several long bursts, then waits for the test to finish. */
+    private class BurstStreamGateway : DirectorGateway {
+        val firstEmitted = CompletableDeferred<Unit>()
+        val more = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        private val emitted = AtomicReference(StringBuilder("Opening line."))
+
+        override suspend fun streamChat(
+            providerId: String,
+            modelId: String,
+            apiKey: String,
+            sessionId: String,
+            messages: JsonArray,
+            tools: List<ToolSpec>,
+            reasoningEffort: String,
+            onDelta: (ModelDelta) -> Unit,
+        ): ModelCompletion {
+            onDelta(ModelDelta(content = "Opening line."))
+            firstEmitted.complete(Unit)
+            more.await()
+            repeat(6) { index ->
+                val chunk = " Burst $index " + "word ".repeat(60)
+                emitted.get().append(chunk)
+                onDelta(ModelDelta(content = chunk))
+                delay(140)
+            }
+            finish.await()
+            return ModelCompletion(
+                content = emitted.get().toString(),
+                reasoning = null,
+                toolCalls = emptyList(),
+                usage = null,
+                finishReason = "stop",
+            )
+        }
+
+        override suspend fun webSearch(
+            providerId: String,
+            apiKey: String,
+            query: String,
+            count: Int,
+            needContent: Boolean,
+        ): String = """{"search_results":[]}"""
+
+        override suspend fun fetch(providerId: String, apiKey: String, url: String): String =
+            """{"content":""}"""
+
+        override suspend fun testApiKey(providerId: String, apiKey: String, sessionId: String) = Unit
+    }
+}

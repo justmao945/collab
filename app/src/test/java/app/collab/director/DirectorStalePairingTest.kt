@@ -65,11 +65,11 @@ class DirectorStalePairingTest {
         )
         val keyGen = KeyGenerator.getInstance("AES").apply { init(256) }
         val settings = SettingsStore(FakeSettingsDao(), SecretBox(JvmAesGcmCipher(keyGen.generateKey())))
-        kotlinx.coroutines.runBlocking { settings.setAutoApprove(true) }
         todoDao = FakeTodoDao()
         tools = DirectorTools(
             todos = TodoStore(todoDao, clock = { 1L }),
             settings = settings,
+            memory = testMemoryStore(settings, { 1L }),
             cache = nodeData,
             workers = workers,
             gateway = nodeGateway,
@@ -94,7 +94,7 @@ class DirectorStalePairingTest {
             ModelToolCall(
                 "create",
                 "task",
-                """{"projectId":"p1","tier":"small","brief":"Do the work"}""",
+                """{"action":"start","projectId":"p1","tier":"small","brief":"Do the work"}""",
             ),
             "assistant:1",
         )
@@ -107,11 +107,11 @@ class DirectorStalePairingTest {
 
     @Test
     fun projectListAfterUnpairDoesNotWriteStaleProjectsIntoCache() = runTest {
-        nodeGateway.getProjectsHandler = {
+        nodeGateway.projectListHandler = {
             nodeData.paired = null
             listOf(ProjectInfo("p1", "App", "/root", 0))
         }
-        val raw = tools.execute(ModelToolCall("projects", "project_list", "{}"), "assistant:1")
+        val raw = tools.execute(ModelToolCall("projects", "project", """{"action":"list"}"""), "assistant:1")
         assertEquals("pairing_changed", errorCode(raw))
         assertEquals(emptyList<ProjectInfo>(), nodeData.projects)
     }
@@ -122,7 +122,7 @@ class DirectorStalePairingTest {
             nodeData.paired = pairedNode(deviceId = "device-other")
             app.collab.fakeNodeAgents()
         }
-        val raw = tools.execute(ModelToolCall("agents", "agent_list", "{}"), "assistant:1")
+        val raw = tools.execute(ModelToolCall("agents", "agent", """{"action":"list"}"""), "assistant:1")
         assertEquals("pairing_changed", errorCode(raw))
         assertEquals(emptyList<NodeAgent>(), nodeData.agents)
     }
@@ -149,7 +149,7 @@ class DirectorStalePairingTest {
             worker("w-direct")
         }
         val raw = tools.execute(
-            ModelToolCall("wait", "task_wait", """{"taskIds":["w-direct"],"timeoutSeconds":5}"""),
+            ModelToolCall("wait", "task", """{"action":"wait","taskIds":["w-direct"],"timeoutSeconds":5}"""),
             "assistant:1",
         )
         assertEquals("pairing_changed", errorCode(raw))

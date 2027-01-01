@@ -70,6 +70,7 @@ class DirectorEngineRecoveryTest {
             val tools = DirectorTools(
                 todos = TodoStore(FakeTodoDao()) { 100L },
                 settings = settings,
+                memory = testMemoryStore(settings, { 100L }),
                 cache = FakeNodeDataStore(paired = null),
                 workers = WorkerSummaryStore(),
                 gateway = FakeNodeGateway(),
@@ -184,6 +185,7 @@ class DirectorEngineRecoveryTest {
             val tools = DirectorTools(
                 todos = TodoStore(FakeTodoDao()) { 1L },
                 settings = settings,
+                memory = testMemoryStore(settings, { 100L }),
                 cache = FakeNodeDataStore(paired = null),
                 workers = WorkerSummaryStore(),
                 gateway = FakeNodeGateway(),
@@ -262,6 +264,7 @@ class DirectorEngineRecoveryTest {
             val tools = DirectorTools(
                 todos = TodoStore(FakeTodoDao()) { 7L },
                 settings = settings,
+                memory = testMemoryStore(settings, { 100L }),
                 cache = FakeNodeDataStore(paired = null),
                 workers = WorkerSummaryStore(),
                 gateway = FakeNodeGateway(),
@@ -292,10 +295,9 @@ class DirectorEngineRecoveryTest {
             assertEquals("system", systemMessage["role"]!!.jsonPrimitive.content)
             val systemContent = systemMessage["content"]!!.jsonPrimitive.content
             assertTrue(systemContent.startsWith(DEFAULT_AGENT_PROMPT))
-            assertTrue(systemContent.contains("<available_tools total=\"20\">"))
-            assertTrue(systemContent.contains("- agent_list: "))
+            assertTrue(systemContent.contains("<available_tools total=\"7\">"))
+            assertTrue(systemContent.contains("- agent: "))
             assertTrue(systemContent.contains("- task: "))
-            assertTrue(systemContent.contains("- task_wait: "))
             assertTrue(systemContent.contains("trivial bounded lookups"))
             assertFalse(systemContent.contains("delegate_task"))
             assertFalse(systemContent.contains("worker_profile_list"))

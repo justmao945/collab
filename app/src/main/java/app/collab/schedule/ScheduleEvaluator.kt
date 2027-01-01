@@ -18,6 +18,7 @@ data class ScheduleEntry(
     val projectId: String? = null,
     val tier: String = "good",
     val enabled: Boolean = true,
+    val builtin: Boolean = false,
     val lastRunAt: Long? = null,
     val nextRunAt: Long? = null,
     val lastStatus: String? = null,

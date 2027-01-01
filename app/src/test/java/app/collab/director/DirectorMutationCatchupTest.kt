@@ -64,12 +64,12 @@ class DirectorMutationCatchupTest {
             FakeSettingsDao(),
             SecretBox(JvmAesGcmCipher(keyGen.generateKey())),
         )
-        kotlinx.coroutines.runBlocking { settingsStore.setAutoApprove(true) }
         cancelConfirmation = TaskCancelConfirmationCoordinator()
         workers = WorkerSummaryStore()
         tools = DirectorTools(
             todos = TodoStore(FakeTodoDao(), clock = { 1000L }),
             settings = settingsStore,
+            memory = testMemoryStore(settingsStore, { 1000L }),
             cache = nodeData,
             workers = workers,
             gateway = nodeGateway,
@@ -101,7 +101,7 @@ class DirectorMutationCatchupTest {
             current.copy(status = "running", currentActivity = "stale gateway", updatedAt = 1000),
         )
         val raw = tools.execute(
-            ModelToolCall("status", "task_status", """{"workerId":"w1"}"""),
+            ModelToolCall("status", "task", """{"action":"status","workerId":"w1"}"""),
             "assistant:1",
         )
         val status = parseObject(raw)
@@ -138,7 +138,7 @@ class DirectorMutationCatchupTest {
             ModelToolCall(
                 "rep_1",
                 "task",
-                """{"projectId":"p1","tier":"small","brief":"Build it"}""",
+                """{"action":"start","projectId":"p1","tier":"small","brief":"Build it"}""",
             ),
             "assistant:1",
         )
@@ -149,7 +149,7 @@ class DirectorMutationCatchupTest {
 
         val beforeCatchUp = catchUps
         val steer = tools.execute(
-            ModelToolCall("t_steer", "task_steer", """{"workerId":"w1","message":"Focus"}"""),
+            ModelToolCall("t_steer", "task", """{"action":"steer","workerId":"w1","message":"Focus"}"""),
             "assistant:1",
         )
         assertEquals("idle", parseObject(steer)["status"]!!.jsonPrimitive.content)
@@ -157,7 +157,7 @@ class DirectorMutationCatchupTest {
 
         val cancelJob = async {
             tools.execute(
-                ModelToolCall("t_cancel", "task_cancel", """{"workerId":"w1"}"""),
+                ModelToolCall("t_cancel", "task", """{"action":"cancel","workerId":"w1"}"""),
                 "assistant:1",
             )
         }

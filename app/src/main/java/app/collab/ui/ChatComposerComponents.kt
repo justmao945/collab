@@ -82,7 +82,9 @@ internal fun ComposerBar(
     val taskProgress = rememberTaskProgress(state)
     val taskProgressStateDescription = taskProgressDescription(taskProgress)
     val sendDescription = stringResource(R.string.composer_send_description)
+    val stopDescription = stringResource(R.string.director_stop_description)
     val contextDetailsDescription = stringResource(R.string.composer_context_details_description)
+    val stopping = state.directorActive && state.draft.isBlank()
     val usage = ContextUsage.display(
         usedTokens = state.lastPromptTokens,
         triggerTokens = state.agentSettings.thresholdTokens,
@@ -97,8 +99,11 @@ internal fun ComposerBar(
             it.limitTokens,
         )
     }
-    val actionDescription = listOfNotNull(sendDescription, usageDescription, contextDetailsDescription)
-        .joinToString(", ")
+    val actionDescription = listOfNotNull(
+        if (stopping) stopDescription else sendDescription,
+        usageDescription,
+        contextDetailsDescription,
+    ).joinToString(", ")
     val placeholderText = stringResource(R.string.composer_placeholder)
     // Craft's composer pill sits over the timeline; a translucent surface keeps text scrolling
     // underneath readable while the input and controls stay legible in both themes.
@@ -219,59 +224,27 @@ internal fun ComposerBar(
                         }
                     },
                 )
-                if (state.directorActive) {
-                    val stopDescription = stringResource(R.string.director_stop_description)
-                    val stopLabel = stringResource(R.string.director_stop_action)
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("composer_stop_button")
-                            .semantics {
-                                contentDescription = stopDescription
-                                role = Role.Button
-                            }
-                            .clip(CircleShape)
-                            .clickable(role = Role.Button, onClick = onStop),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.errorContainer),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = stopLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
                 Box(
                     modifier = Modifier
                         .size(48.dp)
-                        .testTag("composer_action_button")
+                        .testTag(if (stopping) "composer_stop_button" else "composer_action_button")
                         .semantics {
                             contentDescription = actionDescription
                             role = Role.Button
+                            if (stopping) stateDescription = stopDescription
                         }
                         .clip(CircleShape)
                         .combinedClickable(
                             enabled = true,
-                            onClickLabel = sendDescription,
+                            onClickLabel = if (stopping) stopDescription else sendDescription,
                             role = Role.Button,
                             onLongClickLabel = contextDetailsDescription,
                             onLongClick = onToggleContextDetails,
                             onClick = {
-                                if (canSend) {
-                                    onSend()
-                                } else if (contextDetailsOpen) {
-                                    onToggleContextDetails()
+                                when {
+                                    stopping -> onStop()
+                                    canSend -> onSend()
+                                    contextDetailsOpen -> onToggleContextDetails()
                                 }
                             },
                         ),
@@ -293,24 +266,33 @@ internal fun ComposerBar(
                             .size(38.dp)
                             .clip(CircleShape)
                             .background(
-                                if (canSend) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
+                                when {
+                                    stopping || canSend -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.surfaceVariant
                                 },
                             ),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = null,
-                            tint = if (canSend) {
-                                MaterialTheme.colorScheme.onPrimary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-                            },
-                            modifier = Modifier.size(19.dp),
-                        )
+                        if (stopping) {
+                            Box(
+                                modifier = Modifier
+                                    .size(12.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(MaterialTheme.colorScheme.onPrimary)
+                                    .testTag("composer_stop_glyph"),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = null,
+                                tint = if (canSend) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                                },
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
                     }
                 }
             }

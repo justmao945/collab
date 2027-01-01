@@ -15,7 +15,6 @@ import app.collab.data.WorkerSummaryStore
 import app.collab.db.CollabDatabase
 import app.collab.db.CollabDatabaseFactory
 import app.collab.db.RoomTransactionRunner
-import app.collab.director.ApprovalConfirmationCoordinator
 import app.collab.director.DirectorEngine
 import app.collab.director.DirectorTools
 import app.collab.director.NodeSelectionConfirmationCoordinator
@@ -35,7 +34,6 @@ import app.collab.provider.ProviderQuotaStore
 import app.collab.provider.ProviderUsage
 import app.collab.schedule.DirectorScheduledTaskRunner
 import app.collab.schedule.ScheduledTaskRunner
-import app.collab.security.AppLockController
 import app.collab.session.BackgroundWork
 import app.collab.session.DirectorForegroundService
 import app.collab.session.NetworkChangeMonitor
@@ -128,7 +126,6 @@ class AppContainer(private val app: Application) {
 
     private val nodeRouter = NodeRouter()
     val nodeRoutes: StateFlow<Map<String, NodeEndpoint>> get() = nodeRouter.lastGoodEndpoints
-    val appLockController = AppLockController()
 
     /** Wired by the schedule/Director side; null disables background schedule evaluation. */
     @Volatile
@@ -142,10 +139,9 @@ class AppContainer(private val app: Application) {
     @VisibleForTesting
     var directorGateway: DirectorGateway = HttpDirectorGateway.create(providerQuotaStore)
 
-    /** Native app-level confirmation bridges for model-initiated cancel/node selection/approval. */
+    /** Native app-level confirmation bridges for model-initiated cancel/node selection. */
     val taskCancelConfirmation = TaskCancelConfirmationCoordinator()
     val nodeSelectionConfirmation = NodeSelectionConfirmationCoordinator()
-    val approvalConfirmation = ApprovalConfirmationCoordinator()
 
     @VisibleForTesting
     var clock: () -> Long = System::currentTimeMillis
@@ -176,8 +172,9 @@ class AppContainer(private val app: Application) {
                 AndroidKeystoreCipher(AndroidKeystoreCipher.KIMI_API_KEY_ALIAS),
             )
             val settingsStore = SettingsStore(db.settingsDao(), secretBox)
-            val memoryStore = MemoryStore(settingsStore, clock)
+            val memoryStore = MemoryStore(db.memoryDao(), settingsStore, clock)
             val scheduleStore = ScheduleStore(settingsStore, clock)
+            scheduleStore.ensureBuiltin()
             val chatStore = ChatStore(
                 timelineDao = db.timelineDao(),
                 pendingPromptDao = db.pendingPromptDao(),
@@ -204,7 +201,6 @@ class AppContainer(private val app: Application) {
                 cancelConfirmation = taskCancelConfirmation,
                 router = nodeRouter,
                 nodeSelectionConfirmation = nodeSelectionConfirmation,
-                approvalConfirmation = approvalConfirmation,
                 memory = memoryStore,
                 schedules = scheduleStore,
             )
@@ -291,7 +287,6 @@ class AppContainer(private val app: Application) {
             }
             syncController.start(cacheStore.observePairedNodes())
             directorEngine.startRecovery()
-            appLockController.setEnabled(settingsStore.getAppLockEnabled())
             networkMonitor?.stop()
             networkMonitor = NetworkChangeMonitor(app, nodeRouter) {
                 syncController.refreshNow()
@@ -313,7 +308,6 @@ class AppContainer(private val app: Application) {
         runCatching { sync?.stop() }
         runCatching { taskCancelConfirmation.clear() }
         runCatching { nodeSelectionConfirmation.clear() }
-        runCatching { approvalConfirmation.clear() }
         scheduledTaskRunner = null
         runCatching { providerQuotaStore.clear() }
         runCatching { sessionJob?.cancelAndJoin() }

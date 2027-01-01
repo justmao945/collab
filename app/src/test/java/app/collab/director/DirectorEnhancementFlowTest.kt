@@ -125,7 +125,6 @@ class DirectorEnhancementFlowTest {
             ),
         )
         try {
-            fixture.settings.setAutoApprove(true)
             fixture.nodeData.catalog.replace(
                 "node-1",
                 listOf(ProjectInfo("p1", "App", "/work", 0)),
@@ -145,7 +144,7 @@ class DirectorEnhancementFlowTest {
             }
             val workers = WorkerSummaryStore()
             val tools = fixture.tools(FakeKimiGateway(), workers)
-            val args = """{"projectId":"p1","tier":"small","brief":"Implement the widget"}"""
+            val args = """{"action":"start","projectId":"p1","tier":"small","brief":"Implement the widget"}"""
             val first = parse(tools.execute(ModelToolCall("c1", "task", args), "assistant:prompt-1:0"))
             val second = parse(tools.execute(ModelToolCall("c2", "task", args), "assistant:prompt-1:1"))
             assertEquals("w-1", first["id"]!!.jsonPrimitive.content)
@@ -175,48 +174,6 @@ class DirectorEnhancementFlowTest {
         }
     }
 
-    @Test
-    fun tokenBudgetExceededStopsTriggerWithBoundedErrorRow() = runBlocking {
-        val fixture = FlowFixture()
-        try {
-            fixture.settings.setTokenBudget(50_000)
-            val kimi = MutableScriptKimiGateway().apply {
-                script = listOf(
-                    ModelCompletion(
-                        content = "An expensive answer.",
-                        reasoning = null,
-                        toolCalls = emptyList(),
-                        usage = TokenUsage(promptTokens = 45_000, completionTokens = 10_000, totalTokens = 55_000),
-                        finishReason = "stop",
-                    ),
-                )
-            }
-            val engine = fixture.engine(kimi)
-            val promptId = ChatStore.newPromptId()
-            fixture.chat.appendUserPrompt(promptId, "Do expensive work")
-            engine.enqueuePrompt(promptId)
-            withTimeout(5_000) {
-                while (fixture.pendingDao.getById(promptId)?.status != ChatStore.PROMPT_DONE ||
-                    engine.state.value.running
-                ) {
-                    delay(10)
-                }
-            }
-            val errorRow = fixture.chat.getMessage("error:$promptId")
-            assertNotNull("budget exceed writes an error row", errorRow)
-            assertEquals(ChatStore.STATUS_ERROR, errorRow!!.status)
-            assertTrue(errorRow.content.contains("token budget exceeded"))
-            assertTrue(errorRow.content.length <= 600)
-            val timeline = fixture.chat.timeline()
-            assertFalse(
-                "budget-exceeded round must not persist the answer as complete",
-                timeline.any { it.role == ChatStore.ROLE_ASSISTANT && it.content == "An expensive answer." },
-            )
-        } finally {
-            fixture.close()
-        }
-    }
-
     private class FlowFixture(paired: PairedNode? = null) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val settings = SettingsStore(
@@ -239,6 +196,7 @@ class DirectorEnhancementFlowTest {
         ): DirectorTools = DirectorTools(
             todos = TodoStore(FakeTodoDao()) { 1_000L },
             settings = settings,
+            memory = testMemoryStore(settings, { 1_000L }),
             cache = nodeData,
             workers = workers,
             gateway = nodeGateway,

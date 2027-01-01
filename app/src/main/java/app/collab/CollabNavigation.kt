@@ -35,14 +35,6 @@ internal fun CollabViewModel.submitDraft() {
     }
 }
 
-internal fun CollabViewModel.applyAppLockEnabled(enabled: Boolean) {
-    container.appLockController.setEnabled(enabled)
-    viewModelScope.launch {
-        val stores = container.stores ?: return@launch
-        stores.settings.setAppLockEnabled(enabled)
-    }
-}
-
 internal fun CollabViewModel.maybeRefreshRoute(route: AppRoute) {
     val sync = container.sync ?: return
     sync.watchWorker((route as? AppRoute.WorkerDetail)?.workerId)
@@ -56,14 +48,9 @@ internal fun CollabViewModel.maybeRefreshRoute(route: AppRoute) {
 
 internal fun CollabViewModel.navigateBackRoute(): Boolean {
     val current = _uiState.value.route
-    val parent = when (current) {
-        is AppRoute.ProviderDetail -> savedStateHandle.get<String>(CollabViewModel.KEY_PROVIDER_PARENT)
-            ?.let { RouteCodec.decode(it) } ?: RouteCodec.parent(current)
-        is AppRoute.ChildAgentDetail -> RouteCodec.childAgentBackParent(
-            savedStateHandle.get<String>(CollabViewModel.KEY_CHILD_AGENT_PARENT),
-        )
-        else -> RouteCodec.parent(current)
-    } ?: return false
-    navigate(parent)
+    if (current == AppRoute.Chat) return false
+    val result = RouteStack.pop(readBackStack(), current)
+    writeBackStack(result.stack)
+    applyRoute(result.route, current)
     return true
 }

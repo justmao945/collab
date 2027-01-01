@@ -112,6 +112,9 @@ data class WorkerSummary(
     val modelAlias: String = "",
     val modelName: String = "",
     val effort: String = "",
+    val tier: String? = null,
+    val executor: String? = null,
+    val phase: String? = null,
     val status: String = STATUS_QUEUED,
     @Serializable(with = Rfc3339TimestampSerializer::class)
     val createdAt: Long = 0,
@@ -168,12 +171,42 @@ data class WorkerResult(
 )
 
 @Serializable
+data class ProjectListRequest(
+    val nodeId: String = "",
+)
+
+@Serializable
+data class ProjectReadRequest(
+    val projectId: String,
+    val nodeId: String = "",
+    val path: String = "",
+    val offset: Int = 0,
+    val limit: Int = 200,
+)
+
+@Serializable
 data class ProjectSearchRequest(
     val projectId: String,
-    val kind: String,
     val query: String,
     val glob: String = "",
     val maxResults: Int = 50,
+)
+
+@Serializable
+data class ProjectGlobRequest(
+    val projectId: String,
+    val pattern: String,
+    val maxResults: Int = 50,
+)
+
+@Serializable
+data class ProjectGitRequest(
+    val projectId: String,
+    val nodeId: String = "",
+    val command: String,
+    val path: String = "",
+    val ref: String = "",
+    val limit: Int = 0,
 )
 
 @Serializable
@@ -182,6 +215,21 @@ data class ProjectSearchMatch(
     val line: Int? = null,
     val column: Int? = null,
     val preview: String? = null,
+)
+
+@Serializable
+data class ProjectGitFile(
+    val path: String = "",
+    val status: String = "",
+)
+
+@Serializable
+data class ProjectGitResult(
+    val branch: String = "",
+    val head: String = "",
+    val text: String = "",
+    val truncated: Boolean = false,
+    val files: List<ProjectGitFile> = emptyList(),
 )
 
 @Serializable
@@ -225,9 +273,6 @@ data class AgentSettings(
 const val DEFAULT_THRESHOLD_PERCENT = 50
 const val MIN_THRESHOLD_PERCENT = 10
 const val MAX_THRESHOLD_PERCENT = 95
-const val DEFAULT_TOKEN_BUDGET = 1_000_000
-const val MIN_TOKEN_BUDGET = 50_000
-const val MAX_TOKEN_BUDGET = 2_000_000
 val DEFAULT_EFFORT: String = ModelCatalog.default.defaultEffort
 
 const val STATUS_QUEUED = "queued"
@@ -258,12 +303,15 @@ const val DEFAULT_AGENT_PROMPT =
         "Each paired Agent Node runs child agents and stores their projects on the desktop; local Chat, " +
         "Director context and provider API keys stay on this device. Never edit Node configuration, " +
         "provider keys, projects or devices, and never request or expose secrets. " +
-        "Multi-node tools: agent_list and project_list aggregate every paired Agent Node and label " +
-        "each entry with nodeId and nodeName. Delegation targets are nodeId + projectId + tier, where " +
-        "tier is small (quick mechanical or bounded subtasks), good (implementation and most " +
-        "day-to-day work) or slow (deep analysis or hard problems). Each tier runs on the executor " +
+        "Multi-node tools: the agent tool's list action aggregates every paired Agent Node, and the " +
+        "project tool's list action lists projects across them, labeling each entry with nodeId and nodeName. " +
+        "Delegation targets are nodeId + projectId + tier, where tier is good by default for " +
+        "nearly everything (implementation, multi-file or cross-module work, and routine reading " +
+        "or exploration), small only for trivial single-step mechanical or lookup subtasks, or " +
+        "slow only for architecture, design, plan or diff review, or genuinely complex analysis " +
+        "- never routine reading or implementation. Each tier runs on the executor " +
         "the user selected on this device (built-in agent, omp, or another executor shown by " +
-        "agent_list); call agent_list to see what each tier runs on. Pass nodeId when the user " +
+        "the agent tool); call the agent tool to see what each tier runs on. Pass nodeId when the user " +
         "named a node or the project exists on exactly one node; " +
         "when several nodes match and none was named, the app asks the user to choose the node. " +
         "Delegation policy: use the child-agent task delegation tool for substantial implementation, and " +
@@ -279,5 +327,7 @@ const val DEFAULT_AGENT_PROMPT =
         "steer a running worker when it needs correction, inspect worker status and stats, and avoid " +
         "creating duplicate workers. Verify important worker claims with targeted reads, and keep " +
         "Director responsibility for final synthesis. Keep the user's visible timeline readable and use " +
-        "Markdown. Memory: save durable project facts, decisions and preferences the user states or " +
-        "that verified tool results establish, never store secrets, and prefer memory over re-reading."
+        "Markdown. Memory: save durable project facts, decisions, preferences, constraints and " +
+        "procedures the user states or that verified tool results establish, never store secrets, " +
+        "and prefer memory over re-reading. Background extraction runs only when the context " +
+        "compacts; consolidation merges or drops saved memories when requested or on its schedule."

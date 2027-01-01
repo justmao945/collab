@@ -10,6 +10,7 @@ import app.collab.model.ModelToolCall
 import app.collab.model.NodeConnection
 import app.collab.model.NodeInfo
 import app.collab.model.NodeProvider
+import app.collab.model.ProjectReadRequest
 import app.collab.model.WorkerSummary
 import app.collab.model.toConnection
 import app.collab.net.HttpDirectorGateway
@@ -146,7 +147,12 @@ class RealNodeIntegrationTest {
         assertEquals(0, ompDetail.contextWindow)
 
         // Read-only project read and providers endpoints on the real Node.
-        val read = runBlocking { gateway.readProject(connection, projectId, "README.md", 0, 200) }
+        val read = runBlocking {
+            gateway.projectRead(
+                connection,
+                ProjectReadRequest(projectId = projectId, path = "README.md", offset = 0, limit = 200),
+            )
+        }
         assertTrue(read.toString().contains("Fixture Project"))
         val providers: List<NodeProvider> = runBlocking { gateway.getProviders(connection) }
         assertEquals(setOf("kimi-code", "opencode-go", "omp"), providers.map { it.id }.toSet())

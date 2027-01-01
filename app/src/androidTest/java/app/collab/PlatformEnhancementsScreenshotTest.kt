@@ -6,7 +6,6 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
@@ -23,7 +22,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Captures zh-CN + font_scale 1.15 screenshots of the new platform screens into files/screenshots. */
+/** Captures zh-CN + font_scale 1.15 screenshots of pairing paste and clean settings. */
 @RunWith(AndroidJUnit4::class)
 class PlatformEnhancementsScreenshotTest {
     @get:Rule
@@ -53,8 +52,6 @@ class PlatformEnhancementsScreenshotTest {
     fun tearDown() {
         runCatching { scenario?.close() }
         scenario = null
-        runCatching { runBlocking { app.container.stores?.settings?.setAppLockEnabled(false) } }
-        runCatching { app.container.appLockController.setEnabled(false) }
         runCatching { runBlocking { app.container.closeForTests() } }
         CollabTestSupport.shell("settings put system font_scale 1.0")
         CollabTestSupport.shell(
@@ -64,7 +61,7 @@ class PlatformEnhancementsScreenshotTest {
     }
 
     @Test
-    fun capturePasteAboutDiagnosticsAndAppLock() {
+    fun capturePasteAndSettings() {
         val gateway = FakeUiNodeGateway().apply {
             nodeInfo = NodeInfo(
                 nodeId = CollabTestSupport.TEST_NODE_ID,
@@ -81,24 +78,7 @@ class PlatformEnhancementsScreenshotTest {
         launch()
         runOnMain { viewModel.navigate(AppRoute.Settings) }
         waitForTag("settings_screen")
-        waitForTag("settings_about")
         capture("platform_settings")
-
-        composeRule.onNodeWithTag("settings_about").performScrollTo().performClick()
-        waitForTag("about_screen")
-        composeRule.waitUntil(10_000) {
-            composeRule.onAllNodesWithTag(
-                "about_node_version_${CollabTestSupport.TEST_NODE_ID}",
-            ).fetchSemanticsNodes().isNotEmpty()
-        }
-        capture("platform_about")
-
-        composeRule.onNodeWithTag("about_diagnostics_button").performScrollTo().performClick()
-        waitForTag("diag_report")
-        SystemClock.sleep(400)
-        capture("platform_diagnostics")
-        composeRule.onNodeWithTag("diag_close_button").performClick()
-        composeRule.waitForIdle()
 
         runOnMain { viewModel.navigate(AppRoute.PairScanner) }
         waitForTag("pair_scanner_screen")
@@ -108,35 +88,17 @@ class PlatformEnhancementsScreenshotTest {
         composeRule.onNodeWithTag("pair_paste_submit").performClick()
         waitForTag("pair_paste_error")
         capture("platform_pair_paste")
-
-        runOnMain { viewModel.navigate(AppRoute.Settings) }
-        waitForTag("settings_screen")
-        composeRule.onNodeWithTag("applock_switch").performScrollTo().performClick()
-        CollabTestSupport.waitFor("app lock enabled") {
-            runBlocking { app.container.stores?.settings?.getAppLockEnabled() == true }
-        }
-        closeScenario()
-        launch(attachViewModel = false)
-        waitForTag("applock_screen")
-        capture("platform_applock")
     }
 
-    private fun launch(attachViewModel: Boolean = true) {
+    private fun launch() {
         val launched = ActivityScenario.launch(MainActivity::class.java)
         scenario = launched
         launched.onActivity { activity ->
             activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
             viewModel = ViewModelProvider(activity)[CollabViewModel::class.java]
         }
-        if (attachViewModel) {
-            CollabTestSupport.waitFor("ui loaded") { !viewModel.uiState.value.loading }
-        }
+        CollabTestSupport.waitFor("ui loaded") { !viewModel.uiState.value.loading }
         composeRule.waitForIdle()
-    }
-
-    private fun closeScenario() {
-        runCatching { scenario?.close() }
-        scenario = null
     }
 
     private fun runOnMain(block: () -> Unit) {

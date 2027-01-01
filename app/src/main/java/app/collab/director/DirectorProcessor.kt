@@ -10,6 +10,7 @@ import app.collab.model.ProviderSchemaException
 import app.collab.net.DirectorGateway
 import app.collab.provider.ModelCatalog
 import app.collab.provider.ProviderCatalog
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,7 +18,7 @@ import kotlinx.coroutines.flow.update
 
 /**
  * Executes one Director trigger: prompt or worker_done. Owns the persisted context buffer and the
- * per-round system prompt (including bounded memory injection), token budget and schedule status.
+ * per-round system prompt (including bounded memory injection) and schedule status.
  */
 internal class DirectorTriggerProcessor(
     private val chat: ChatStore,
@@ -30,6 +31,8 @@ internal class DirectorTriggerProcessor(
     private val maxTotalRounds: Int,
     private val schedules: ScheduleStore,
     private val state: MutableStateFlow<DirectorState>,
+    private val memoryMaintenance: MemoryMaintenance? = null,
+    private val backgroundScope: CoroutineScope? = null,
 ) {
     private val context = DirectorContextBuffer(chat, contextStore, clock)
 
@@ -94,22 +97,14 @@ internal class DirectorTriggerProcessor(
         )
         context.appendIfAbsent(work, userMessage)
         val startRound = context.nextRound(work.messages, prefix)
-        context.maybeCompact(work, agentSettings, currentSystemPrompt()) {
-            state.update { it.copy(lastPromptTokens = null) }
-        }
-        val finished = try {
-            runAgentLoop(
-                work = work,
-                agentSettings = agentSettings,
-                apiKey = apiKey,
-                prefix = prefix,
-                startRound = startRound,
-                tokenBudget = settings.getTokenBudget(),
-            )
-        } catch (e: TokenBudgetExceededException) {
-            chat.markPromptDone(promptId)
-            throw e
-        }
+        maybeCompact(work, agentSettings, currentSystemPrompt(latestUserQuery(work)))
+        val finished = runAgentLoop(
+            work = work,
+            agentSettings = agentSettings,
+            apiKey = apiKey,
+            prefix = prefix,
+            startRound = startRound,
+        )
         if (finished) {
             chat.markPromptDone(promptId)
             return TriggerOutcome.SUCCESS
@@ -142,8 +137,8 @@ internal class DirectorTriggerProcessor(
             chat.markTriggerConsumed(key)
             return TriggerOutcome.SUCCESS
         }
-        val baseMessage = tools.workerDoneBaseMessage(workerId)
-        val digest = tools.workerDoneDigest(workerId)
+        val done = tools.workerDoneContent(workerId)
+        val baseMessage = done.baseMessage
         val userMessage = ModelMessage(
             localId = "worker_done:$key",
             role = "user",
@@ -151,31 +146,23 @@ internal class DirectorTriggerProcessor(
             createdAt = clock(),
         )
         context.appendIfAbsent(work, userMessage)
-        // Result digest is injected only into wire messages for this trigger (memory-only; never
-        // persisted to Room). Older Nodes without the result route use the stats-only message.
-        val memoryOnly = if (digest != null) {
-            mapOf("worker_done:$key" to "$baseMessage\n\n$digest")
+        // Result digest and memory-candidate counts are injected only into wire messages for this
+        // trigger (memory-only; never persisted to Room). Older Nodes use the stats-only message.
+        val memoryOnly = if (done.content != baseMessage) {
+            mapOf("worker_done:$key" to done.content)
         } else {
             emptyMap()
         }
-        context.maybeCompact(work, agentSettings, currentSystemPrompt()) {
-            state.update { it.copy(lastPromptTokens = null) }
-        }
+        maybeCompact(work, agentSettings, currentSystemPrompt(latestUserQuery(work)))
         val startRound = context.nextRound(work.messages, prefix)
-        val finished = try {
-            runAgentLoop(
-                work = work,
-                agentSettings = agentSettings,
-                apiKey = apiKey,
-                prefix = prefix,
-                startRound = startRound,
-                tokenBudget = settings.getTokenBudget(),
-                memoryOnlyContent = memoryOnly,
-            )
-        } catch (e: TokenBudgetExceededException) {
-            chat.markTriggerConsumed(key)
-            throw e
-        }
+        val finished = runAgentLoop(
+            work = work,
+            agentSettings = agentSettings,
+            apiKey = apiKey,
+            prefix = prefix,
+            startRound = startRound,
+            memoryOnlyContent = memoryOnly,
+        )
         chat.markTriggerConsumed(key)
         if (!finished) {
             chat.upsertAssistantMessage(
@@ -189,8 +176,43 @@ internal class DirectorTriggerProcessor(
         return TriggerOutcome.SUCCESS
     }
 
-    private suspend fun currentSystemPrompt(): String =
-        DirectorPrompt.systemPrompt(tools.specs(), tools.memorySection())
+    private suspend fun maybeCompact(
+        work: WorkingContext,
+        agentSettings: AgentSettings,
+        systemPrompt: String,
+    ) {
+        context.maybeCompact(work, agentSettings, systemPrompt) { compacted ->
+            state.update { it.copy(lastPromptTokens = null) }
+            triggerCompactionExtraction(compacted)
+        }
+    }
+
+    private fun triggerCompactionExtraction(compacted: List<ModelMessage>) {
+        val maintenance = memoryMaintenance ?: return
+        val scope = backgroundScope ?: return
+        val transcript = extractionTranscript(compacted)
+        if (transcript.isBlank()) return
+        maintenance.extractInBackground(scope, transcript, tools.currentProjectId)
+    }
+
+    private fun extractionTranscript(messages: List<ModelMessage>): String =
+        messages.mapNotNull { message ->
+            val content = message.content?.trim().orEmpty()
+            if (content.isEmpty()) return@mapNotNull null
+            val label = when (message.role) {
+                "user" -> "user"
+                "assistant" -> "assistant"
+                "tool" -> "tool(${message.name?.takeIf { it.isNotBlank() } ?: "tool"})"
+                else -> return@mapNotNull null
+            }
+            "$label: ${content.take(2000)}"
+        }.joinToString("\n\n")
+
+    private suspend fun currentSystemPrompt(query: String?): String =
+        DirectorPrompt.systemPrompt(tools.specs(), tools.memorySection(query))
+
+    private fun latestUserQuery(work: WorkingContext): String? =
+        work.messages.lastOrNull { it.role == "user" }?.content
 
     private suspend fun runAgentLoop(
         work: WorkingContext,
@@ -198,7 +220,6 @@ internal class DirectorTriggerProcessor(
         apiKey: String,
         prefix: String,
         startRound: Int,
-        tokenBudget: Int,
         memoryOnlyContent: Map<String, String> = emptyMap(),
     ): Boolean {
         val totalBudget = totalRoundBudget()
@@ -206,7 +227,6 @@ internal class DirectorTriggerProcessor(
         var current = work
         var nextStart = startRound
         var roundsSpent = 0
-        val meter = TokenMeter()
         while (roundsSpent < totalBudget) {
             val segment = runRoundSegment(
                 work = current,
@@ -215,8 +235,6 @@ internal class DirectorTriggerProcessor(
                 prefix = prefix,
                 startRound = nextStart,
                 roundBudget = minOf(segmentSize, totalBudget - roundsSpent),
-                meter = meter,
-                tokenBudget = tokenBudget,
                 memoryOnlyContent = memoryOnlyContent,
             )
             roundsSpent += segment.roundsRun
@@ -236,8 +254,6 @@ internal class DirectorTriggerProcessor(
         prefix: String,
         startRound: Int,
         roundBudget: Int,
-        meter: TokenMeter,
-        tokenBudget: Int,
         memoryOnlyContent: Map<String, String> = emptyMap(),
     ): RoundSegmentOutcome {
         var round = startRound
@@ -255,7 +271,7 @@ internal class DirectorTriggerProcessor(
             val provider = ProviderCatalog.require(
                 ModelCatalog.resolve(agentSettings.providerId, agentSettings.modelId).providerId,
             )
-            val systemPrompt = DirectorPrompt.systemPrompt(toolSpecs, tools.memorySection())
+            val systemPrompt = DirectorPrompt.systemPrompt(toolSpecs, tools.memorySection(latestUserQuery(work)))
             val wireMessages = ModelMessageCodec.toWireMessages(
                 systemPrompt = systemPrompt,
                 digest = work.digest,
@@ -273,14 +289,6 @@ internal class DirectorTriggerProcessor(
                 tools = toolSpecs,
             )
             currentCoroutineContext().ensureActive()
-            val used = completion.usage?.let { usage ->
-                val sum = (usage.promptTokens ?: 0).toLong() + (usage.completionTokens ?: 0).toLong()
-                if (sum > 0) sum else usage.totalTokens?.toLong() ?: 0L
-            } ?: 0L
-            meter.used += used
-            if (tokenBudget > 0 && meter.used > tokenBudget) {
-                throw TokenBudgetExceededException(meter.used, tokenBudget)
-            }
             val toolCalls = context.normalizeToolCalls(completion.toolCalls, round)
             val assistantLocalId = "$prefix:$round"
             val assistantMessage = ModelMessage(
@@ -317,9 +325,7 @@ internal class DirectorTriggerProcessor(
 
             if (toolCalls.isEmpty()) {
                 context.saveCheckpoint(work)
-                context.maybeCompact(work, agentSettings, systemPrompt) {
-                    state.update { it.copy(lastPromptTokens = null) }
-                }
+                maybeCompact(work, agentSettings, systemPrompt)
                 return RoundSegmentOutcome(finished = true, roundsRun = round - startRound + 1)
             }
 
@@ -336,9 +342,7 @@ internal class DirectorTriggerProcessor(
                 context.appendCanonical(work, toolMessage)
             }
             context.saveCheckpoint(work)
-            context.maybeCompact(work, agentSettings, systemPrompt) {
-                state.update { it.copy(lastPromptTokens = null) }
-            }
+            maybeCompact(work, agentSettings, systemPrompt)
             round++
         }
         context.saveCheckpoint(work)

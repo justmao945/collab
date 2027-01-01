@@ -6,7 +6,11 @@ import app.collab.model.NodeConnection
 import app.collab.model.NodeEndpoint
 import app.collab.model.NodeInfo
 import app.collab.model.NodeProvider
+import app.collab.model.ProjectGitRequest
+import app.collab.model.ProjectGitResult
+import app.collab.model.ProjectGlobRequest
 import app.collab.model.ProjectInfo
+import app.collab.model.ProjectReadRequest
 import app.collab.model.ProjectSearchRequest
 import app.collab.model.ProjectSearchResult
 import app.collab.model.WorkerCreateRequest
@@ -67,14 +71,6 @@ interface NodeGateway {
 
     suspend fun getProviders(connection: NodeConnection): List<NodeProvider>
 
-    suspend fun readProject(
-        connection: NodeConnection,
-        projectId: String,
-        path: String,
-        offset: Int,
-        limit: Int,
-    ): JsonObject
-
     suspend fun getWorkers(
         connection: NodeConnection,
         activeOnly: Boolean = false,
@@ -87,11 +83,37 @@ interface NodeGateway {
     /** Terminal result digest from `GET /v1/workers/{id}/result` (404 on older Nodes). */
     suspend fun getWorkerResult(connection: NodeConnection, id: String): WorkerResult
 
-    /** Bounded read-only project search from `POST /v1/project/search`. */
-    suspend fun searchProject(
+    /** Read-only project list from `POST /v1/project/list`. */
+    suspend fun projectList(connection: NodeConnection): List<ProjectInfo> =
+        throw NodeException(0, "not_supported", "project list is unavailable")
+
+    /** Bounded project file/directory read from `POST /v1/project/read`. */
+    suspend fun projectRead(connection: NodeConnection, request: ProjectReadRequest): JsonObject =
+        throw NodeException(0, "not_supported", "project read is unavailable")
+
+    /** Literal-substring project text search from `POST /v1/project/search`. */
+    suspend fun projectSearch(
         connection: NodeConnection,
         request: ProjectSearchRequest,
-    ): ProjectSearchResult
+    ): ProjectSearchResult = throw NodeException(0, "not_supported", "project search is unavailable")
+
+    /** Regexp project text search from `POST /v1/project/grep`. */
+    suspend fun projectGrep(
+        connection: NodeConnection,
+        request: ProjectSearchRequest,
+    ): ProjectSearchResult = throw NodeException(0, "not_supported", "project grep is unavailable")
+
+    /** Project path glob from `POST /v1/project/glob`. */
+    suspend fun projectGlob(
+        connection: NodeConnection,
+        request: ProjectGlobRequest,
+    ): ProjectSearchResult = throw NodeException(0, "not_supported", "project glob is unavailable")
+
+    /** Bounded read-only project git status/diff/log from `POST /v1/project/git`. */
+    suspend fun projectGit(
+        connection: NodeConnection,
+        request: ProjectGitRequest,
+    ): ProjectGitResult = throw NodeException(0, "not_supported", "project git is unavailable")
 
     suspend fun createWorker(
         connection: NodeConnection,

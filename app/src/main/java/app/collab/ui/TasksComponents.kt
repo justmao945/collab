@@ -203,7 +203,7 @@ internal fun WorkerCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                WorkerGlyph(status = worker.status, size = 48.dp)
+                TierIcon(tier = WorkerCardLogic.tier(worker), size = 48.dp)
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -231,6 +231,14 @@ internal fun WorkerCard(
                             modifier = Modifier.testTag("worker_card_node_${worker.id}"),
                         )
                     }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        WorkerTierChip(tier = WorkerCardLogic.tier(worker))
+                        WorkerPhaseChip(worker = worker)
+                    }
+                    WorkerMetricsLine(worker = worker)
                 }
                 Icon(
                     painter = painterResource(R.drawable.ic_chevron_right),

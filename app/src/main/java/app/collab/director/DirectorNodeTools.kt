@@ -3,6 +3,7 @@ package app.collab.director
 import app.collab.data.ChatStore
 import app.collab.data.NodeDataStore
 import app.collab.data.SettingsStore
+import app.collab.data.WorkerBriefStore
 import app.collab.data.WorkerSummaryStore
 import app.collab.data.trackWorkerMutation
 import app.collab.model.ACTIVE_WORKER_STATUSES
@@ -12,6 +13,7 @@ import app.collab.model.ModelToolCall
 import app.collab.model.NodeConnection
 import app.collab.model.PairedNode
 import app.collab.model.ProjectInfo
+import app.collab.model.ProjectReadRequest
 import app.collab.model.WorkerCreateRequest
 import app.collab.net.DirectorGateway
 import app.collab.net.NodeException
@@ -38,20 +40,21 @@ internal class DirectorNodeTools(
     private val cancelConfirmation: TaskCancelConfirmation,
     private val nodeSelectionConfirmation: NodeSelectionConfirmation,
     private val nodes: DirectorNodeResolver,
-    private val gate: DirectorTaskGate,
+    private val dedupe: DirectorTaskDedupe,
     private val json: Json,
 ) {
     private val taskSteerMutex = Mutex()
     private val taskCancelMutex = Mutex()
+    private val briefs = WorkerBriefStore(settings)
 
     suspend fun projectListTool(): String {
         val paired = nodes.pairedNodes()
         val projects = ArrayList<Pair<PairedNode, ProjectInfo>>()
         for (node in paired) {
-            nodes.ensureCatalog(node)
-            for (project in cache.catalog.projects(node.nodeId)) {
-                projects += node to project
+            val (list, _) = nodes.routeOnNode(node.nodeId) { connection ->
+                gateway.projectList(connection)
             }
+            for (project in list) projects += node to project
         }
         return buildJsonObject {
             put(
@@ -72,8 +75,15 @@ internal class DirectorNodeTools(
         val offset = (args.optionalInt("offset") ?: 0).coerceAtLeast(0)
         val limit = (args.optionalInt("limit") ?: 200).coerceIn(1, 2000)
         val node = nodes.resolveProjectNode(projectId, nodeId)
+        val request = ProjectReadRequest(
+            projectId = projectId,
+            nodeId = node.nodeId,
+            path = path,
+            offset = offset,
+            limit = limit,
+        )
         val (result, _) = nodes.routeOnNode(node.nodeId) {
-            gateway.readProject(it, projectId, path, offset, limit)
+            gateway.projectRead(it, request)
         }
         return result.toString()
     }
@@ -95,7 +105,7 @@ internal class DirectorNodeTools(
         }.toString()
     }
 
-    suspend fun taskTool(
+    suspend fun taskStartTool(
         args: JsonObject,
         call: ModelToolCall,
         assistantLocalId: String,
@@ -112,11 +122,8 @@ internal class DirectorNodeTools(
         require(brief.isNotEmpty() && brief.length <= 8000) { "Brief must be 1..8000 characters." }
 
         // Dedupe: an active worker with the same project+tier+brief created in this chat is reused.
-        gate.activeDuplicate(projectId, tier.id, brief) { id -> workers.get(id)?.status }?.let { existingId ->
+        dedupe.activeDuplicate(projectId, tier.id, brief) { id -> workers.get(id)?.status }?.let { existingId ->
             workers.get(existingId)?.let { return workerJson(it, json) }
-        }
-        if (!gate.confirmTask(assistantLocalId, projectId, tier.id, executor, brief)) {
-            return toolError("declined_by_user", "The user declined to create this task.")
         }
 
         val candidates = nodes.resolveTaskCandidates(nodeFilter, projectId, tier, executor)
@@ -170,7 +177,8 @@ internal class DirectorNodeTools(
         cache.trackWorkerMutation(owner, current)
         chat.upsertWorkerCard(current)
         workers.requestCatchUpCallback?.invoke()
-        gate.rememberWorker(projectId, tier.id, brief, current.id)
+        briefs.put(current.id, brief)
+        dedupe.rememberWorker(projectId, tier.id, brief, current.id)
         return workerJson(current, json)
     }
 

@@ -8,6 +8,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -17,7 +18,10 @@ import app.collab.R
 /** Assistant identity row: 24dp brand mark, comfortable optical gap, then the quiet sender label. */
 @Composable
 internal fun AssistantMessageHeader() {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier = Modifier.testTag("assistant_header"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         CollabMark(size = 24.dp)
         Spacer(Modifier.width(10.dp))
         Text(

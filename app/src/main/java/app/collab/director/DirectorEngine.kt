@@ -45,6 +45,7 @@ class DirectorEngine(
 ) {
     private val _state = MutableStateFlow(DirectorState())
     val state: StateFlow<DirectorState> = _state.asStateFlow()
+    private val memoryMaintenance = MemoryMaintenance(settings, tools.memory, gateway, clock)
     private val processor = DirectorTriggerProcessor(
         chat = chat,
         contextStore = contextStore,
@@ -56,6 +57,8 @@ class DirectorEngine(
         maxTotalRounds = maxTotalRounds,
         schedules = schedules,
         state = _state,
+        memoryMaintenance = memoryMaintenance,
+        backgroundScope = scope,
     )
 
     private val channel = Channel<DirectorTrigger>(Channel.UNLIMITED)

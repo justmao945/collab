@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import app.collab.data.WorkerBriefStore
 import app.collab.director.DirectorEngine
 import app.collab.model.ChildAgentExecutorId
 import app.collab.net.MultiNodeSyncController
@@ -22,10 +23,11 @@ class CollabViewModel(
     internal val savedStateHandle: SavedStateHandle,
 ) : AndroidViewModel(application) {
     internal val container: AppContainer = (application as CollabApplication).container
+    private val initialRoute: AppRoute = RouteCodec.decode(savedStateHandle[KEY_ROUTE])
     internal val _uiState = MutableStateFlow(
         CollabUiState(
             loading = true,
-            route = RouteCodec.decode(savedStateHandle[KEY_ROUTE]),
+            route = initialRoute,
             draft = savedStateHandle.get<String>(KEY_DRAFT).orEmpty(),
         ),
     )
@@ -83,6 +85,8 @@ class CollabViewModel(
     }
 
     init {
+        val storedStack = savedStateHandle.get<ArrayList<String>>(KEY_BACK_STACK)
+        writeBackStack(RouteStack.decode(storedStack).orEmpty())
         viewModelScope.launch { openAndAttach() }
         viewModelScope.launch {
             container.taskCancelConfirmation.pending.collect { request ->
@@ -92,11 +96,6 @@ class CollabViewModel(
         viewModelScope.launch {
             container.nodeSelectionConfirmation.pending.collect { request ->
                 _uiState.update { it.copy(pendingNodeSelection = request) }
-            }
-        }
-        viewModelScope.launch {
-            container.approvalConfirmation.pending.collect { request ->
-                _uiState.update { it.copy(pendingApproval = request) }
             }
         }
     }
@@ -171,10 +170,20 @@ class CollabViewModel(
             }
         }
         launchCollector {
+            stores.memory.observe().collect { memory ->
+                _uiState.update { it.copy(memory = memory) }
+            }
+        }
+        launchCollector {
             stores.workers.workers.collect { workers ->
                 _uiState.update {
                     it.copy(workers = workers, workerNodeIds = stores.workers.workerNodeIds())
                 }
+            }
+        }
+        launchCollector {
+            stores.settings.observeSetting(WorkerBriefStore.KEY).collect { raw ->
+                _uiState.update { it.copy(workerBriefs = WorkerBriefStore.decode(raw)) }
             }
         }
         launchCollector {
@@ -235,12 +244,6 @@ class CollabViewModel(
             }
         }
         launchCollector {
-            stores.settings.observeAppLockEnabled().collect { enabled ->
-                container.appLockController.setEnabled(enabled)
-                _uiState.update { it.copy(appLockEnabled = enabled) }
-            }
-        }
-        launchCollector {
             stores.settings.observeWallpaper().collect { wallpaper ->
                 _uiState.update {
                     it.copy(
@@ -257,8 +260,6 @@ class CollabViewModel(
     fun sendDraft() = submitDraft()
 
     fun back(): Boolean = navigateBackRoute()
-
-    fun setAppLockEnabled(enabled: Boolean) = applyAppLockEnabled(enabled)
 
     fun confirmTaskCancel(requestId: String) {
         container.taskCancelConfirmation.confirm(requestId)
@@ -280,14 +281,6 @@ class CollabViewModel(
 
     fun retryPrompt(promptId: String) = directorActions.retry(promptId)
 
-    fun approveAction(requestId: String) = directorActions.approve(requestId)
-
-    fun declineAction(requestId: String) = directorActions.decline(requestId)
-
-    fun setAutoApprove(enabled: Boolean) = directorActions.setAutoApprove(enabled)
-
-    fun setTokenBudget(tokens: Int) = directorActions.setTokenBudget(tokens)
-
     fun deleteMemory(projectId: String?, key: String) = directorActions.deleteMemory(projectId, key)
 
     fun setScheduleEnabled(id: String, enabled: Boolean) =
@@ -295,36 +288,27 @@ class CollabViewModel(
 
     fun deleteSchedule(id: String) = directorActions.deleteSchedule(id)
 
+    fun updateScheduleTime(id: String, localTime: String) =
+        directorActions.updateScheduleTime(id, localTime)
+
     fun navigate(route: AppRoute) {
-        val state = _uiState.value
-        val previousRoute = state.route
+        val previousRoute = _uiState.value.route
+        if (route == previousRoute) return
+        writeBackStack(RouteStack.push(readBackStack(), previousRoute, route))
+        applyRoute(route, previousRoute)
+    }
+
+    /** Deep-link entry always unwinds back to the Chat root. */
+    fun openDeepLink(route: AppRoute) {
+        val previousRoute = _uiState.value.route
+        writeBackStack(listOf(AppRoute.Chat))
+        applyRoute(route, previousRoute)
+    }
+
+    internal fun applyRoute(route: AppRoute, previousRoute: AppRoute) {
         val wasProviderRoute = previousRoute.isProviderRoute()
         val isProviderRoute = route.isProviderRoute()
         val leavingProviders = wasProviderRoute && !isProviderRoute
-        // Provider detail can be opened from Models, Agent, or the model picker; remember Back origin.
-        val existingProviderParent = savedStateHandle.get<String>(KEY_PROVIDER_PARENT)
-        val providerParent = when {
-            route is AppRoute.ProviderDetail -> when (previousRoute) {
-                AppRoute.LargeModels, is AppRoute.ProviderDetail ->
-                    existingProviderParent ?: RouteCodec.encode(AppRoute.LargeModels)
-                AppRoute.Agent, AppRoute.AgentModel -> RouteCodec.encode(previousRoute)
-                else -> RouteCodec.encode(AppRoute.LargeModels)
-            }
-            else -> null
-        }
-        if (providerParent != null) {
-            savedStateHandle[KEY_PROVIDER_PARENT] = providerParent
-        } else if (route !is AppRoute.ProviderDetail) {
-            savedStateHandle.remove<String>(KEY_PROVIDER_PARENT)
-        }
-        if (route is AppRoute.ChildAgentDetail) {
-            savedStateHandle[KEY_CHILD_AGENT_PARENT] = RouteCodec.childAgentOriginFor(
-                previousRoute,
-                savedStateHandle.get<String>(KEY_CHILD_AGENT_PARENT),
-            )
-        } else {
-            savedStateHandle.remove<String>(KEY_CHILD_AGENT_PARENT)
-        }
         if (route !is AppRoute.ChildAgentDetail) {
             childAgents.cancelDetail()
         }
@@ -444,6 +428,7 @@ class CollabViewModel(
             if (opened) {
                 _uiState.update { it.clearedAfterReset(container.hasCustomWallpaper()) }
                 savedStateHandle[KEY_DRAFT] = ""
+                writeBackStack(emptyList())
                 savedStateHandle.keys()
                     .filter { it.startsWith("pending_steer:") || it.startsWith("pending_abort:") }
                     .forEach { savedStateHandle.remove<String>(it) }
@@ -475,10 +460,16 @@ class CollabViewModel(
         super.onCleared()
     }
 
+    internal fun readBackStack(): List<AppRoute> =
+        RouteStack.decode(savedStateHandle.get<ArrayList<String>>(KEY_BACK_STACK)).orEmpty()
+
+    internal fun writeBackStack(stack: List<AppRoute>) {
+        savedStateHandle[KEY_BACK_STACK] = RouteStack.encode(stack)
+    }
+
     companion object {
         const val KEY_ROUTE = "route"
         const val KEY_DRAFT = "draft"
-        internal const val KEY_PROVIDER_PARENT = "provider_parent"
-        internal const val KEY_CHILD_AGENT_PARENT = "child_agent_parent"
+        const val KEY_BACK_STACK = "back_stack"
     }
 }

@@ -292,17 +292,6 @@ class FakeUiNodeGateway : NodeGateway {
         return providers
     }
 
-    override suspend fun readProject(
-        connection: NodeConnection,
-        projectId: String,
-        path: String,
-        offset: Int,
-        limit: Int,
-    ): JsonObject {
-        calls += "readProject:$projectId:$path:$offset:$limit"
-        return buildJsonObject { put("content", "") }
-    }
-
     override suspend fun getWorkers(
         connection: NodeConnection,
         activeOnly: Boolean,
@@ -323,11 +312,11 @@ class FakeUiNodeGateway : NodeGateway {
         throw NodeException(404, "not_found", "No result for worker $id")
     }
 
-    override suspend fun searchProject(
+    override suspend fun projectSearch(
         connection: NodeConnection,
         request: ProjectSearchRequest,
     ): ProjectSearchResult {
-        calls += "searchProject:${request.kind}"
+        calls += "projectSearch:${request.query}"
         return ProjectSearchResult()
     }
 

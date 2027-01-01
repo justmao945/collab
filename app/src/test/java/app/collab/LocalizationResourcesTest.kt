@@ -41,6 +41,50 @@ class LocalizationResourcesTest {
             "agent_reset_confirm_action",
             "tasks_profiles_entry_title",
             "tasks_profiles_entry_summary",
+            "about_title",
+            "about_row_summary",
+            "about_row_summary_unknown",
+            "about_version_label",
+            "about_build_label",
+            "about_build_debug",
+            "about_build_release",
+            "about_nodes_title",
+            "about_no_nodes",
+            "about_node_version_unknown",
+            "about_diagnostics_action",
+            "diag_report_title",
+            "diag_share",
+            "diag_share_chooser",
+            "diag_close",
+            "approval_dialog_title",
+            "approval_dialog_task_title",
+            "approval_dialog_project",
+            "approval_dialog_tier",
+            "approval_dialog_executor",
+            "approval_dialog_brief",
+            "approval_dialog_schedule_title",
+            "approval_dialog_schedule_name",
+            "approval_dialog_schedule_cadence",
+            "approval_dialog_schedule_prompt",
+            "approval_confirm",
+            "approval_decline",
+            "approval_auto_title",
+            "approval_auto_hint",
+            "approval_auto_description",
+            "director_budget_title",
+            "director_budget_current",
+            "director_budget_hint",
+            "director_budget_invalid",
+            "director_stop_action",
+            "applock_setting_title",
+            "applock_setting_subtitle",
+            "applock_title",
+            "applock_message",
+            "applock_unlock",
+            "applock_cancel",
+            "applock_prompt_title",
+            "applock_prompt_subtitle",
+            "applock_error_unavailable",
         )
         for ((key, value) in strings) {
             assertFalse("Legacy English agent name in $key", value.contains("Super Agent"))
@@ -52,6 +96,7 @@ class LocalizationResourcesTest {
             assertFalse("Visible Director wording remains in $key", value.contains("Director"))
             assertFalse("Visible 总控 wording remains in $key", value.contains("总控"))
         }
+        assertTrue("about_node_version stays for the Node settings page in both locales", strings.any { it.key == "about_node_version" })
     }
 
     private fun stringsFile(directory: String): File {

@@ -33,7 +33,7 @@ class DirectorMultiNodeWorkerRoutingTest : DirectorMultiNodeFixture() {
         gateway.nodeWorkers["node-1"] = listOf(worker("w1", "idle"))
         gateway.nodeWorkers["node-2"] = listOf(worker("w1", "running"))
 
-        val raw = tool("task_status", """{"workerId":"w1"}""")
+        val raw = tool("task", """{"action":"status","workerId":"w1"}""")
         assertEquals("idle", parse(raw)["status"]!!.jsonPrimitive.content)
         assertEquals(listOf("node-1" to "w1"), gateway.workerLookups)
         assertEquals("node-1", workers.nodeIdFor("w1"))
@@ -58,7 +58,7 @@ class DirectorMultiNodeWorkerRoutingTest : DirectorMultiNodeFixture() {
             }
         }
 
-        val raw = tool("task_status", """{"workerId":"w-remote"}""")
+        val raw = tool("task", """{"action":"status","workerId":"w-remote"}""")
         assertEquals("w-remote", parse(raw)["id"]!!.jsonPrimitive.content)
         assertEquals(2, maxInFlight)
         assertEquals(setOf("node-1", "node-2"), gateway.workerLookups.map { it.first }.toSet())
@@ -68,7 +68,7 @@ class DirectorMultiNodeWorkerRoutingTest : DirectorMultiNodeFixture() {
 
     @Test
     fun unknownWorkerOnEveryNodeReturnsUnknownTask() = runTest {
-        val raw = tool("task_status", """{"workerId":"missing"}""")
+        val raw = tool("task", """{"action":"status","workerId":"missing"}""")
         assertEquals("unknown_task", errorCode(raw))
         assertEquals(setOf("node-1", "node-2"), gateway.workerLookups.map { it.first }.toSet())
         assertTrue(workers.snapshot().isEmpty())
@@ -79,7 +79,7 @@ class DirectorMultiNodeWorkerRoutingTest : DirectorMultiNodeFixture() {
         gateway.nodeWorkers["node-1"] = listOf(worker("same", "idle"))
         gateway.nodeWorkers["node-2"] = listOf(worker("same", "idle"))
 
-        val raw = tool("task_status", """{"workerId":"same"}""")
+        val raw = tool("task", """{"action":"status","workerId":"same"}""")
         assertEquals("node_ambiguous", errorCode(raw))
         val candidates = error(raw)["candidates"]!!.jsonArray
         assertEquals(2, candidates.size)
@@ -93,12 +93,14 @@ class DirectorMultiNodeWorkerRoutingTest : DirectorMultiNodeFixture() {
     fun steerAndCancelResolveUnknownWorkerToOwningNode() = runTest {
         gateway.nodeWorkers["node-2"] = listOf(worker("w-remote"))
         val cancelCoordinator = TaskCancelConfirmationCoordinator()
+        val cancelSettings = SettingsStore(
+            FakeSettingsDao(),
+            SecretBox(JvmAesGcmCipher(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())),
+        )
         val cancelTools = DirectorTools(
             todos = TodoStore(FakeTodoDao(), clock = { 1000L }),
-            settings = SettingsStore(
-                FakeSettingsDao(),
-                SecretBox(JvmAesGcmCipher(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())),
-            ),
+            settings = cancelSettings,
+            memory = testMemoryStore(cancelSettings, { 1000L }),
             cache = nodeData,
             workers = workers,
             gateway = gateway,
@@ -115,7 +117,7 @@ class DirectorMultiNodeWorkerRoutingTest : DirectorMultiNodeFixture() {
         )
         val cancelPending = async {
             cancelTools.execute(
-                ModelToolCall("cancel-remote", "task_cancel", """{"workerId":"w-remote"}"""),
+                ModelToolCall("cancel-remote", "task", """{"action":"cancel","workerId":"w-remote"}"""),
                 "assistant:1",
             )
         }
@@ -130,7 +132,7 @@ class DirectorMultiNodeWorkerRoutingTest : DirectorMultiNodeFixture() {
         assertEquals("node-2", workers.nodeIdFor("w-remote"))
 
         val steer = cancelTools.execute(
-            ModelToolCall("steer-remote", "task_steer", """{"workerId":"w-remote","message":"Focus"}"""),
+            ModelToolCall("steer-remote", "task", """{"action":"steer","workerId":"w-remote","message":"Focus"}"""),
             "assistant:1",
         )
         assertTrue(parse(steer).containsKey("id"))

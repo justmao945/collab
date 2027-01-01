@@ -90,12 +90,12 @@ class DirectorToolsTest {
             settingsDao,
             SecretBox(JvmAesGcmCipher(keyGen.generateKey())),
         )
-        kotlinx.coroutines.runBlocking { settingsStore.setAutoApprove(true) }
         cancelConfirmation = TaskCancelConfirmationCoordinator()
         workers = WorkerSummaryStore()
         tools = DirectorTools(
             todos = TodoStore(todoDao, clock = { now }),
             settings = settingsStore,
+            memory = testMemoryStore(settingsStore, { now }),
             cache = nodeData,
             workers = workers,
             gateway = nodeGateway,
@@ -110,35 +110,11 @@ class DirectorToolsTest {
     fun allowlistSpecsContainOnlyNativeSafeToolsAndRejectUnknownTools() = runTest {
         val names = tools.specs().map { it.name }
         assertEquals(tools.toolNames, names.toSet())
-        assertEquals(20, names.size)
+        assertEquals(7, names.size)
         assertEquals(
-            setOf(
-                "todo",
-                "web_search",
-                "fetch",
-                "project_list",
-                "project_read",
-                "agent_list",
-                "task",
-                "task_status",
-                "task_wait",
-                "task_steer",
-                "task_cancel",
-                "task_list",
-                "project_grep",
-                "project_glob",
-                "memory_write",
-                "memory_list",
-                "memory_forget",
-                "schedule_add",
-                "schedule_list",
-                "schedule_cancel",
-            ),
+            setOf("todo", "web", "project", "agent", "task", "memory", "schedule"),
             names.toSet(),
         )
-        assertFalse("worker_profile_list was renamed to agent_list", "worker_profile_list" in names)
-        assertFalse("delegate_task was renamed to task", "delegate_task" in names)
-        assertFalse("task_result was removed with output contract", "task_result" in names)
         for (forbidden in listOf(
             "bash", "shell", "eval", "exec", "read_file", "write_file", "device", "camera",
             "document_list", "document_read", "document_write", "document_edit",
@@ -150,24 +126,12 @@ class DirectorToolsTest {
             assertNotNull(spec.parameters["properties"])
         }
 
-        val unknown = tools.execute(ModelToolCall("c1", "bash", """{"cmd":"ls"}"""), "assistant:1")
-        assertEquals("unknown_tool", errorCode(unknown))
-        val removedDocumentTool = tools.execute(
-            ModelToolCall("doc-removed", "document_write", """{"title":"Hidden","content":"no write"}"""),
-            "assistant:1",
-        )
-        assertEquals("unknown_tool", errorCode(removedDocumentTool))
-        val oldFetchAlias = tools.execute(
-            ModelToolCall("c-old", "web_fetch", """{"url":"https://example.com"}"""),
-            "assistant:1",
-        )
-        assertEquals("web_fetch has no alias", "unknown_tool", errorCode(oldFetchAlias))
-        val searchSchema = tools.specs().first { it.name == "web_search" }.parameters
-        assertNotNull(searchSchema["properties"]!!.jsonObject["need_content"])
-        val invalid = tools.execute(ModelToolCall("c2", "todo", "[]"), "assistant:1")
-        assertEquals("invalid_arguments", errorCode(invalid))
+        assertEquals("unknown_tool", errorCode(tools.execute(ModelToolCall("c1", "bash", """{"cmd":"ls"}"""), "assistant:1")))
+        assertNotNull(tools.specs().first { it.name == "web" }.parameters["properties"]!!.jsonObject["need_content"])
+        assertEquals("invalid_arguments", errorCode(tools.execute(ModelToolCall("c2", "todo", "[]"), "assistant:1")))
         val badAction = tools.execute(ModelToolCall("c3", "todo", """{"action":"explode"}"""), "assistant:1")
-        assertEquals("invalid_arguments", errorCode(badAction))
+        assertEquals("invalid_arguments", errorCode(badAction)); val badActionMessage = parseObject(badAction)["error"]!!.jsonObject["message"]!!.jsonPrimitive.content
+        assertTrue("allowed actions listed", badActionMessage.contains("list, add, update, delete"))
     }
 
     @Test
@@ -188,17 +152,15 @@ class DirectorToolsTest {
         assertTrue(parseObject(deleted)["deleted"]!!.jsonPrimitive.booleanOrNull == true)
         assertEquals(0, todoDao.getAll().size)
 
-        for (name in listOf("document_list", "document_read", "document_write", "document_edit")) {
-            val result = tools.execute(ModelToolCall("removed-$name", name, "{}"), "assistant:1")
-            assertEquals("$name must be unavailable to the model", "unknown_tool", errorCode(result))
-        }
+        val removed = tools.execute(ModelToolCall("removed-doc", "document_write", "{}"), "assistant:1")
+        assertEquals("unknown_tool", errorCode(removed))
         assertTrue("removed document tools must not write local data", documentDao.getAll().isEmpty())
     }
 
     @Test
     fun webToolsRequireSavedKeyUseKimiGatewayAndRejectUnsafeUrls() = runTest {
         val missing = tools.execute(
-            ModelToolCall("w1", "web_search", """{"query":"compose"}"""),
+            ModelToolCall("w1", "web", """{"action":"search","query":"compose"}"""),
             "assistant:1",
         )
         assertEquals("missing_api_key", errorCode(missing))
@@ -207,7 +169,7 @@ class DirectorToolsTest {
         settingsStore.saveApiKey("secret-key")
 
         val searchDefault = tools.execute(
-            ModelToolCall("w2", "web_search", """{"query":"compose"}"""),
+            ModelToolCall("w2", "web", """{"action":"search","query":"compose"}"""),
             "assistant:1",
         )
         assertTrue(searchDefault.contains("search_results"))
@@ -215,34 +177,38 @@ class DirectorToolsTest {
         assertEquals(Triple("compose", 5, false), kimiGateway.searchCalls[0])
 
         val search = tools.execute(
-            ModelToolCall("w2b", "web_search", """{"query":"compose","count":3,"need_content":true}"""),
+            ModelToolCall(
+                "w2b",
+                "web",
+                """{"action":"search","query":"compose","count":3,"need_content":true}""",
+            ),
             "assistant:1",
         )
         assertTrue(search.contains("search_results"))
         assertEquals(Triple("compose", 3, true), kimiGateway.searchCalls[1])
 
         val badCount = tools.execute(
-            ModelToolCall("w2c", "web_search", """{"query":"compose","count":7}"""),
+            ModelToolCall("w2c", "web", """{"action":"search","query":"compose","count":7}"""),
             "assistant:1",
         )
         assertEquals("invalid_arguments", errorCode(badCount))
         assertEquals(2, kimiGateway.searchCalls.size)
 
         val fetch = tools.execute(
-            ModelToolCall("w3", "fetch", """{"url":"https://example.com/page"}"""),
+            ModelToolCall("w3", "web", """{"action":"fetch","url":"https://example.com/page"}"""),
             "assistant:1",
         )
         assertTrue(fetch.contains("page-content"))
         assertEquals("https://example.com/page", kimiGateway.fetchCalls.single())
 
         val oldFetch = tools.execute(
-            ModelToolCall("w3b", "web_fetch", """{"url":"https://example.com/page"}"""),
+            ModelToolCall("w3b", "web", """{"action":"fetch","url":"https://example.com/page","query":"x"}"""),
             "assistant:1",
         )
-        assertEquals("unknown_tool", errorCode(oldFetch))
+        assertEquals("invalid_arguments", errorCode(oldFetch))
 
         val badScheme = tools.execute(
-            ModelToolCall("w4", "fetch", """{"url":"file:///etc/passwd"}"""),
+            ModelToolCall("w4", "web", """{"action":"fetch","url":"file:///etc/passwd"}"""),
             "assistant:1",
         )
         assertEquals("invalid_arguments", errorCode(badScheme))
@@ -262,7 +228,7 @@ class DirectorToolsTest {
             ),
         )
         val search = tools.execute(
-            ModelToolCall("w-oc", "web_search", """{"query":"compose"}"""),
+            ModelToolCall("w-oc", "web", """{"action":"search","query":"compose"}"""),
             "assistant:1",
         )
         assertTrue(search.contains("search_results"))
@@ -270,7 +236,7 @@ class DirectorToolsTest {
         assertEquals("opencode-key", kimiGateway.lastKey)
 
         tools.execute(
-            ModelToolCall("f-oc", "fetch", """{"url":"https://example.com/page"}"""),
+            ModelToolCall("f-oc", "web", """{"action":"fetch","url":"https://example.com/page"}"""),
             "assistant:1",
         )
         assertEquals(ProviderCatalog.OPENCODE_GO, kimiGateway.lastProviderId)
@@ -278,7 +244,7 @@ class DirectorToolsTest {
 
         settingsStore.clearApiKey(ProviderCatalog.OPENCODE_GO)
         val missing = tools.execute(
-            ModelToolCall("w-oc-missing", "web_search", """{"query":"compose"}"""),
+            ModelToolCall("w-oc-missing", "web", """{"action":"search","query":"compose"}"""),
             "assistant:1",
         )
         assertEquals("missing_api_key", errorCode(missing))
@@ -314,25 +280,29 @@ class DirectorToolsTest {
         nodeGateway.workers = listOf(idleWorker)
         workers.replaceAuthoritative("node-1", listOf(idleWorker))
 
-        val projects = tools.execute(ModelToolCall("p1", "project_list", "{}"), "assistant:1")
+        val projects = tools.execute(ModelToolCall("p1", "project", """{"action":"list"}"""), "assistant:1")
         val projectJson = parseObject(projects)["projects"]!!.jsonArray[0].jsonObject
         assertEquals("App", projectJson["name"]!!.jsonPrimitive.content)
         assertEquals("/work", projectJson["root"]!!.jsonPrimitive.content)
         assertEquals(2, projectJson["activeWorkers"]!!.jsonPrimitive.intOrNull)
-        assertEquals(listOf(ProjectInfo("p1", "App", "/work", 2)), nodeData.projects)
+        assertEquals("project list must use its own route", 1, nodeGateway.projectListCalls)
 
         val read = tools.execute(
             ModelToolCall(
                 "p2",
-                "project_read",
-                """{"projectId":"p1","path":"README.md","offset":5,"limit":99999}""",
+                "project",
+                """{"action":"read","projectId":"p1","path":"README.md","offset":5,"limit":99999}""",
             ),
             "assistant:1",
         )
         assertNotNull(parseObject(read))
-        assertEquals("readProject:p1:README.md:5:2000", nodeGateway.calls.last())
+        assertEquals("projectRead:node-1:README.md", nodeGateway.calls.last())
+        assertEquals(2000, nodeGateway.projectReadCalls.single().limit)
 
-        val profiles = tools.execute(ModelToolCall("p3", "agent_list", "{}"), "assistant:1")
+        val profiles = tools.execute(
+            ModelToolCall("p3", "agent", """{"action":"list"}"""),
+            "assistant:1",
+        )
         val profileRows = parseObject(profiles)["agents"]!!.jsonArray.map { it.jsonObject }
         assertEquals(listOf("small", "good", "slow"), profileRows.map { it["tier"]!!.jsonPrimitive.content })
         assertEquals(listOf("builtin", "builtin", "builtin"), profileRows.map { it["executor"]!!.jsonPrimitive.content })
@@ -349,13 +319,13 @@ class DirectorToolsTest {
         val delegateCall = ModelToolCall(
             "call_delegate",
             "task",
-            """{"projectId":"p1","tier":"small","brief":"Build the app"}""",
+            """{"action":"start","projectId":"p1","tier":"small","brief":"Build the app"}""",
         )
         val missingProject = tools.execute(
             ModelToolCall(
                 "call_missing_project",
                 "task",
-                """{"tier":"small","brief":"Build the app"}""",
+                """{"action":"start","tier":"small","brief":"Build the app"}""",
             ),
             "assistant:prompt-1:1",
         )
@@ -364,7 +334,7 @@ class DirectorToolsTest {
             ModelToolCall(
                 "call_missing_tier",
                 "task",
-                """{"projectId":"p1","brief":"Build the app"}""",
+                """{"action":"start","projectId":"p1","brief":"Build the app"}""",
             ),
             "assistant:prompt-1:1",
         )
@@ -392,7 +362,10 @@ class DirectorToolsTest {
         assertEquals("task", card!!.role)
         assertEquals("", card.content)
 
-        val status = tools.execute(ModelToolCall("t1", "task_status", """{"workerId":"w1"}"""), "assistant:1")
+        val status = tools.execute(
+            ModelToolCall("t1", "task", """{"action":"status","workerId":"w1"}"""),
+            "assistant:1",
+        )
         val statusObj = parseObject(status)
         assertEquals("w1", statusObj["id"]!!.jsonPrimitive.content)
         assertEquals("idle", statusObj["status"]!!.jsonPrimitive.content)
@@ -402,12 +375,20 @@ class DirectorToolsTest {
         val removedResult = tools.execute(ModelToolCall("t2", "task_result", """{"workerId":"w1"}"""), "assistant:1")
         assertEquals("unknown_tool", errorCode(removedResult))
 
-        val steerCall = ModelToolCall("t3", "task_steer", """{"workerId":"w1","message":"Focus on tests"}""")
+        val steerCall = ModelToolCall(
+            "t3",
+            "task",
+            """{"action":"steer","workerId":"w1","message":"Focus on tests"}""",
+        )
         tools.execute(steerCall, "assistant:prompt-1:2")
         tools.execute(steerCall, "assistant:prompt-1:2")
         val steerCalls = nodeGateway.calls.filter { it.startsWith("steerWorker:") }
         assertEquals(2, steerCalls.size)
-        val otherSteerCall = ModelToolCall("t4", "task_steer", """{"workerId":"w1","message":"Other"}""")
+        val otherSteerCall = ModelToolCall(
+            "t4",
+            "task",
+            """{"action":"steer","workerId":"w1","message":"Other"}""",
+        )
         tools.execute(otherSteerCall, "assistant:prompt-1:2")
         val steerRequestIds = nodeGateway.calls.filter { it.startsWith("steerWorker:") }.map { it.split(":")[2] }
         assertEquals(steerRequestIds[0], steerRequestIds[1])
@@ -415,8 +396,14 @@ class DirectorToolsTest {
         // Stale mutation result never overwrites newer summary state.
         assertEquals("idle", workers.get("w1")?.status)
 
-        // Model-supplied booleans cannot bypass the confirmation dialog.
-        val cancelCall = ModelToolCall("t5", "task_cancel", """{"workerId":"w1","confirm":true}""")
+        // Model-supplied extra arguments are rejected before the confirmation dialog.
+        val extraArgCancel = tools.execute(
+            ModelToolCall("t5bad", "task", """{"action":"cancel","workerId":"w1","confirm":true}"""),
+            "assistant:prompt-1:3",
+        )
+        assertEquals("invalid_arguments", errorCode(extraArgCancel))
+        assertTrue(nodeGateway.calls.none { it.startsWith("abortWorker:") })
+        val cancelCall = ModelToolCall("t5", "task", """{"action":"cancel","workerId":"w1"}""")
         val firstCancel = async { tools.execute(cancelCall, "assistant:prompt-1:3") }
         val firstRequest = awaitPending(cancelConfirmation)
         assertEquals("w1", firstRequest.workerId)
@@ -437,7 +424,7 @@ class DirectorToolsTest {
         val declineCountBefore = nodeGateway.calls.count { it.startsWith("abortWorker:") }
         val declinedJob = async {
             tools.execute(
-                ModelToolCall("t6", "task_cancel", """{"workerId":"w1"}"""),
+                ModelToolCall("t6", "task", """{"action":"cancel","workerId":"w1"}"""),
                 "assistant:prompt-1:3",
             )
         }
@@ -449,7 +436,10 @@ class DirectorToolsTest {
 
         val cancelScopeCall = launch {
             runCatching {
-                tools.execute(ModelToolCall("t7", "task_cancel", """{"workerId":"w1"}"""), "assistant:prompt-1:3")
+                tools.execute(
+                    ModelToolCall("t7", "task", """{"action":"cancel","workerId":"w1"}"""),
+                    "assistant:prompt-1:3",
+                )
             }
         }
         val cancelledRequest = awaitPending(cancelConfirmation)
@@ -464,15 +454,28 @@ class DirectorToolsTest {
     fun unpairedNodeToolsReturnStructuredNotPairedErrors() = runTest {
         nodeData.paired = null
         val results = listOf(
-            tools.execute(ModelToolCall("1", "project_list", "{}"), "assistant:1"),
-            tools.execute(ModelToolCall("2", "agent_list", "{}"), "assistant:1"),
+            tools.execute(ModelToolCall("1", "project", """{"action":"list"}"""), "assistant:1"),
+            tools.execute(ModelToolCall("2", "agent", """{"action":"list"}"""), "assistant:1"),
             tools.execute(
-                ModelToolCall("3", "task", """{"projectId":"p","tier":"small","brief":"b"}"""),
+                ModelToolCall(
+                    "3",
+                    "task",
+                    """{"action":"start","projectId":"p","tier":"small","brief":"b"}""",
+                ),
                 "assistant:1",
             ),
-            tools.execute(ModelToolCall("4", "task_status", """{"workerId":"w"}"""), "assistant:1"),
-            tools.execute(ModelToolCall("5", "task_steer", """{"workerId":"w","message":"m"}"""), "assistant:1"),
-            tools.execute(ModelToolCall("6", "task_cancel", """{"workerId":"w"}"""), "assistant:1"),
+            tools.execute(
+                ModelToolCall("4", "task", """{"action":"status","workerId":"w"}"""),
+                "assistant:1",
+            ),
+            tools.execute(
+                ModelToolCall("5", "task", """{"action":"steer","workerId":"w","message":"m"}"""),
+                "assistant:1",
+            ),
+            tools.execute(
+                ModelToolCall("6", "task", """{"action":"cancel","workerId":"w"}"""),
+                "assistant:1",
+            ),
         )
         for (raw in results) {
             assertEquals("not_paired", errorCode(raw))

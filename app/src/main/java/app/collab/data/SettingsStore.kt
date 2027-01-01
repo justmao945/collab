@@ -7,11 +7,8 @@ import app.collab.model.ChildAgentExecutorId
 import app.collab.model.ChildAgentExecutorPrefs
 import app.collab.model.DEFAULT_AGENT_PROMPT
 import app.collab.model.DEFAULT_THRESHOLD_PERCENT
-import app.collab.model.DEFAULT_TOKEN_BUDGET
 import app.collab.model.MAX_THRESHOLD_PERCENT
-import app.collab.model.MAX_TOKEN_BUDGET
 import app.collab.model.MIN_THRESHOLD_PERCENT
-import app.collab.model.MIN_TOKEN_BUDGET
 import app.collab.model.WallpaperIds
 import app.collab.provider.ModelCatalog
 import app.collab.provider.ProviderCatalog
@@ -29,7 +26,6 @@ class SettingsStore(
 ) {
     private val sessionMutex = Mutex()
     private val childAgentMutex = Mutex()
-    private val directorPrefsMutex = Mutex()
 
     fun observeAgentSettings(): Flow<AgentSettings> = dao.observeAll().map(::toAgentSettings)
 
@@ -61,19 +57,6 @@ class SettingsStore(
 
     fun observePairingResetNotice(): Flow<Boolean> = dao.observeAll().map { list ->
         list.any { it.key == KEY_PAIRING_RESET_FOR_HTTP && it.value == "1" }
-    }
-
-    /** Optional phone-local app lock; off by default. */
-    fun observeAppLockEnabled(): Flow<Boolean> = observeSetting(KEY_APP_LOCK_ENABLED).map { it == "1" }
-
-    suspend fun getAppLockEnabled(): Boolean = dao.get(KEY_APP_LOCK_ENABLED) == "1"
-
-    suspend fun setAppLockEnabled(enabled: Boolean) {
-        if (enabled) {
-            dao.put(SettingEntity(KEY_APP_LOCK_ENABLED, "1"))
-        } else {
-            dao.delete(KEY_APP_LOCK_ENABLED)
-        }
     }
 
     suspend fun clearPairingResetNotice() {
@@ -149,29 +132,6 @@ class SettingsStore(
     fun observeSetting(key: String): Flow<String?> =
         dao.observeAll().map { list -> list.firstOrNull { it.key == key }?.value }
 
-    fun observeAutoApprove(): Flow<Boolean> = dao.observeAll().map(::toAutoApprove)
-
-    suspend fun isAutoApprove(): Boolean = toAutoApprove(dao.observeAll().first())
-
-    suspend fun setAutoApprove(enabled: Boolean) {
-        directorPrefsMutex.withLock {
-            dao.put(SettingEntity(KEY_DIRECTOR_AUTO_APPROVE, if (enabled) "1" else "0"))
-        }
-    }
-
-    fun observeTokenBudget(): Flow<Int> = dao.observeAll().map(::toTokenBudget)
-
-    suspend fun getTokenBudget(): Int = toTokenBudget(dao.observeAll().first())
-
-    suspend fun setTokenBudget(tokens: Int) {
-        require(tokens in MIN_TOKEN_BUDGET..MAX_TOKEN_BUDGET) {
-            "Token budget must be $MIN_TOKEN_BUDGET..$MAX_TOKEN_BUDGET."
-        }
-        directorPrefsMutex.withLock {
-            dao.put(SettingEntity(KEY_DIRECTOR_TOKEN_BUDGET, tokens.toString()))
-        }
-    }
-
     private fun apiKeySettingKey(providerId: String): String {
         val provider = ProviderCatalog.require(providerId)
         return when (provider.id) {
@@ -190,14 +150,6 @@ class SettingsStore(
 
     private fun toWallpaperId(settings: List<SettingEntity>): String =
         WallpaperIds.normalize(settings.firstOrNull { it.key == KEY_CHAT_WALLPAPER }?.value)
-
-    private fun toAutoApprove(settings: List<SettingEntity>): Boolean =
-        settings.firstOrNull { it.key == KEY_DIRECTOR_AUTO_APPROVE }?.value == "1"
-
-    private fun toTokenBudget(settings: List<SettingEntity>): Int =
-        settings.firstOrNull { it.key == KEY_DIRECTOR_TOKEN_BUDGET }?.value?.toIntOrNull()
-            ?.coerceIn(MIN_TOKEN_BUDGET, MAX_TOKEN_BUDGET)
-            ?: DEFAULT_TOKEN_BUDGET
 
     private fun toChildAgentExecutor(settings: List<SettingEntity>): ChildAgentExecutorId {
         val byKey = settings.associate { it.key to it.value }
@@ -230,11 +182,8 @@ class SettingsStore(
         const val KEY_DIRECTOR_PROVIDER = "director_provider"
         const val KEY_DIRECTOR_MODEL = "director_model"
         const val KEY_DIRECTOR_SESSION_ID = "director_session_id"
-        const val KEY_DIRECTOR_AUTO_APPROVE = "director_auto_approve"
-        const val KEY_DIRECTOR_TOKEN_BUDGET = "director_token_budget"
         const val KEY_PAIRING_RESET_FOR_HTTP = "pairing_reset_for_http"
         const val KEY_CHAT_WALLPAPER = "chat_wallpaper"
-        const val KEY_APP_LOCK_ENABLED = "applock_enabled"
         const val KEY_CHILD_AGENT_EXECUTOR = ChildAgentExecutorPrefs.KEY
         const val KEY_CHILD_AGENT_EXECUTORS_LEGACY = ChildAgentExecutorPrefs.LEGACY_KEY
 

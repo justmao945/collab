@@ -135,6 +135,7 @@ fun TasksScreen(
                                 schedules = state.schedules,
                                 onToggle = { id, enabled -> viewModel.setScheduleEnabled(id, enabled) },
                                 onDelete = { id -> viewModel.deleteSchedule(id) },
+                                onUpdateTime = { id, time -> viewModel.updateScheduleTime(id, time) },
                             )
                         }
                     }

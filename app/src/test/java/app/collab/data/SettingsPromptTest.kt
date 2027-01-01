@@ -67,12 +67,12 @@ class SettingsPromptTest {
         assertFalse(prompt.contains("profileId"))
         // Multi-node tier-based delegation targets and selection policy are part of the prompt.
         assertTrue(prompt.contains("nodeId + projectId + tier"))
-        assertTrue(prompt.contains("small (quick mechanical or bounded subtasks)"))
-        assertTrue(prompt.contains("good (implementation"))
-        assertTrue(prompt.contains("slow (deep analysis or hard problems)"))
+        assertTrue(prompt.contains("good by default"))
+        assertTrue(prompt.contains("small only for trivial single-step mechanical or lookup subtasks"))
+        assertTrue(prompt.contains("slow only for architecture, design, plan or diff review"))
         assertTrue(prompt.contains("executor the user selected"))
-        assertTrue(prompt.contains("agent_list"))
-        assertTrue(prompt.contains("project_list"))
+        assertTrue(prompt.contains("agent tool"))
+        assertTrue(prompt.contains("project tool"))
         assertTrue(prompt.contains("Pass nodeId when the user named a node"))
         assertTrue(prompt.contains("the app asks the user to choose the node"))
     }
@@ -86,9 +86,9 @@ class SettingsPromptTest {
         for (spec in specs) {
             assertTrue("manifest must include current tool ${spec.name}", system.contains("- ${spec.name}: "))
         }
-        assertTrue(system.contains("- agent_list: "))
+        assertTrue(system.contains("- agent: "))
+        assertTrue(system.contains("- project: "))
         assertTrue(system.contains("- task: "))
-        assertTrue(system.contains("- task_wait: "))
         val taskSpec = specs.first { it.name == "task" }
         val taskProps = taskSpec.parameters["properties"]!!.jsonObject
         assertTrue(taskProps.containsKey("nodeId"))
@@ -99,11 +99,11 @@ class SettingsPromptTest {
             taskProps["tier"]!!.jsonObject["enum"]!!.jsonArray.map { it.jsonPrimitive.content },
         )
         assertEquals(
-            setOf("projectId", "tier", "brief"),
+            setOf("action"),
             taskSpec.parameters["required"]!!.jsonArray.map { it.jsonPrimitive.content }.toSet(),
         )
-        val readSpec = specs.first { it.name == "project_read" }
-        assertTrue(readSpec.parameters["properties"]!!.jsonObject.containsKey("nodeId"))
+        val projectSpec = specs.first { it.name == "project" }
+        assertTrue(projectSpec.parameters["properties"]!!.jsonObject.containsKey("nodeId"))
         assertFalse(system.contains("worker_profile_list"))
         assertFalse(system.contains("delegate_task"))
 

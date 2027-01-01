@@ -54,4 +54,5 @@ class BackgroundWorkRunnerTest {
         assertEquals(1, idleOutcome.schedulesStarted)
         assertEquals(listOf(42L), evaluatedAt)
     }
+
 }

@@ -2,6 +2,9 @@ package app.collab.director
 
 import app.collab.data.WorkerSummaryStore
 import app.collab.model.ACTIVE_WORKER_STATUSES
+import app.collab.model.ProjectGitRequest
+import app.collab.model.ProjectGitResult
+import app.collab.model.ProjectGlobRequest
 import app.collab.model.ProjectSearchRequest
 import app.collab.model.ProjectSearchResult
 import app.collab.model.WorkerResult
@@ -83,48 +86,77 @@ internal class DirectorSearchTools(
         }.toString()
     }
 
-    suspend fun projectGrepTool(args: JsonObject): String {
+    suspend fun projectAction(action: String, args: JsonObject): String {
         val projectId = args.requireString("projectId").trim()
+        require(projectId.length <= 128) { "projectId is too long." }
         val nodeId = args.optionalNodeId()
-        val query = args.requireString("query").trim()
-        require(query.length <= MAX_QUERY_CHARS) { "query is too long." }
-        val glob = args.optionalString("glob")?.trim().orEmpty()
-        require(glob.length <= MAX_QUERY_CHARS) { "glob is too long." }
-        val maxResults = (args.optionalInt("maxResults") ?: DEFAULT_SEARCH_RESULTS)
-            .coerceIn(1, MAX_SEARCH_RESULTS)
-        val result = runSearch(
-            projectId = projectId,
-            nodeId = nodeId,
-            request = ProjectSearchRequest(
-                projectId = projectId,
-                kind = KIND_GREP,
-                query = query,
-                glob = glob,
-                maxResults = maxResults,
-            ),
-        )
-        return encodeSearch(result)
+        return when (action) {
+            PROJECT_ACTION_SEARCH, PROJECT_ACTION_GREP -> {
+                val query = args.requireString("query").trim()
+                require(query.length <= MAX_QUERY_CHARS) { "query is too long." }
+                val glob = args.optionalString("glob")?.trim().orEmpty()
+                require(glob.length <= MAX_QUERY_CHARS) { "glob is too long." }
+                val maxResults = (args.optionalInt("maxResults") ?: DEFAULT_SEARCH_RESULTS)
+                    .coerceIn(1, MAX_SEARCH_RESULTS)
+                val request = ProjectSearchRequest(
+                    projectId = projectId,
+                    query = query,
+                    glob = glob,
+                    maxResults = maxResults,
+                )
+                val node = nodes.resolveProjectNode(projectId, nodeId)
+                val (result, _) = nodes.routeOnNode(node.nodeId) { connection ->
+                    if (action == PROJECT_ACTION_SEARCH) {
+                        gateway.projectSearch(connection, request)
+                    } else {
+                        gateway.projectGrep(connection, request)
+                    }
+                }
+                encodeSearch(result)
+            }
+            PROJECT_ACTION_GLOB -> {
+                val pattern = args.requireString("pattern").trim()
+                require(pattern.length <= MAX_QUERY_CHARS) { "pattern is too long." }
+                val maxResults = (args.optionalInt("maxResults") ?: DEFAULT_SEARCH_RESULTS)
+                    .coerceIn(1, MAX_SEARCH_RESULTS)
+                val request = ProjectGlobRequest(
+                    projectId = projectId,
+                    pattern = pattern,
+                    maxResults = maxResults,
+                )
+                val node = nodes.resolveProjectNode(projectId, nodeId)
+                val (result, _) = nodes.routeOnNode(node.nodeId) { connection ->
+                    gateway.projectGlob(connection, request)
+                }
+                encodeSearch(result)
+            }
+            PROJECT_ACTION_GIT -> projectGit(projectId, nodeId, args)
+            else -> throw IllegalArgumentException("Unsupported project action '$action'.")
+        }
     }
 
-    suspend fun projectGlobTool(args: JsonObject): String {
-        val projectId = args.requireString("projectId").trim()
-        val nodeId = args.optionalNodeId()
-        val pattern = args.requireString("pattern").trim()
-        require(pattern.length <= MAX_QUERY_CHARS) { "pattern is too long." }
-        val maxResults = (args.optionalInt("maxResults") ?: DEFAULT_SEARCH_RESULTS)
-            .coerceIn(1, MAX_SEARCH_RESULTS)
-        val result = runSearch(
+    private suspend fun projectGit(projectId: String, nodeId: String?, args: JsonObject): String {
+        val command = args.requireString("command").trim()
+        require(command in GIT_COMMANDS) { "command must be status, diff or log." }
+        val path = args.optionalString("path")?.trim().orEmpty()
+        require(path.length <= MAX_PATH_CHARS) { "path is too long." }
+        val ref = args.optionalString("ref")?.trim().orEmpty()
+        require(ref.length <= MAX_REF_CHARS) { "ref is too long." }
+        val limit = args.optionalInt("limit") ?: 0
+        require(limit in 0..MAX_GIT_LOG_LIMIT) { "limit must be 1..$MAX_GIT_LOG_LIMIT." }
+        val node = nodes.resolveProjectNode(projectId, nodeId)
+        val request = ProjectGitRequest(
             projectId = projectId,
-            nodeId = nodeId,
-            request = ProjectSearchRequest(
-                projectId = projectId,
-                kind = KIND_GLOB,
-                query = pattern,
-                glob = "",
-                maxResults = maxResults,
-            ),
+            nodeId = node.nodeId,
+            command = command,
+            path = path,
+            ref = ref,
+            limit = limit,
         )
-        return encodeSearch(result)
+        val (result, _) = nodes.routeOnNode(node.nodeId) { connection ->
+            gateway.projectGit(connection, request)
+        }
+        return NodeJson.encodeToString(ProjectGitResult.serializer(), result)
     }
 
     /**
@@ -133,50 +165,22 @@ internal class DirectorSearchTools(
      */
     fun workerDoneBaseMessage(workerId: String): String =
         "Worker completion event for $workerId. Its public WorkerSummary is available " +
-            "only through task_status (status, stats and metrics); summarize visible status and " +
+            "only through task action status (status, stats and metrics); summarize visible status and " +
             "stats, continue or delegate follow-up work if needed, and never invent output content."
 
-    /** Memory-only digest text for the worker_done wire message; null on older Nodes (404). */
-    suspend fun workerDoneDigest(workerId: String): String? {
-        val digest = fetchResultDigest(workerId) ?: return null
-        return "Terminal result digest (from GET /v1/workers/$workerId/result; use only this " +
-            "digest and the visible stats, never invent beyond them):\n$digest"
-    }
-
-    suspend fun workerDoneMessage(workerId: String): String {
-        val base = workerDoneBaseMessage(workerId)
-        val digest = workerDoneDigest(workerId) ?: return base
-        return "$base\n\n$digest"
-    }
-
-    private suspend fun runSearch(
-        projectId: String,
-        nodeId: String?,
-        request: ProjectSearchRequest,
-    ): ProjectSearchResult {
-        val node = nodes.resolveProjectNode(projectId, nodeId)
-        val (result, _) = nodes.routeOnNode(node.nodeId) { connection ->
-            gateway.searchProject(connection, request)
-        }
-        return result
-    }
-
-    private fun encodeSearch(result: ProjectSearchResult): String =
-        NodeJson.encodeToString(ProjectSearchResult.serializer(), result)
-
-    private suspend fun fetchResultDigest(workerId: String): String? {
+    /** Bounded result digest fetch; null on older Nodes (404) or transport failure. */
+    suspend fun fetchWorkerResult(workerId: String): WorkerResult? {
         return try {
             val nodeId = workers.nodeIdFor(workerId)
                 ?: nodes.resolveWorker(workerId, fetchOnKnownNode = false).nodeId
             val (result, _) = nodes.routeOnNode(nodeId) { connection ->
                 gateway.getWorkerResult(connection, workerId)
             }
-            val capped = result.copy(
+            result.copy(
                 result = result.result.take(MAX_DIGEST_RESULT_CHARS),
                 changedPaths = result.changedPaths.take(MAX_DIGEST_PATHS),
                 testEvidence = result.testEvidence,
             )
-            NodeJson.encodeToString(WorkerResult.serializer(), capped)
         } catch (e: CancellationException) {
             throw e
         } catch (e: NodeException) {
@@ -185,6 +189,27 @@ internal class DirectorSearchTools(
             null
         }
     }
+
+    fun digestText(workerId: String, result: WorkerResult): String {
+        val encoded = NodeJson.encodeToString(WorkerResult.serializer(), result)
+        return "Terminal result digest (from GET /v1/workers/$workerId/result; use only this " +
+            "digest and the visible stats, never invent beyond them):\n$encoded"
+    }
+
+    /** Memory-only digest text for the worker_done wire message; null on older Nodes (404). */
+    suspend fun workerDoneDigest(workerId: String): String? {
+        val result = fetchWorkerResult(workerId) ?: return null
+        return digestText(workerId, result)
+    }
+
+    suspend fun workerDoneMessage(workerId: String): String {
+        val base = workerDoneBaseMessage(workerId)
+        val digest = workerDoneDigest(workerId) ?: return base
+        return "$base\n\n$digest"
+    }
+
+    private fun encodeSearch(result: ProjectSearchResult): String =
+        NodeJson.encodeToString(ProjectSearchResult.serializer(), result)
 
     private fun JsonObject.optionalNodeId(): String? {
         val raw = optionalString("nodeId") ?: return null
@@ -200,11 +225,13 @@ internal class DirectorSearchTools(
         const val MAX_PAGE_SIZE = 200
         const val MAX_LIST_PAGES = 5
         const val MAX_QUERY_CHARS = 512
+        const val MAX_PATH_CHARS = 1024
+        const val MAX_REF_CHARS = 80
+        const val MAX_GIT_LOG_LIMIT = 50
         const val DEFAULT_SEARCH_RESULTS = 50
         const val MAX_SEARCH_RESULTS = 200
         const val MAX_DIGEST_RESULT_CHARS = 8192
         const val MAX_DIGEST_PATHS = 64
-        const val KIND_GREP = "grep"
-        const val KIND_GLOB = "glob"
+        val GIT_COMMANDS = setOf("status", "diff", "log")
     }
 }

@@ -119,15 +119,16 @@ class ScheduleTest {
         assertTrue(added.id.isNotBlank())
         assertEquals(now + 30 * 60_000L, added.nextRunAt)
         val reloaded = ScheduleStore(settings(dao)) { now }
-        assertEquals(added.id, reloaded.snapshot().single().id)
+        assertEquals(added.id, reloaded.get(added.id)?.id)
+        assertTrue(reloaded.snapshot().any { it.id == ScheduleStore.BUILTIN_CONSOLIDATE_ID && it.builtin })
 
         now += 30 * 60_000L
-        assertEquals(listOf(added.id), reloaded.due(now).map { it.id })
+        assertTrue(reloaded.due(now).any { it.id == added.id })
         val started = reloaded.markStarted(added.id, now)!!
         assertEquals(now, started.lastRunAt)
         assertEquals(ScheduleEntry.STATUS_RUNNING, started.lastStatus)
         assertEquals(now + 30 * 60_000L, started.nextRunAt)
-        assertTrue(reloaded.due(now).isEmpty())
+        assertFalse(reloaded.due(now).any { it.id == added.id })
         reloaded.markStatus(added.id, ScheduleEntry.STATUS_SUCCESS)
         assertEquals(ScheduleEntry.STATUS_SUCCESS, reloaded.get(added.id)?.lastStatus)
 
@@ -135,49 +136,90 @@ class ScheduleTest {
         assertFalse(disabled.enabled)
         assertNull(disabled.nextRunAt)
         assertTrue(reloaded.cancel(added.id))
-        assertTrue(reloaded.snapshot().isEmpty())
+        assertNull(reloaded.get(added.id))
+        assertTrue(reloaded.snapshot().any { it.id == ScheduleStore.BUILTIN_CONSOLIDATE_ID })
     }
 
     @Test
-    fun scheduleToolsRequireApprovalAndListCancel() = runBlocking {
+    fun scheduleToolsActImmediatelyWithGetUpdateListCancel() = runBlocking {
         val dao = FakeSettingsDao()
         val settings = settings(dao)
         val schedules = ScheduleStore(settings) { 10_000L }
-        val approval = ApprovalConfirmationCoordinator()
-        val tools = tools(settings, schedules, approval)
-        val call = ModelToolCall(
-            "s1",
-            "schedule_add",
-            """{"name":"Morning","prompt":"Summarize the repo","kind":"daily","localTime":"09:30","tier":"small"}""",
-        )
-        val declinedJob = async { tools.execute(call, "assistant:prompt-1:0") }
-        val declinedRequest = awaitApproval(approval)
-        assertEquals(PendingApprovalRequest.KIND_SCHEDULE, declinedRequest.kind)
-        assertEquals("Morning", declinedRequest.scheduleName)
-        assertTrue(approval.decline(declinedRequest.id))
-        assertEquals("declined_by_user", parse(declinedJob.await())["error"]!!.jsonObject["code"]!!.jsonPrimitive.content)
-        assertTrue(schedules.snapshot().isEmpty())
-
-        val addJob = async { tools.execute(call, "assistant:prompt-1:0") }
-        val request = awaitApproval(approval)
-        assertTrue("cadence shown to the user", request.scheduleCadence.contains("09:30"))
-        assertTrue(approval.approve(request.id))
-        val added = parse(addJob.await())["schedule"]!!.jsonObject
+        val tools = tools(settings, schedules)
+        val added = parse(
+            tools.execute(
+                ModelToolCall(
+                    "s1",
+                    "schedule",
+                    """{"action":"add","name":"Morning","prompt":"Summarize the repo","kind":"daily","localTime":"09:30","tier":"small"}""",
+                ),
+                "assistant:prompt-1:0",
+            ),
+        )["schedule"]!!.jsonObject
         val id = added["id"]!!.jsonPrimitive.content
         assertEquals("daily", added["kind"]!!.jsonPrimitive.content)
         assertEquals("09:30", added["localTime"]!!.jsonPrimitive.content)
         assertEquals("small", added["tier"]!!.jsonPrimitive.content)
+        assertTrue(added.containsKey("nextRunAt"))
 
-        val list = parse(tools.execute(ModelToolCall("s2", "schedule_list", "{}"), "assistant:1"))
-        assertEquals(1, list["schedules"]!!.jsonArray.size)
-        val cancelled = parse(tools.execute(ModelToolCall("s3", "schedule_cancel", """{"id":"$id"}"""), "assistant:1"))
+        val fetched = parse(
+            tools.execute(ModelToolCall("s-get", "schedule", """{"action":"get","id":"$id"}"""), "assistant:1"),
+        )["schedule"]!!.jsonObject
+        assertEquals("Morning", fetched["name"]!!.jsonPrimitive.content)
+        assertEquals("daily", fetched["kind"]!!.jsonPrimitive.content)
+
+        val updated = parse(
+            tools.execute(
+                ModelToolCall(
+                    "s-upd",
+                    "schedule",
+                    """{"action":"update","id":"$id","name":"Updated","kind":"interval","everyMinutes":30,"enabled":false}""",
+                ),
+                "assistant:1",
+            ),
+        )["schedule"]!!.jsonObject
+        assertEquals("Updated", updated["name"]!!.jsonPrimitive.content)
+        assertEquals("interval", updated["kind"]!!.jsonPrimitive.content)
+        assertEquals("30", updated["everyMinutes"]!!.jsonPrimitive.content)
+        assertEquals("Summarize the repo", updated["prompt"]!!.jsonPrimitive.content)
+        assertEquals("false", updated["enabled"]!!.jsonPrimitive.content)
+        assertEquals(null, updated["localTime"])
+        assertEquals(null, updated["nextRunAt"])
+
+        val list = parse(
+            tools.execute(ModelToolCall("s2", "schedule", """{"action":"list"}"""), "assistant:1"),
+        )
+        val listed = list["schedules"]!!.jsonArray.map { it.jsonObject }
+        assertEquals(2, listed.size)
+        assertEquals(
+            "Updated",
+            listed.first { it["id"]!!.jsonPrimitive.content == id }["name"]!!.jsonPrimitive.content,
+        )
+        val builtin = listed.first { it["id"]!!.jsonPrimitive.content == ScheduleStore.BUILTIN_CONSOLIDATE_ID }
+        assertEquals("true", builtin["builtin"]!!.jsonPrimitive.content)
+        assertEquals("daily", builtin["kind"]!!.jsonPrimitive.content)
+        assertEquals("03:30", builtin["localTime"]!!.jsonPrimitive.content)
+
+        val cancelled = parse(
+            tools.execute(ModelToolCall("s3", "schedule", """{"action":"cancel","id":"$id"}"""), "assistant:1"),
+        )
         assertTrue(cancelled["cancelled"]!!.jsonPrimitive.content.toBoolean())
-        assertTrue(schedules.snapshot().isEmpty())
+        assertNull(schedules.get(id))
+        assertNotNull(schedules.get(ScheduleStore.BUILTIN_CONSOLIDATE_ID))
+
         val bad = tools.execute(
-            ModelToolCall("s4", "schedule_add", """{"name":"Bad","prompt":"x","kind":"interval","everyMinutes":5}"""),
+            ModelToolCall(
+                "s4",
+                "schedule",
+                """{"action":"add","name":"Bad","prompt":"x","kind":"interval","everyMinutes":5}""",
+            ),
             "assistant:1",
         )
         assertEquals("invalid_arguments", parse(bad)["error"]!!.jsonObject["code"]!!.jsonPrimitive.content)
+        val missing = parse(
+            tools.execute(ModelToolCall("s5", "schedule", """{"action":"get","id":"missing"}"""), "assistant:1"),
+        )
+        assertEquals("not_found", missing["error"]!!.jsonObject["code"]!!.jsonPrimitive.content)
     }
 
     @Test
@@ -261,6 +303,7 @@ class ScheduleTest {
         val tools = DirectorTools(
             todos = TodoStore(FakeTodoDao()) { now },
             settings = settings,
+            memory = testMemoryStore(settings, { now }),
             cache = FakeNodeDataStore(paired = null),
             workers = WorkerSummaryStore(),
             gateway = FakeNodeGateway(),
@@ -299,20 +342,13 @@ class ScheduleTest {
         }
     }
 
-    private suspend fun awaitApproval(
-        coordinator: ApprovalConfirmationCoordinator,
-    ): PendingApprovalRequest = withTimeout(2_000) {
-        while (coordinator.pending.value == null) delay(5)
-        coordinator.pending.value!!
-    }
-
     private fun tools(
         settings: SettingsStore,
         schedules: ScheduleStore,
-        approval: ApprovalConfirmation,
     ): DirectorTools = DirectorTools(
         todos = TodoStore(FakeTodoDao()) { 10_000L },
         settings = settings,
+        memory = testMemoryStore(settings, { 10_000L }),
         cache = FakeNodeDataStore(paired = null),
         workers = WorkerSummaryStore(),
         gateway = FakeNodeGateway(),
@@ -320,7 +356,6 @@ class ScheduleTest {
         chat = ChatStore(FakeTimelineDao(), FakePendingPromptDao(), FakeTriggerDao(), InlineTestRunner) { 10_000L },
         clock = { 10_000L },
         schedules = schedules,
-        approvalConfirmation = approval,
     )
 
     private fun finalCompletion(content: String) = ModelCompletion(

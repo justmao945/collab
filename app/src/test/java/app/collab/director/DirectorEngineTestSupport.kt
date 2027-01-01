@@ -99,6 +99,7 @@ internal class DirectorEngineFixture {
     fun tools(kimi: DirectorGateway): DirectorTools = DirectorTools(
         todos = TodoStore(FakeTodoDao()) { 100L },
         settings = settings,
+        memory = testMemoryStore(settings, { 100L }),
         cache = FakeNodeDataStore(paired = null),
                 workers = WorkerSummaryStore(),
         gateway = FakeNodeGateway(),
@@ -159,6 +160,7 @@ class ScriptedKimiGateway(
         reasoningEffort: String,
         onDelta: (ModelDelta) -> Unit,
     ): ModelCompletion {
+        maintenanceCompletion(messages)?.let { return it }
         requests += Triple(apiKey, messages, tools)
         efforts += reasoningEffort
         val completion = script.getOrNull(call) ?: error("No scripted Kimi completion")
@@ -323,6 +325,7 @@ internal class SuspendingStreamKimiGateway(
         reasoningEffort: String,
         onDelta: (ModelDelta) -> Unit,
     ): ModelCompletion {
+        maintenanceCompletion(messages)?.let { return it }
         requestCount.incrementAndGet()
         onDelta(ModelDelta(content = partial))
         started.complete(Unit)
@@ -351,6 +354,7 @@ internal class RecoveryProbeKimiGateway : DirectorGateway {
         reasoningEffort: String,
         onDelta: (ModelDelta) -> Unit,
     ): ModelCompletion {
+        maintenanceCompletion(messages)?.let { return it }
         requestCount.incrementAndGet()
         started.complete(Unit)
         return ModelCompletion(

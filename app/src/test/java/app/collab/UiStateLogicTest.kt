@@ -106,7 +106,7 @@ class UiStateLogicTest {
         for (route in routes) assertEquals(route, RouteCodec.decode(RouteCodec.encode(route)))
         assertNull(RouteCodec.parent(AppRoute.Chat))
         assertEquals(AppRoute.Chat, RouteCodec.parent(AppRoute.Tasks))
-        assertEquals(AppRoute.Tasks, RouteCodec.parent(AppRoute.WorkerDetail("w1")))
+        assertEquals(AppRoute.Chat, RouteCodec.parent(AppRoute.WorkerDetail("w1")))
         assertEquals(AppRoute.Chat, RouteCodec.parent(AppRoute.Settings))
         assertEquals(AppRoute.Settings, RouteCodec.parent(AppRoute.Agents))
         assertEquals(AppRoute.Agents, RouteCodec.parent(AppRoute.ChildAgents))
@@ -120,6 +120,7 @@ class UiStateLogicTest {
         assertEquals(AppRoute.Settings, RouteCodec.parent(AppRoute.Node))
         assertEquals(AppRoute.Node, RouteCodec.parent(AppRoute.PairScanner))
         assertEquals(AppRoute.Chat, RouteCodec.decode("unknown-route"))
+        assertEquals(AppRoute.Settings, RouteCodec.decode("settings:about"))
         assertEquals(AppRoute.ChildAgents, RouteCodec.decode("settings:child-agents"))
         assertEquals(AppRoute.Agents, RouteCodec.decode("settings:agent-edit:custom"))
         assertEquals(AppRoute.Agents, RouteCodec.decode("settings:agents"))
@@ -172,15 +173,6 @@ class UiStateLogicTest {
             "settings:agents:children",
             RouteCodec.childAgentOriginFor(AppRoute.ChildAgentDetail("small"), "chat"),
         )
-        assertEquals(AppRoute.Node, RouteCodec.childAgentBackParent("settings:node"))
-        assertEquals(AppRoute.ChildAgents, RouteCodec.childAgentBackParent("settings:agents:children"))
-        assertEquals(
-            AppRoute.ChildAgentGroup("omp", "node-2"),
-            RouteCodec.childAgentBackParent("settings:agents:children:group:node-2:omp"),
-        )
-        // Missing or invalid saved origin restores safely to the child-agents list.
-        assertEquals(AppRoute.ChildAgents, RouteCodec.childAgentBackParent(null))
-        assertEquals(AppRoute.ChildAgents, RouteCodec.childAgentBackParent("chat"))
         // Existing route-codec wire strings remain unchanged.
         assertEquals("settings:agents:children:small", RouteCodec.encode(AppRoute.ChildAgentDetail("small")))
         assertEquals(
@@ -328,7 +320,7 @@ class UiStateLogicTest {
         assertEquals(detailRoute, RouteCodec.decode(RouteCodec.encode(detailRoute)))
         assertEquals(AppRoute.WorkerDetail("w1"), RouteCodec.decode("worker:w1"))
         assertEquals(AppRoute.ChildAgentDetail("small"), RouteCodec.decode("settings:agents:children:small"))
-        assertEquals(AppRoute.Tasks, RouteCodec.parent(workerRoute))
+        assertEquals(AppRoute.Chat, RouteCodec.parent(workerRoute))
         assertEquals(AppRoute.ChildAgents, RouteCodec.parent(groupRoute))
         assertEquals(AppRoute.ChildAgents, RouteCodec.parent(detailRoute))
         assertEquals("settings:agents:children", RouteCodec.childAgentOriginFor(detailRoute, null))

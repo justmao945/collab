@@ -18,22 +18,18 @@ import app.collab.fakeNodeAgents
 import app.collab.model.ModelToolCall
 import app.collab.model.PairedNode
 import app.collab.model.ProjectInfo
+import app.collab.model.WorkerSummary
 import app.collab.net.NodeJson
 import app.collab.storage.JvmAesGcmCipher
 import app.collab.storage.SecretBox
 import app.collab.testLanEndpoint
 import javax.crypto.KeyGenerator
-import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -42,8 +38,8 @@ class ApprovalGateTest {
     private lateinit var settings: SettingsStore
     private lateinit var nodeData: FakeNodeDataStore
     private lateinit var gateway: FakeNodeGateway
-    private lateinit var approval: ApprovalConfirmationCoordinator
     private lateinit var schedules: ScheduleStore
+    private lateinit var workers: WorkerSummaryStore
     private lateinit var tools: DirectorTools
 
     @Before
@@ -69,114 +65,91 @@ class ApprovalGateTest {
             fakeNodeAgents(),
         )
         gateway = FakeNodeGateway()
-        approval = ApprovalConfirmationCoordinator()
         schedules = ScheduleStore(settings) { 1_000L }
+        workers = WorkerSummaryStore()
         tools = DirectorTools(
             todos = TodoStore(FakeTodoDao()) { 1_000L },
             settings = settings,
+            memory = testMemoryStore(settings, { 1_000L }),
             cache = nodeData,
-            workers = WorkerSummaryStore(),
+            workers = workers,
             gateway = gateway,
             directorGateway = FakeKimiGateway(),
             chat = ChatStore(FakeTimelineDao(), FakePendingPromptDao(), FakeTriggerDao(), InlineTestRunner) { 1_000L },
             clock = { 1_000L },
-            approvalConfirmation = approval,
             schedules = schedules,
         )
     }
 
     @Test
-    fun taskGateDeclinesApprovesAndAutoPassesSameProjectTierForTrigger() = runBlocking {
-        val call = ModelToolCall(
-            "call-1",
-            "task",
-            """{"projectId":"p1","tier":"small","brief":"Implement the billing widget"}""",
-        )
-        val declinedJob = async { tools.execute(call, "assistant:prompt-1:0") }
-        val declinedRequest = awaitApproval()
-        assertEquals(PendingApprovalRequest.KIND_TASK, declinedRequest.kind)
-        assertEquals("p1", declinedRequest.projectId)
-        assertEquals("small", declinedRequest.tier)
-        assertEquals("builtin", declinedRequest.executor)
-        assertEquals("Implement the billing widget", declinedRequest.brief)
-        assertTrue(approval.decline(declinedRequest.id))
-        val declined = parse(declinedJob.await())
-        assertEquals("declined_by_user", declined["error"]!!.jsonObject["code"]!!.jsonPrimitive.content)
-        assertTrue("declined task must not create a worker", gateway.workerCreateRequests.isEmpty())
-
-        val approvedJob = async { tools.execute(call, "assistant:prompt-1:0") }
-        val request = awaitApproval()
-        assertTrue(approval.approve(request.id))
-        val created = parse(approvedJob.await())
-        assertNotNull(created["id"]!!.jsonPrimitive.content)
-        assertEquals(1, gateway.workerCreateRequests.size)
-
-        // Second task in the same trigger for the same project+tier auto-passes without a dialog.
-        val second = ModelToolCall(
-            "call-2",
-            "task",
-            """{"projectId":"p1","tier":"small","brief":"Second independent workstream"}""",
-        )
-        val secondResult = withTimeout(2_000) {
-            val job = async { tools.execute(second, "assistant:prompt-1:1") }
-            job.await()
-        }
-        assertNull("second task must not prompt again", approval.pending.value)
-        assertEquals(2, gateway.workerCreateRequests.size)
-        assertTrue(parse(secondResult)["id"]!!.jsonPrimitive.content.isNotBlank())
-    }
-
-    @Test
-    fun autoApproveSettingSkipsDialogForTaskAndSchedule() = runBlocking {
-        settings.setAutoApprove(true)
+    fun taskAndScheduleActImmediatelyWithoutApproval() = runBlocking {
         val task = tools.execute(
             ModelToolCall(
-                "call-auto",
+                "call-1",
                 "task",
-                """{"projectId":"p1","tier":"good","brief":"Auto-approved work"}""",
+                """{"action":"start","projectId":"p1","tier":"good","brief":"Implement the billing widget"}""",
             ),
-            "assistant:prompt-2:0",
+            "assistant:prompt-1:0",
         )
-        assertNull(approval.pending.value)
-        assertTrue(parse(task).toString(), parse(task).containsKey("id"))
+        val created = parse(task)
+        assertTrue(created["id"]!!.jsonPrimitive.content.isNotBlank())
         assertEquals(1, gateway.workerCreateRequests.size)
 
         val schedule = tools.execute(
             ModelToolCall(
-                "s-auto",
-                "schedule_add",
-                """{"name":"Auto","prompt":"Run it","kind":"interval","everyMinutes":30}""",
+                "s1",
+                "schedule",
+                """{"action":"add","name":"Review","prompt":"Review open tasks","kind":"interval","everyMinutes":60}""",
             ),
-            "assistant:prompt-2:1",
+            "assistant:prompt-1:1",
         )
-        assertNull(approval.pending.value)
         assertTrue(parse(schedule)["schedule"]!!.jsonObject["id"]!!.jsonPrimitive.content.isNotBlank())
-        assertEquals(1, schedules.snapshot().size)
+        assertEquals(2, schedules.snapshot().size)
+        assertTrue(schedules.snapshot().any { it.builtin && it.id == ScheduleStore.BUILTIN_CONSOLIDATE_ID })
     }
 
     @Test
-    fun scheduleAddDeclineLeavesNoSchedule() = runBlocking {
-        val job = async {
-            tools.execute(
-                ModelToolCall(
-                    "s1",
-                    "schedule_add",
-                    """{"name":"Review","prompt":"Review open tasks","kind":"interval","everyMinutes":60}""",
-                ),
-                "assistant:prompt-3:0",
+    fun duplicateActiveBriefIsReusedWithoutCreatingSecondWorker() = runBlocking {
+        gateway.createWorkerHandler = { request ->
+            WorkerSummary(
+                id = "w-dup",
+                name = "Worker",
+                projectId = request.projectId,
+                profileId = request.profileId,
+                status = "queued",
+                createdAt = 1_000L,
+                updatedAt = 1_000L,
             )
         }
-        val request = awaitApproval()
-        assertEquals(PendingApprovalRequest.KIND_SCHEDULE, request.kind)
-        assertTrue(approval.decline(request.id))
-        val result = parse(job.await())
-        assertEquals("declined_by_user", result["error"]!!.jsonObject["code"]!!.jsonPrimitive.content)
-        assertTrue(schedules.snapshot().isEmpty())
+        val call = ModelToolCall(
+            "call-dup",
+            "task",
+            """{"action":"start","projectId":"p1","tier":"small","brief":"Implement the widget"}""",
+        )
+        val first = parse(tools.execute(call, "assistant:prompt-1:0"))
+        val second = parse(tools.execute(call, "assistant:prompt-1:1"))
+        assertEquals("w-dup", first["id"]!!.jsonPrimitive.content)
+        assertEquals("w-dup", second["id"]!!.jsonPrimitive.content)
+        assertEquals(1, gateway.workerCreateRequests.size)
     }
 
-    private suspend fun awaitApproval(): PendingApprovalRequest = withTimeout(2_000) {
-        while (approval.pending.value == null) delay(5)
-        approval.pending.value!!
+    @Test
+    fun scheduleAddValidationStillRejectsInvalidCadence() = runBlocking {
+        val bad = tools.execute(
+            ModelToolCall(
+                "s-bad",
+                "schedule",
+                """{"action":"add","name":"Bad","prompt":"x","kind":"interval","everyMinutes":5}""",
+            ),
+            "assistant:1",
+        )
+        assertEquals("invalid_arguments", parse(bad)["error"]!!.jsonObject["code"]!!.jsonPrimitive.content)
+        val schedulesJson = parse(tools.execute(ModelToolCall("s-list", "schedule", """{"action":"list"}"""), "assistant:1"))
+        assertEquals(1, schedulesJson["schedules"]!!.jsonArray.size)
+        assertEquals(
+            ScheduleStore.BUILTIN_CONSOLIDATE_ID,
+            schedulesJson["schedules"]!!.jsonArray[0].jsonObject["id"]!!.jsonPrimitive.content,
+        )
     }
 
     private fun parse(raw: String): JsonObject = NodeJson.parseToJsonElement(raw) as JsonObject

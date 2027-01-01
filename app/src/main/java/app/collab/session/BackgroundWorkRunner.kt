@@ -11,7 +11,7 @@ data class BackgroundRunOutcome(
  * 1. Only while tracked active workers exist, perform one bounded summary poll per paired node
  *    (terminal transitions flow through the same sync-controller callback as foreground polling).
  * 2. Evaluate due scheduled tasks only when the local Director is idle; otherwise skip so the
- *    next cycle retries.
+ *    next cycle retries. Built-in memory consolidation is one of those schedules.
  */
 class BackgroundWorkRunner(
     private val hasTrackedActiveWorkers: suspend () -> Boolean,
@@ -36,7 +36,11 @@ class BackgroundWorkRunner(
                 schedulesSkippedBusy = true,
             )
         }
-        val started = runCatching { runDueSchedules(now()) }.getOrDefault(0)
-        return BackgroundRunOutcome(polledNodes = polled, schedulesStarted = started)
+        val nowMs = now()
+        val started = runCatching { runDueSchedules(nowMs) }.getOrDefault(0)
+        return BackgroundRunOutcome(
+            polledNodes = polled,
+            schedulesStarted = started,
+        )
     }
 }
