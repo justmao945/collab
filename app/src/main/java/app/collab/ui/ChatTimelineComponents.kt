@@ -185,16 +185,6 @@ private fun UserBubble(item: TimelineItem) {
                 modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
             )
         }
-        messageTimeText(item.createdAt)?.let { timeText ->
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = timeText,
-                style = MaterialTheme.typography.labelSmall,
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.testTag("timeline_user_time"),
-            )
-        }
     }
 }
 
