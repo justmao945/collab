@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import app.collab.ProviderUsageState
 import app.collab.R
 import app.collab.provider.ProviderCatalog
+import app.collab.provider.ProviderQuotaFormat
 import app.collab.provider.ProviderSpec
 import app.collab.provider.ProviderUsageFormat
 import app.collab.provider.ProviderUsageParser
@@ -49,6 +50,7 @@ internal fun ProviderUsageCard(
     provider: ProviderSpec,
     state: ProviderUsageState,
     onRefresh: () -> Unit,
+    nowEpochSeconds: Long = System.currentTimeMillis() / 1000L,
 ) {
     val titleRes = if (provider.id == ProviderCatalog.KIMI_CODE) {
         R.string.provider_plan_usage_title
@@ -65,7 +67,11 @@ internal fun ProviderUsageCard(
     } else {
         R.string.provider_usage_hint
     }
-    val statusText = providerUsageStatusText(state = state, emptyRes = emptyRes)
+    val statusText = providerUsageStatusText(
+        state = state,
+        emptyRes = emptyRes,
+        nowEpochSeconds = nowEpochSeconds,
+    )
     val refreshDescription = stringResource(R.string.provider_usage_refresh)
     val refreshEnabled = state is ProviderUsageState.Ready || state is ProviderUsageState.Error
     Row(
@@ -171,7 +177,9 @@ internal fun ProviderUsageCard(
                         )
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
-                            current.usage.limits.forEach { limit -> UsageLimitRow(limit) }
+                            current.usage.limits.forEach { limit ->
+                                UsageLimitRow(limit, nowEpochSeconds)
+                            }
                         }
                     }
                 }
@@ -191,6 +199,7 @@ internal fun ProviderUsageCard(
 private fun providerUsageStatusText(
     state: ProviderUsageState,
     emptyRes: Int,
+    nowEpochSeconds: Long,
 ): String? = when (val current = state) {
     ProviderUsageState.Loading -> stringResource(R.string.provider_usage_loading)
     ProviderUsageState.NotConfigured -> stringResource(emptyRes)
@@ -200,27 +209,41 @@ private fun providerUsageStatusText(
         if (limits.isEmpty()) {
             null
         } else {
-            val anyRateLimited = limits.any { it.rateLimited }
-            val anyReached = limits.any { it.percent >= 100.0 }
-            val nextReset = limits.firstNotNullOfOrNull { it.resetsAt?.takeIf(String::isNotBlank) }
-            listOfNotNull(
-                when {
-                    anyRateLimited -> stringResource(R.string.provider_usage_rate_limited)
-                    anyReached -> stringResource(R.string.provider_usage_limit_reached)
-                    else -> null
-                },
+            val limited = limits.filter {
+                ProviderUsageFormat.isLimited(it.rateLimited, it.percent)
+            }
+            if (limited.isNotEmpty()) {
+                val status = if (limits.any { it.rateLimited }) {
+                    stringResource(R.string.provider_usage_rate_limited)
+                } else {
+                    stringResource(R.string.provider_usage_limit_reached)
+                }
+                val countdown = limited.firstNotNullOfOrNull { limit ->
+                    limit.resetsAt?.takeIf(String::isNotBlank)
+                        ?.let { ProviderQuotaFormat.remainingDuration(it, nowEpochSeconds) }
+                }
+                if (countdown != null) {
+                    stringResource(R.string.provider_usage_recovery, status, countdown)
+                } else {
+                    "$status · ${stringResource(R.string.provider_usage_reset_unavailable)}"
+                }
+            } else {
+                val nextReset = limits.firstNotNullOfOrNull { it.resetsAt?.takeIf(String::isNotBlank) }
                 nextReset?.let {
                     stringResource(R.string.provider_usage_reset, ProviderUsageFormat.resetTime(it))
-                } ?: stringResource(R.string.provider_usage_reset_unavailable),
-            ).joinToString(" · ")
+                } ?: stringResource(R.string.provider_usage_reset_unavailable)
+            }
         }
     }
 }
 
 @Composable
-private fun UsageLimitRow(limit: app.collab.provider.ProviderUsageLimit) {
+private fun UsageLimitRow(
+    limit: app.collab.provider.ProviderUsageLimit,
+    nowEpochSeconds: Long,
+) {
     val percent = limit.percent.coerceIn(0.0, 100.0).roundToInt()
-    val limited = limit.rateLimited || percent >= 100
+    val limited = ProviderUsageFormat.isLimited(limit.rateLimited, limit.percent)
     val warning = !limited && percent >= 80
     val accent: Color = when {
         limited -> MaterialTheme.colorScheme.error
@@ -234,12 +257,25 @@ private fun UsageLimitRow(limit: app.collab.provider.ProviderUsageLimit) {
     }
     val statusText = when {
         limit.rateLimited -> stringResource(R.string.provider_usage_rate_limited)
-        percent >= 100 -> stringResource(R.string.provider_usage_limit_reached)
+        limited -> stringResource(R.string.provider_usage_limit_reached)
         else -> ""
     }
     val resetText = limit.resetsAt?.takeIf { it.isNotBlank() }
         ?.let { stringResource(R.string.provider_usage_reset, ProviderUsageFormat.resetTime(it)) }
         ?: stringResource(R.string.provider_usage_reset_unavailable)
+    val recoveryCountdown = if (limited) {
+        limit.resetsAt?.takeIf { it.isNotBlank() }
+            ?.let { ProviderQuotaFormat.remainingDuration(it, nowEpochSeconds) }
+    } else {
+        null
+    }
+    val footerText = if (limited && recoveryCountdown != null) {
+        stringResource(R.string.provider_usage_recovery, statusText, recoveryCountdown)
+    } else if (statusText.isNotEmpty()) {
+        "$statusText · $resetText"
+    } else {
+        resetText
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -285,7 +321,7 @@ private fun UsageLimitRow(limit: app.collab.provider.ProviderUsageLimit) {
             }
         }
         Text(
-            text = if (statusText.isNotEmpty()) "$statusText · $resetText" else resetText,
+            text = footerText,
             style = MaterialTheme.typography.labelSmall,
             fontSize = 11.sp,
             lineHeight = 16.sp,

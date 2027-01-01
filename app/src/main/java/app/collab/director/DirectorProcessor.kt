@@ -182,7 +182,7 @@ internal class DirectorTriggerProcessor(
         systemPrompt: String,
     ) {
         context.maybeCompact(work, agentSettings, systemPrompt) { compacted ->
-            state.update { it.copy(lastPromptTokens = null) }
+            state.update { it.copy(lastPromptTokens = null, lastCachedPromptTokens = null) }
             triggerCompactionExtraction(compacted)
         }
     }
@@ -307,10 +307,20 @@ internal class DirectorTriggerProcessor(
                 throw ProviderSchemaException("The model returned an empty completion.")
             }
             context.appendCanonical(work, assistantMessage)
-            completion.usage?.promptTokens?.let { tokens ->
-                work.lastPromptTokens = tokens.toLong().coerceAtLeast(0)
-                contextStore.updatePromptTokens(work.lastPromptTokens)
-                state.update { it.copy(lastPromptTokens = work.lastPromptTokens) }
+            completion.usage?.let { usage ->
+                usage.promptTokens?.let { promptTokens ->
+                    work.lastPromptTokens = promptTokens.toLong().coerceAtLeast(0)
+                    contextStore.updatePromptTokens(work.lastPromptTokens)
+                    val cached = usage.cachedPromptTokens
+                        ?.toLong()
+                        ?.takeIf { it >= 0L }
+                    state.update {
+                        it.copy(
+                            lastPromptTokens = work.lastPromptTokens,
+                            lastCachedPromptTokens = cached,
+                        )
+                    }
+                }
             }
             val visibleContent = assistantMessage.content
             if (!visibleContent.isNullOrBlank()) {

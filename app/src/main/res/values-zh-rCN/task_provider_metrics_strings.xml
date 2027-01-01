@@ -21,6 +21,7 @@
     <string name="provider_usage_rate_limited">已限流</string>
     <string name="provider_usage_reset">%1$s 重置</string>
     <string name="provider_usage_reset_unavailable">未提供重置时间</string>
+    <string name="provider_usage_recovery">%1$s · %2$s 后恢复</string>
     <string name="provider_usage_no_limits">服务商未返回用量信息</string>
     <string name="provider_usage_hint">来自服务商，仅供参考</string>
     <string name="provider_plan_usage_hint">套餐额度来自服务商，仅供参考</string>

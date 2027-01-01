@@ -36,6 +36,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -69,14 +70,24 @@ class DirectorEngineTest {
                                 arguments = """{"action":"add","text":"Director Plan"}""",
                             ),
                         ),
-                        usage = TokenUsage(promptTokens = 100, completionTokens = 20, totalTokens = 120),
+                        usage = TokenUsage(
+                            promptTokens = 100,
+                            completionTokens = 20,
+                            totalTokens = 120,
+                            cachedPromptTokens = 80,
+                        ),
                         finishReason = "tool_calls",
                     ),
                     ModelCompletion(
                         content = "Added **Director Plan**.",
                         reasoning = null,
                         toolCalls = emptyList(),
-                        usage = TokenUsage(promptTokens = 180, completionTokens = 15, totalTokens = 195),
+                        usage = TokenUsage(
+                            promptTokens = 180,
+                            completionTokens = 15,
+                            totalTokens = 195,
+                            cachedPromptTokens = 120,
+                        ),
                         finishReason = "stop",
                     ),
                 ),
@@ -148,6 +159,8 @@ class DirectorEngineTest {
             val checkpoint = context.load()
             assertTrue("round checkpoint should clear event tail", checkpoint.eventCount == 0)
             assertEquals(180L, checkpoint.lastPromptTokens)
+            assertEquals(180L, engine.state.value.lastPromptTokens)
+            assertEquals(120L, engine.state.value.lastCachedPromptTokens)
             val roles = checkpoint.messages.map { it.role }
             assertEquals(listOf("user", "assistant", "tool", "assistant"), roles)
             val toolCallTurn = checkpoint.messages[1]
@@ -157,6 +170,8 @@ class DirectorEngineTest {
 
             // Explicit context reset preserves visible timeline, to-dos and profiles/workers/pairing stores.
             engine.resetContext()
+            assertNull(engine.state.value.lastPromptTokens)
+            assertNull(engine.state.value.lastCachedPromptTokens)
             assertTrue(context.load().messages.isEmpty())
             assertEquals(timeline.map { it.id }, chat.timeline().map { it.id })
             assertEquals(todo, todos.list().single())

@@ -21,6 +21,7 @@
     <string name="provider_usage_rate_limited">Rate limited</string>
     <string name="provider_usage_reset">Resets %1$s</string>
     <string name="provider_usage_reset_unavailable">Reset time unavailable</string>
+    <string name="provider_usage_recovery">%1$s · resets in %2$s</string>
     <string name="provider_usage_no_limits">The provider reported no usage limits</string>
     <string name="provider_usage_hint">From the provider, for reference</string>
     <string name="provider_plan_usage_hint">Plan quota from the provider, for reference</string>

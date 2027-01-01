@@ -14,6 +14,8 @@ data class DirectorState(
     val activeAssistantId: String? = null,
     /** Latest real provider prompt token count, or null before any measured usage exists. */
     val lastPromptTokens: Long? = null,
+    /** Cached portion of [lastPromptTokens], or null when the provider reported none. */
+    val lastCachedPromptTokens: Long? = null,
 ) {
     /** True for the whole Director activity: pending, running or handing off between triggers. */
     val active: Boolean get() = running || pendingTriggers > 0

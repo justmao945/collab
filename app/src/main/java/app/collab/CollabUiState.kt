@@ -374,6 +374,7 @@ data class CollabUiState(
     val nodeRoutes: Map<String, NodeEndpoint> = emptyMap(),
     val workerNodeIds: Map<String, String> = emptyMap(),
     val lastPromptTokens: Long? = null,
+    val lastCachedPromptTokens: Long? = null,
     val childAgentDetail: NodeAgentDetail? = null,
     val childAgentDetailLoading: Boolean = false,
     val childAgentDetailError: UiText? = null,

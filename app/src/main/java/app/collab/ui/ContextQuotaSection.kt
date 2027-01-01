@@ -31,6 +31,7 @@ import app.collab.provider.ProviderQuota
 import app.collab.provider.ProviderQuotaFormat
 import app.collab.provider.ProviderQuotaWindow
 import app.collab.provider.ProviderUsage
+import app.collab.provider.ProviderUsageFormat
 import kotlin.math.roundToInt
 
 /**
@@ -96,12 +97,6 @@ private fun quotaWindowValue(window: ProviderQuotaWindow): String? {
     }
 }
 
-private fun quotaWindowReset(window: ProviderQuotaWindow, nowEpochSeconds: Long): String? =
-    window.resetAtIso?.takeIf { it.isNotBlank() }
-        ?.let { ProviderQuotaFormat.remainingDuration(it, nowEpochSeconds) }
-        ?: window.resetAtEpochSeconds
-            ?.let { ProviderQuotaFormat.remainingDuration(it, nowEpochSeconds) }
-
 private fun formatQuotaNumber(value: Long, windowId: String): String =
     if (windowId == "tokens") ContextUsage.formatTokens(value) else value.toString()
 
@@ -111,10 +106,16 @@ private fun ContextQuotaRow(
     label: String,
     nowEpochSeconds: Long,
 ) {
-    val limited = window.rateLimited
+    val limited = ProviderUsageFormat.isLimited(window.rateLimited, window.percent)
     val error = MaterialTheme.colorScheme.error
     val value = quotaWindowValue(window)
-    val reset = quotaWindowReset(window, nowEpochSeconds)
+    val reset = ProviderQuotaFormat.resetDisplay(
+        rateLimited = window.rateLimited,
+        percent = window.percent,
+        resetAtIso = window.resetAtIso,
+        resetAtEpochSeconds = window.resetAtEpochSeconds,
+        nowEpochSeconds = nowEpochSeconds,
+    )
     val percent = if (window.utilization) {
         window.percent?.roundToInt()?.coerceIn(0, 100)
     } else {
@@ -175,10 +176,17 @@ private fun ContextQuotaRow(
                 }
                 if (reset != null) {
                     Text(
-                        text = stringResource(R.string.context_detail_quota_reset, reset),
+                        text = stringResource(
+                            if (reset.recovery) {
+                                R.string.context_detail_quota_recovers_in
+                            } else {
+                                R.string.context_detail_quota_reset
+                            },
+                            reset.countdown,
+                        ),
                         modifier = Modifier.testTag("context_detail_quota_reset_${window.id}"),
                         style = contextDetailTextStyle(),
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = if (limited) error else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         softWrap = false,
                     )

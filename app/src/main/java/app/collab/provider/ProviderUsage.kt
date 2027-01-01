@@ -144,6 +144,10 @@ object ProviderUsageParser {
 }
 
 object ProviderUsageFormat {
+    /** A window is limited when the provider says so or utilization reached 100%. */
+    fun isLimited(rateLimited: Boolean, percent: Double?): Boolean =
+        rateLimited || (percent != null && percent >= 100.0)
+
     /** Formats an ISO reset timestamp for display; an unparseable value is returned verbatim. */
     fun resetTime(
         value: String,

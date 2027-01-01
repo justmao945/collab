@@ -163,6 +163,7 @@ class CollabViewModel(
                         directorPhase = directorState.phase,
                         streamingText = directorState.streamingText,
                         lastPromptTokens = directorState.lastPromptTokens,
+                        lastCachedPromptTokens = directorState.lastCachedPromptTokens,
                     )
                 }
             }

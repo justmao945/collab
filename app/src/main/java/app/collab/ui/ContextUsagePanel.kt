@@ -51,6 +51,7 @@ internal fun contextDetailTextStyle() =
 internal fun ContextUsagePanel(
     lastPromptTokens: Long?,
     triggerTokens: Long,
+    cachedPromptTokens: Long? = null,
     providerName: String,
     modelName: String,
     effort: String,
@@ -63,6 +64,7 @@ internal fun ContextUsagePanel(
     val trigger = triggerTokens.coerceAtLeast(0L)
     val usedTokens = lastPromptTokens?.coerceAtLeast(0L)
     val usage = ContextUsage.display(usedTokens, trigger)
+    val cacheHit = ContextUsage.cacheHit(cachedPromptTokens, usedTokens)
     Box(modifier = modifier.testTag("context_detail_panel")) {
         Surface(
             modifier = Modifier
@@ -90,6 +92,21 @@ internal fun ContextUsagePanel(
                     usedTokens = usedTokens ?: 0L,
                     triggerTokens = trigger,
                 )
+                if (cacheHit != null) {
+                    Text(
+                        text = stringResource(
+                            R.string.context_detail_cache_hit,
+                            cacheHit.percent,
+                            ContextUsage.formatTokens(cacheHit.cachedTokens),
+                            ContextUsage.formatTokens(cacheHit.totalTokens),
+                        ),
+                        modifier = Modifier.testTag("context_detail_cache_hit"),
+                        style = contextDetailTextStyle(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 ContextQuotaSection(
                     usage = providerUsage,
                     quota = providerQuota,

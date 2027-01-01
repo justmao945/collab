@@ -10,6 +10,13 @@ data class ContextUsageDisplay(
     val limitTokens: Long,
 )
 
+/** Prompt-cache hit display derived from real provider cached/total prompt tokens. */
+data class ContextCacheDisplay(
+    val percent: Int,
+    val cachedTokens: Long,
+    val totalTokens: Long,
+)
+
 object ContextUsage {
     fun display(usedTokens: Long?, triggerTokens: Long): ContextUsageDisplay? {
         if (usedTokens == null || triggerTokens <= 0L) return null
@@ -22,6 +29,24 @@ object ContextUsage {
 
     fun showRing(usedTokens: Long?, directorActive: Boolean): Boolean =
         usedTokens != null || directorActive
+
+    /**
+     * Cache hit share of the prompt tokens. Hidden (null) when either value is missing or the
+     * total is zero; cached tokens above the total clamp to 100%.
+     */
+    fun cacheHit(cachedTokens: Long?, totalTokens: Long?): ContextCacheDisplay? {
+        if (cachedTokens == null || totalTokens == null) return null
+        if (cachedTokens < 0L || totalTokens <= 0L) return null
+        val cached = cachedTokens.coerceAtMost(totalTokens)
+        val percent = ((cached.toDouble() / totalTokens.toDouble()) * 100.0)
+            .roundToInt()
+            .coerceIn(0, 100)
+        return ContextCacheDisplay(
+            percent = percent,
+            cachedTokens = cached,
+            totalTokens = totalTokens,
+        )
+    }
 
     fun indeterminate(usedTokens: Long?, directorActive: Boolean): Boolean =
         usedTokens == null && directorActive

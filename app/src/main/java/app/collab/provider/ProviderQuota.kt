@@ -202,7 +202,32 @@ data class ProviderQuota(val windows: List<ProviderQuotaWindow> = emptyList()) {
     }
 }
 
+/** Compact reset countdown plus whether the window is recovering from a limit. */
+data class QuotaResetDisplay(val countdown: String, val recovery: Boolean)
+
 object ProviderQuotaFormat {
+    /**
+     * Compact countdown for a quota window's reset time, preferring ISO over epoch. Returns null
+     * when no usable reset time remains; [QuotaResetDisplay.recovery] is true when the window is
+     * rate-limited or at/over 100%.
+     */
+    fun resetDisplay(
+        rateLimited: Boolean,
+        percent: Double?,
+        resetAtIso: String?,
+        resetAtEpochSeconds: Long?,
+        nowEpochSeconds: Long,
+    ): QuotaResetDisplay? {
+        val countdown = resetAtIso?.takeIf { it.isNotBlank() }
+            ?.let { remainingDuration(it, nowEpochSeconds) }
+            ?: resetAtEpochSeconds?.let { remainingDuration(it, nowEpochSeconds) }
+            ?: return null
+        return QuotaResetDisplay(
+            countdown = countdown,
+            recovery = ProviderUsageFormat.isLimited(rateLimited, percent),
+        )
+    }
+
     /**
      * Remaining time until [resetAtEpochSeconds] at [nowEpochSeconds] as a compact countdown:
      * `HhMm` under a day (`2h15m`, `5h`, `30m`, `<1m`), `DdHh` from a day on (`23d4h`, `2d`),

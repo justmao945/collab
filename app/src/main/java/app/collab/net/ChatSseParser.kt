@@ -92,10 +92,18 @@ class ChatSseAccumulator(
 
         val usageElement = obj["usage"]
         if (usageElement is JsonObject) {
+            val details = usageElement["prompt_tokens_details"] as? JsonObject
+            val cachedTokens = (details?.get("cached_tokens") as? JsonPrimitive)
+                ?.intOrNull
+                ?.takeIf { it >= 0 }
+                ?: (usageElement["prompt_cache_hit_tokens"] as? JsonPrimitive)
+                    ?.intOrNull
+                    ?.takeIf { it >= 0 }
             val parsed = TokenUsage(
                 promptTokens = (usageElement["prompt_tokens"] as? JsonPrimitive)?.intOrNull,
                 completionTokens = (usageElement["completion_tokens"] as? JsonPrimitive)?.intOrNull,
                 totalTokens = (usageElement["total_tokens"] as? JsonPrimitive)?.intOrNull,
+                cachedPromptTokens = cachedTokens,
             )
             usage = parsed
             sawUsage = true

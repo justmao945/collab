@@ -217,6 +217,64 @@ class ProviderQuotaTest {
     }
 
     @Test
+    fun resetDisplayMarksRecoveryOnlyWhenLimited() {
+        val now = 1_798_706_700L
+        val iso = "2026-12-31T14:45:00Z"
+        val normal = ProviderQuotaFormat.resetDisplay(
+            rateLimited = false,
+            percent = 19.0,
+            resetAtIso = iso,
+            resetAtEpochSeconds = null,
+            nowEpochSeconds = now,
+        )!!
+        assertEquals("6h", normal.countdown)
+        assertFalse(normal.recovery)
+
+        val rateLimited = ProviderQuotaFormat.resetDisplay(
+            rateLimited = true,
+            percent = 19.0,
+            resetAtIso = iso,
+            resetAtEpochSeconds = null,
+            nowEpochSeconds = now,
+        )!!
+        assertEquals("6h", rateLimited.countdown)
+        assertTrue(rateLimited.recovery)
+
+        val reached = ProviderQuotaFormat.resetDisplay(
+            rateLimited = false,
+            percent = 100.0,
+            resetAtIso = null,
+            resetAtEpochSeconds = now + 3_600,
+            nowEpochSeconds = now,
+        )!!
+        assertEquals("1h", reached.countdown)
+        assertTrue(reached.recovery)
+
+        assertNull(
+            ProviderQuotaFormat.resetDisplay(
+                rateLimited = false,
+                percent = 10.0,
+                resetAtIso = null,
+                resetAtEpochSeconds = null,
+                nowEpochSeconds = now,
+            ),
+        )
+        assertNull(
+            ProviderQuotaFormat.resetDisplay(
+                rateLimited = true,
+                percent = 100.0,
+                resetAtIso = "not-a-date",
+                resetAtEpochSeconds = now,
+                nowEpochSeconds = now,
+            ),
+        )
+        assertTrue(ProviderUsageFormat.isLimited(true, 0.0))
+        assertTrue(ProviderUsageFormat.isLimited(false, 100.0))
+        assertFalse(ProviderUsageFormat.isLimited(false, 99.9))
+        assertFalse(ProviderUsageFormat.isLimited(false, null))
+    }
+
+    @Test
     fun storeKeepsLatestNonEmptyQuotaAndClears() {
         val store = ProviderQuotaStore()
         store.update(ProviderCatalog.KIMI_CODE, ProviderQuota())

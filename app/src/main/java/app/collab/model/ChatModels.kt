@@ -28,6 +28,7 @@ data class TokenUsage(
     val promptTokens: Int? = null,
     val completionTokens: Int? = null,
     val totalTokens: Int? = null,
+    val cachedPromptTokens: Int? = null,
 )
 
 data class ModelCompletion(

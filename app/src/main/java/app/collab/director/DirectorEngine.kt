@@ -162,7 +162,9 @@ class DirectorEngine(
             job.cancelAndJoin()
         }
         contextStore.clear()
-        _state.update { it.copy(streamingText = "", lastPromptTokens = null) }
+        _state.update {
+            it.copy(streamingText = "", lastPromptTokens = null, lastCachedPromptTokens = null)
+        }
     }
 
     fun stopConsumer() {

@@ -215,6 +215,27 @@ class KimiSseAndCodecTest {
     }
 
     @Test
+    fun usageParsesPromptCacheTokensFromBothProviderShapes() {
+        val detailsAccumulator = ChatSseAccumulator()
+        detailsAccumulator.consumeData(
+            """{"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105,"prompt_tokens_details":{"cached_tokens":72}}}""",
+        )
+        assertEquals(72, detailsAccumulator.complete().usage?.cachedPromptTokens)
+
+        val deepSeekAccumulator = ChatSseAccumulator()
+        deepSeekAccumulator.consumeData(
+            """{"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105,"prompt_cache_hit_tokens":64}}""",
+        )
+        assertEquals(64, deepSeekAccumulator.complete().usage?.cachedPromptTokens)
+
+        val noCacheAccumulator = ChatSseAccumulator()
+        noCacheAccumulator.consumeData(
+            """{"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105}}""",
+        )
+        assertNull(noCacheAccumulator.complete().usage?.cachedPromptTokens)
+    }
+
+    @Test
     fun nullErrorFieldIsIgnoredOnNormalStreamChunk() {
         val accumulator = ChatSseAccumulator()
         accumulator.consumeData(

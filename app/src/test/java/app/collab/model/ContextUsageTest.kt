@@ -25,6 +25,25 @@ class ContextUsageTest {
     }
 
     @Test
+    fun cacheHitUsesCachedOverPromptAndHidesMissingOrEmptyData() {
+        assertNull(ContextUsage.cacheHit(null, 1_000))
+        assertNull(ContextUsage.cacheHit(500, null))
+        assertNull(ContextUsage.cacheHit(0, 0))
+        assertNull(ContextUsage.cacheHit(500, 0))
+        assertNull(ContextUsage.cacheHit(-1, 1_000))
+
+        val half = ContextUsage.cacheHit(500, 1_000)!!
+        assertEquals(50, half.percent)
+        assertEquals(500L, half.cachedTokens)
+        assertEquals(1_000L, half.totalTokens)
+        assertEquals(0, ContextUsage.cacheHit(0, 1_000)!!.percent)
+        assertEquals(72, ContextUsage.cacheHit(12_400, 17_200)!!.percent)
+        val clamped = ContextUsage.cacheHit(1_500, 1_000)!!
+        assertEquals(100, clamped.percent)
+        assertEquals(1_000L, clamped.cachedTokens)
+    }
+
+    @Test
     fun ringVisibilityIsHonestWithoutUsage() {
         assertFalse(ContextUsage.showRing(null, directorActive = false))
         assertTrue(ContextUsage.showRing(null, directorActive = true))

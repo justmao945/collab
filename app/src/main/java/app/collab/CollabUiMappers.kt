@@ -68,6 +68,7 @@ internal fun CollabUiState.clearedAfterReset(customWallpaperAvailable: Boolean):
     nodeInfoByNode = emptyMap(),
     nodeRoutes = emptyMap(),
     lastPromptTokens = null,
+    lastCachedPromptTokens = null,
     childAgentDetail = null,
     childAgentDetailLoading = false,
     childAgentDetailError = null,

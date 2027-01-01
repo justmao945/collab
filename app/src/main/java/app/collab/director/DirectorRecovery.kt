@@ -35,7 +35,10 @@ internal suspend fun recoverDirectorContext(
     }
     runCatching {
         state.update {
-            it.copy(lastPromptTokens = loaded.lastPromptTokens.takeIf { tokens -> tokens > 0 })
+            it.copy(
+                lastPromptTokens = loaded.lastPromptTokens.takeIf { tokens -> tokens > 0 },
+                lastCachedPromptTokens = null,
+            )
         }
         chat.resetRunningPromptsToPending()
         val prompts = chat.listActivePrompts()

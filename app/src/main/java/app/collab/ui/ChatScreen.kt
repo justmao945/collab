@@ -271,6 +271,7 @@ fun ChatScreen(
                     if (showContextDetails) {
                         ContextUsagePanel(
                             lastPromptTokens = state.lastPromptTokens,
+                            cachedPromptTokens = state.lastCachedPromptTokens,
                             triggerTokens = state.agentSettings.thresholdTokens,
                             providerName = ProviderCatalog.resolve(
                                 state.agentSettings.providerId,
