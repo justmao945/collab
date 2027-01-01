@@ -50,9 +50,14 @@ class ChildAgentsScreenshotTest : ChildAgentScreenshotTestBase() {
         waitForTag("settings_agents_screen")
         val hubDirector = bounds("agent_row_director")
         val hubChildren = bounds("agent_row_children")
+        val hubScheduled = bounds("agent_row_scheduled")
         assertEquals("hub cards share height", hubDirector.height, hubChildren.height, 1f)
+        assertEquals("hub cards share height", hubChildren.height, hubScheduled.height, 1f)
         assertEquals("hub cards share width", hubDirector.width, hubChildren.width, 1f)
-        recordBanner("agents-hub director=$hubDirector children=$hubChildren")
+        assertEquals("hub cards share width", hubChildren.width, hubScheduled.width, 1f)
+        recordBanner(
+            "agents-hub director=$hubDirector children=$hubChildren scheduled=$hubScheduled",
+        )
         capture("00-agents-hub.png")
         composeRule.onNodeWithTag("agent_row_children").performClick()
         waitForTag("settings_child_agents_screen")

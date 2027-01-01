@@ -10,8 +10,10 @@ import app.collab.model.DEFAULT_THRESHOLD_PERCENT
 import app.collab.model.MAX_THRESHOLD_PERCENT
 import app.collab.model.MIN_THRESHOLD_PERCENT
 import app.collab.model.WallpaperIds
+import app.collab.net.NodeJson
 import app.collab.provider.ModelCatalog
 import app.collab.provider.ProviderCatalog
+import app.collab.schedule.ScheduledAgentModelConfig
 import app.collab.storage.SecretBox
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
@@ -132,6 +134,39 @@ class SettingsStore(
     fun observeSetting(key: String): Flow<String?> =
         dao.observeAll().map { list -> list.firstOrNull { it.key == key }?.value }
 
+    fun observeScheduledAgentModel(): Flow<ScheduledAgentModelConfig> =
+        observeSetting(KEY_SCHEDULED_AGENT_MODEL).map(::decodeScheduledAgentModel)
+
+    suspend fun getScheduledAgentModel(): ScheduledAgentModelConfig =
+        decodeScheduledAgentModel(getSetting(KEY_SCHEDULED_AGENT_MODEL))
+
+    suspend fun saveScheduledAgentModel(config: ScheduledAgentModelConfig) {
+        val model = ModelCatalog.require(config.providerId, config.modelId)
+        require(config.effort in model.efforts) { "Unsupported thinking effort: ${config.effort}" }
+        val normalized = ScheduledAgentModelConfig(model.providerId, model.modelId, config.effort)
+        putSetting(
+            KEY_SCHEDULED_AGENT_MODEL,
+            NodeJson.encodeToString(ScheduledAgentModelConfig.serializer(), normalized),
+        )
+    }
+
+    private fun decodeScheduledAgentModel(raw: String?): ScheduledAgentModelConfig {
+        if (raw.isNullOrBlank()) return ScheduledAgentModelConfig()
+        return try {
+            val stored = NodeJson.decodeFromString(ScheduledAgentModelConfig.serializer(), raw)
+            val model = ModelCatalog.find(stored.providerId, stored.modelId)
+            if (model == null) {
+                ScheduledAgentModelConfig()
+            } else if (stored.effort !in model.efforts) {
+                ScheduledAgentModelConfig()
+            } else {
+                ScheduledAgentModelConfig(model.providerId, model.modelId, stored.effort)
+            }
+        } catch (_: Exception) {
+            ScheduledAgentModelConfig()
+        }
+    }
+
     private fun apiKeySettingKey(providerId: String): String {
         val provider = ProviderCatalog.require(providerId)
         return when (provider.id) {
@@ -194,6 +229,7 @@ class SettingsStore(
         const val KEY_AGENT_PROMPT = "agent_prompt"
         const val KEY_AGENT_EFFORT = "agent_effort"
         const val KEY_THRESHOLD_PERCENT = "context_threshold_percent"
+        const val KEY_SCHEDULED_AGENT_MODEL = "scheduled_agent_model_v1"
         private const val MAX_API_KEY_LENGTH = 4096
     }
 }

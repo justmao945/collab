@@ -309,6 +309,13 @@
     <string name="agent_child_hint">One agent for all tiers</string>
     <string name="agent_child_none">No agents · pair a node</string>
     <string name="child_agents_synced_from">Synced from %1$s</string>
+    <string name="scheduled_agent_title">Scheduled tasks</string>
+    <string name="scheduled_agent_hint">Standalone background agent for schedules and memory</string>
+    <string name="scheduled_agent_page_hint">Runs scheduled background tasks and daily memory consolidation independently. Defaults to DeepSeek V4.1 Flash; change the model and thinking effort below. Prompts and tools are built-in and read-only. If the selected provider has no API key, another configured provider is used as fallback.</string>
+    <string name="scheduled_agent_ready">Ready</string>
+    <string name="scheduled_agent_no_key">No API key</string>
+    <string name="scheduled_agent_general_section">General task prompt &amp; tools</string>
+    <string name="scheduled_agent_memory_section">Memory consolidation prompt &amp; tools</string>
 
     <string name="wallpaper_title">Wallpaper</string>
     <string name="wallpaper_hint">Choose a preset or device image for the chat background</string>
@@ -354,6 +361,7 @@
     <string name="schedule_section_title">Scheduled tasks</string>
     <string name="schedule_badge">Scheduled · %1$s</string>
     <string name="schedule_builtin_consolidate_name">Consolidate memory</string>
+    <string name="schedule_builtin_consolidate_desc">Automatically merge duplicate memories, normalize keys and prune stale entries.</string>
     <string name="schedule_builtin_badge">Built-in</string>
     <string name="schedule_paused">Paused</string>
     <string name="schedule_prompt_expand">Expand</string>

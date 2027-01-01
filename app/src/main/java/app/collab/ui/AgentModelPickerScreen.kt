@@ -47,33 +47,59 @@ import app.collab.R
 import app.collab.provider.ModelCatalog
 import app.collab.provider.ModelSpec
 import app.collab.provider.ProviderCatalog
+import app.collab.saveScheduledAgentModel
+
+enum class ModelPickerTarget { Director, ScheduledTask }
 
 @Composable
 fun AgentModelPickerScreen(
     state: CollabUiState,
     viewModel: CollabViewModel,
+    target: ModelPickerTarget = ModelPickerTarget.Director,
 ) {
-    var selectedKey by rememberSaveable { mutableStateOf(state.agentSettings.model.key) }
+    val selectedModelKey = when (target) {
+        ModelPickerTarget.Director -> state.agentSettings.model.key
+        ModelPickerTarget.ScheduledTask -> state.scheduledAgentModel.resolvedModel().key
+    }
+    val currentEffort = when (target) {
+        ModelPickerTarget.Director -> state.agentSettings.effort
+        ModelPickerTarget.ScheduledTask -> state.scheduledAgentModel.effort
+    }
+    val targetTitleRes = when (target) {
+        ModelPickerTarget.Director -> R.string.settings_agent_title
+        ModelPickerTarget.ScheduledTask -> R.string.scheduled_agent_title
+    }
+    var selectedKey by rememberSaveable { mutableStateOf(selectedModelKey) }
     var saveState by remember { mutableStateOf(AgentSaveState.IDLE) }
     var lastModel by remember { mutableStateOf<ModelSpec?>(null) }
     var lastEffort by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(state.agentSettings.model.key) {
-        selectedKey = state.agentSettings.model.key
+    LaunchedEffect(selectedModelKey) {
+        selectedKey = selectedModelKey
     }
     fun persist(
         model: ModelSpec,
-        effort: String = ModelCatalog.normalizeEffort(model, state.agentSettings.effort),
+        effort: String = ModelCatalog.normalizeEffort(model, currentEffort),
     ) {
         lastModel = model
         lastEffort = effort
         saveState = AgentSaveState.SAVING
-        viewModel.saveAgentSettings(
-            providerId = model.providerId,
-            modelId = model.modelId,
-            effort = effort,
-            thresholdPercent = state.agentSettings.contextThresholdPercent,
-        ) { result ->
+        val onResult: (Result<Unit>) -> Unit = { result ->
             saveState = if (result.isSuccess) AgentSaveState.SAVED else AgentSaveState.ERROR
+        }
+        when (target) {
+            ModelPickerTarget.Director -> viewModel.saveAgentSettings(
+                providerId = model.providerId,
+                modelId = model.modelId,
+                effort = effort,
+                thresholdPercent = state.agentSettings.contextThresholdPercent,
+                onResult = onResult,
+            )
+            ModelPickerTarget.ScheduledTask -> viewModel.saveScheduledAgentModel(
+                providerId = model.providerId,
+                modelId = model.modelId,
+                effort = effort,
+                onResult = onResult,
+            )
         }
     }
     Column(
@@ -98,7 +124,7 @@ fun AgentModelPickerScreen(
             Text(
                 text = stringResource(
                     R.string.agent_model_picker_hint,
-                    stringResource(R.string.settings_agent_title),
+                    stringResource(targetTitleRes),
                 ),
                 style = MaterialTheme.typography.bodySmall,
                 fontSize = 12.sp,
@@ -186,10 +212,7 @@ fun AgentModelPickerScreen(
                                         selectedKey = model.key
                                         persist(
                                             model,
-                                            ModelCatalog.effortForModelPick(
-                                                model,
-                                                state.agentSettings.effort,
-                                            ),
+                                            ModelCatalog.effortForModelPick(model, currentEffort),
                                         )
                                     }
                                 },

@@ -8,23 +8,26 @@ import app.collab.model.ModelCompletion
 import app.collab.model.ModelDelta
 import app.collab.model.ToolSpec
 import app.collab.net.DirectorGateway
-import app.collab.net.NodeJson
+import app.collab.provider.ProviderCatalog
+import app.collab.schedule.MEMORY_CONSOLIDATION_SYSTEM_PROMPT
+import app.collab.schedule.MemoryConsolidationAgent
 import app.collab.storage.JvmAesGcmCipher
 import app.collab.storage.SecretBox
 import javax.crypto.KeyGenerator
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -42,6 +45,7 @@ private class MemoryGateway(
     val extractionStarted = CompletableDeferred<Unit>()
     var maintenanceError: Exception? = null
     val maintenanceCalls = ArrayList<Pair<String, String>>()
+    val maintenanceRoutes = ArrayList<Triple<String, String, String>>()
     val directorCalls = ArrayList<JsonArray>()
 
     override suspend fun streamChat(
@@ -56,16 +60,13 @@ private class MemoryGateway(
     ): ModelCompletion {
         val system = ((messages.firstOrNull() as? JsonObject)?.get("content") as? JsonPrimitive)?.content.orEmpty()
         val user = ((messages.getOrNull(1) as? JsonObject)?.get("content") as? JsonPrimitive)?.content.orEmpty()
-        val isMaintenance = system.contains(MEMORY_EXTRACTION_MARKER) ||
-            system.contains(MEMORY_CONSOLIDATION_MARKER)
-        if (isMaintenance) {
+        if (system.contains(MEMORY_EXTRACTION_MARKER)) {
             maintenanceCalls += system to user
+            maintenanceRoutes += Triple(providerId, modelId, reasoningEffort)
             maintenanceError?.let { throw it }
-            if (system.contains(MEMORY_EXTRACTION_MARKER)) {
-                extractionGate?.let { gate ->
-                    extractionStarted.complete(Unit)
-                    gate.await()
-                }
+            extractionGate?.let { gate ->
+                extractionStarted.complete(Unit)
+                gate.await()
             }
             return ModelCompletion(
                 content = replyForCall(system, user),
@@ -100,6 +101,55 @@ private class MemoryGateway(
     override suspend fun testApiKey(providerId: String, apiKey: String, sessionId: String) = Unit
 }
 
+private class ConcurrencyProbeGateway : DirectorGateway {
+    val started = CompletableDeferred<Unit>()
+    val hold = CompletableDeferred<Unit>()
+    val inFlight = AtomicInteger(0)
+    val maxInFlight = AtomicInteger(0)
+    val calls = AtomicInteger(0)
+
+    override suspend fun streamChat(
+        providerId: String,
+        modelId: String,
+        apiKey: String,
+        sessionId: String,
+        messages: JsonArray,
+        tools: List<ToolSpec>,
+        reasoningEffort: String,
+        onDelta: (ModelDelta) -> Unit,
+    ): ModelCompletion {
+        val active = inFlight.incrementAndGet()
+        maxInFlight.updateAndGet { current -> maxOf(current, active) }
+        val index = calls.incrementAndGet()
+        try {
+            if (index == 1) started.complete(Unit)
+            hold.await()
+            return ModelCompletion(
+                content = "Done.",
+                reasoning = null,
+                toolCalls = emptyList(),
+                usage = null,
+                finishReason = "stop",
+            )
+        } finally {
+            inFlight.decrementAndGet()
+        }
+    }
+
+    override suspend fun webSearch(
+        providerId: String,
+        apiKey: String,
+        query: String,
+        count: Int,
+        needContent: Boolean,
+    ): String = """{"search_results":[]}"""
+
+    override suspend fun fetch(providerId: String, apiKey: String, url: String): String =
+        """{"content":""}"""
+
+    override suspend fun testApiKey(providerId: String, apiKey: String, sessionId: String) = Unit
+}
+
 class MemoryMaintenanceTest {
     private fun settings(dao: FakeSettingsDao): SettingsStore = SettingsStore(
         dao,
@@ -123,7 +173,7 @@ class MemoryMaintenanceTest {
             }
         }
         val (settings, memory, gateway) = setup("""{"entries":[$entries]}""")
-        val maintenance = MemoryMaintenance(settings, memory, gateway) { 50_000L }
+        val maintenance = MemoryMaintenance(settings, memory, gateway, clock = { 50_000L })
         val result = maintenance.extractFrom("  transcript content  ")
         assertEquals(MemoryExtractionResult(accepted = 6, rejected = 4), result)
         val snapshot = memory.snapshot()
@@ -133,6 +183,11 @@ class MemoryMaintenanceTest {
         val call = gateway.maintenanceCalls.single()
         assertTrue(call.first.contains(MEMORY_EXTRACTION_MARKER))
         assertEquals("transcript content", call.second)
+        assertEquals(
+            "extraction falls back to the flash model on the keyed provider",
+            Triple("kimi-code", "k3.2-flash", "low"),
+            gateway.maintenanceRoutes.single(),
+        )
     }
 
     @Test
@@ -140,7 +195,7 @@ class MemoryMaintenanceTest {
         val (settings, memory, gateway) = setup(
             """{"entries":[{"key":"fact","value":"durable fact","kind":"fact","importance":4,"confidence":0.9}]}""",
         )
-        val maintenance = MemoryMaintenance(settings, memory, gateway) { 50_000L }
+        val maintenance = MemoryMaintenance(settings, memory, gateway, clock = { 50_000L })
         assertNull(maintenance.extractFrom("   "))
         assertTrue(gateway.maintenanceCalls.isEmpty())
         assertEquals(MemoryExtractionResult(accepted = 1, rejected = 0), maintenance.extractFrom("first transcript"))
@@ -164,7 +219,7 @@ class MemoryMaintenanceTest {
         gateway.extractionGate = gate
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
-            val maintenance = MemoryMaintenance(settings, memory, gateway) { 50_000L }
+            val maintenance = MemoryMaintenance(settings, memory, gateway, clock = { 50_000L })
             maintenance.extractInBackground(scope, "first transcript")
             withTimeout(5_000) { gateway.extractionStarted.await() }
             maintenance.extractInBackground(scope, "second transcript")
@@ -195,7 +250,7 @@ class MemoryMaintenanceTest {
         val logged = CompletableDeferred<Unit>()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
-            val maintenance = MemoryMaintenance(settings, memory, gateway) { 50_000L }
+            val maintenance = MemoryMaintenance(settings, memory, gateway, clock = { 50_000L })
             maintenance.log = { message ->
                 logs += message
                 logged.complete(Unit)
@@ -215,66 +270,72 @@ class MemoryMaintenanceTest {
     }
 
     @Test
-    fun consolidationAppliesPlanReturnsCountsAndRejectsMalformed() = runBlocking {
+    fun extractionSkipsWhenNoProviderKeyIsSaved() = runBlocking {
         val storeSettings = settings(FakeSettingsDao())
-        runBlocking { storeSettings.saveApiKey("test-key") }
-        val memory = MemoryStore(FakeMemoryDao(), storeSettings, { 100_000L })
-        memory.write("keep", "keep this", null)
-        memory.write("old", "old value", null)
-        memory.write("target", "target value", null)
-        memory.write("gone", "gone value", null)
-        val gateway = MemoryGateway(
-            """{"keep":["keep"],"merge":[{"into":"target","from":["old"],"value":"merged value"}],""" +
-                """"drop":["gone"],"update":[{"key":"keep","importance":5}]}""",
-        )
-        val maintenance = MemoryMaintenance(storeSettings, memory, gateway) { 100_000L }
-        val outcome = maintenance.consolidate(100_000L)
-        assertTrue(outcome.success)
-        assertEquals(ConsolidationCounts(kept = 1, merged = 1, dropped = 1, updated = 1), outcome.counts)
-        val after = memory.snapshot()
-        assertEquals("merged value", after.global.first { it.key == "target" }.value)
-        assertEquals(5, after.global.first { it.key == "keep" }.importance)
-        assertFalse(after.global.any { it.key == "old" || it.key == "gone" })
-        assertEquals(1, gateway.maintenanceCalls.size)
-        assertTrue(gateway.maintenanceCalls.single().first.contains(MEMORY_CONSOLIDATION_MARKER))
-
-        gateway.replyFor = { """{"drop":["missing"]}""" }
-        val failed = maintenance.consolidate(200_000L)
-        assertFalse(failed.success)
-        assertNotNull(failed.error)
-        assertEquals("malformed plan changes nothing", after, memory.snapshot())
-
-        gateway.replyFor = { """{"keep":[],"merge":[],"drop":["target"],"update":[]}""" }
-        val dropped = maintenance.consolidate(200_000L)
-        assertTrue(dropped.success)
-        assertEquals(ConsolidationCounts(dropped = 1), dropped.counts)
-        assertFalse(memory.snapshot().global.any { it.key == "target" })
-
-        val emptyMemory = MemoryStore(FakeMemoryDao(), storeSettings, { 100_000L })
-        val emptyGateway = MemoryGateway()
-        val emptyMaintenance = MemoryMaintenance(storeSettings, emptyMemory, emptyGateway) { 100_000L }
-        val emptyOutcome = emptyMaintenance.consolidate(100_000L)
-        assertTrue(emptyOutcome.success)
-        assertEquals(ConsolidationCounts(), emptyOutcome.counts)
-        assertTrue("empty consolidation makes no LLM call", emptyGateway.maintenanceCalls.isEmpty())
+        val memory = MemoryStore(FakeMemoryDao(), storeSettings, { 50_000L })
+        val gateway = MemoryGateway("""{"entries":[]}""")
+        val maintenance = MemoryMaintenance(storeSettings, memory, gateway, clock = { 50_000L })
+        assertNull(maintenance.extractFrom("transcript without keys"))
+        assertTrue(gateway.maintenanceCalls.isEmpty())
     }
 
     @Test
-    fun consolidationProcessesLargeStoresInBoundedChunks() = runBlocking {
+    fun scheduledAndManualConsolidationSerializeOnSharedGate() = runBlocking {
+        val storeSettings = settings(FakeSettingsDao())
+        storeSettings.saveApiKey("oc-key", ProviderCatalog.OPENCODE_GO)
+        val memory = MemoryStore(FakeMemoryDao(), storeSettings, { 100_000L })
+        memory.write("fact", "durable fact", null)
+        val gateway = ConcurrencyProbeGateway()
+        val agent = MemoryConsolidationAgent(storeSettings, memory, gateway, clock = { 100_000L })
+        val maintenance = MemoryMaintenance(
+            storeSettings,
+            memory,
+            gateway,
+            { 100_000L },
+            consolidationAgent = agent,
+        )
+        coroutineScope {
+            val scheduled = async(Dispatchers.Default) { agent.consolidate() }
+            withTimeout(5_000) { gateway.started.await() }
+            val manual = async(Dispatchers.Default) { maintenance.consolidate() }
+            delay(150)
+            assertEquals("second consolidation must wait for the shared gate", 1, gateway.calls.get())
+            assertEquals(1, gateway.maxInFlight.get())
+            assertFalse("manual consolidation waits while scheduled runs", manual.isCompleted)
+            gateway.hold.complete(Unit)
+            val scheduledResult = withTimeout(5_000) { scheduled.await() }
+            val manualResult = withTimeout(5_000) { manual.await() }
+            assertEquals(2, gateway.calls.get())
+            assertEquals("model calls never overlap", 1, gateway.maxInFlight.get())
+            assertFalse(scheduledResult.success)
+            assertFalse(manualResult.success)
+        }
+    }
+
+    @Test
+    fun consolidationDelegatesToSharedAgent() = runBlocking {
         val storeSettings = settings(FakeSettingsDao())
         runBlocking { storeSettings.saveApiKey("test-key") }
         val memory = MemoryStore(FakeMemoryDao(), storeSettings, { 100_000L })
-        for (i in 0 until MemoryMaintenance.MAX_CONSOLIDATION_BATCH + 1) {
-            memory.write("key-$i", "value $i", null)
-        }
-        val gateway = MemoryGateway("""{"keep":[],"merge":[],"drop":[],"update":[]}""")
-        val maintenance = MemoryMaintenance(storeSettings, memory, gateway) { 100_000L }
-        val outcome = maintenance.consolidate(100_000L)
-        assertTrue(outcome.success)
-        assertEquals(2, gateway.maintenanceCalls.size)
-        val counts = gateway.maintenanceCalls.map { call ->
-            NodeJson.parseToJsonElement(call.second).jsonObject["entries"]!!.jsonArray.size
-        }
-        assertEquals(listOf(MemoryMaintenance.MAX_CONSOLIDATION_BATCH, 1), counts)
+        val gateway = MemoryGateway()
+        val shared = MemoryConsolidationAgent(storeSettings, memory, gateway, { 100_000L })
+        val maintenance = MemoryMaintenance(storeSettings, memory, gateway, { 100_000L }, shared)
+
+        val emptyOutcome = maintenance.consolidate()
+        assertTrue(emptyOutcome.success)
+        assertEquals("暂无记忆需要整理", emptyOutcome.report)
+        assertEquals(0, emptyOutcome.toolCalls)
+        assertTrue("empty consolidation makes no LLM call", gateway.directorCalls.isEmpty())
+
+        memory.write("target", "target value", null)
+        val honestOutcome = maintenance.consolidate()
+        assertFalse("a model reply with zero tool calls is not success", honestOutcome.success)
+        assertEquals(0, honestOutcome.toolCalls)
+        assertTrue(honestOutcome.report.contains("未调用"))
+        val consolidationCall = gateway.directorCalls.single()
+        val system = ((consolidationCall.first() as? JsonObject)?.get("content") as? JsonPrimitive)
+            ?.content.orEmpty()
+        assertTrue(system.contains(MEMORY_CONSOLIDATION_SYSTEM_PROMPT))
+        assertNotNull(shared)
     }
 }

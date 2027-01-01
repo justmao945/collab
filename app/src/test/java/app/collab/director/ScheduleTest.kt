@@ -1,5 +1,6 @@
 package app.collab.director
 
+import app.collab.FakeMemoryDao
 import app.collab.FakeNodeDataStore
 import app.collab.FakeNodeGateway
 import app.collab.FakePendingPromptDao
@@ -9,7 +10,7 @@ import app.collab.FakeTodoDao
 import app.collab.FakeTriggerDao
 import app.collab.InlineTestRunner
 import app.collab.data.ChatStore
-import app.collab.data.ContextStore
+import app.collab.data.MemoryStore
 import app.collab.data.ScheduleStore
 import app.collab.data.SettingsStore
 import app.collab.data.TodoStore
@@ -18,28 +19,26 @@ import app.collab.model.ModelCompletion
 import app.collab.model.ModelToolCall
 import app.collab.model.TokenUsage
 import app.collab.net.NodeJson
+import app.collab.provider.ProviderCatalog
+import app.collab.schedule.MemoryConsolidationAgent
+import app.collab.schedule.SCHEDULED_AGENT_SYSTEM_PROMPT
 import app.collab.schedule.ScheduleEntry
 import app.collab.schedule.ScheduleEvaluator
+import app.collab.schedule.ScheduledTaskAgent
+import app.collab.schedule.ScheduledTaskRunnerImpl
 import app.collab.storage.JvmAesGcmCipher
 import app.collab.storage.SecretBox
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import javax.crypto.KeyGenerator
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -124,24 +123,82 @@ class ScheduleTest {
 
         now += 30 * 60_000L
         assertTrue(reloaded.due(now).any { it.id == added.id })
+        val finished = reloaded.markFinished(added.id, ScheduleEntry.STATUS_SUCCESS, "All good.", now)!!
+        assertEquals(now, finished.lastRunAt)
+        assertEquals(ScheduleEntry.STATUS_SUCCESS, finished.lastStatus)
+        assertEquals("All good.", finished.lastReport)
+        assertEquals(now + 30 * 60_000L, finished.nextRunAt)
+        assertFalse(reloaded.due(now).any { it.id == added.id })
+
+        now += 30 * 60_000L
+        assertTrue(reloaded.due(now).any { it.id == added.id })
         val started = reloaded.markStarted(added.id, now)!!
         assertEquals(now, started.lastRunAt)
         assertEquals(ScheduleEntry.STATUS_RUNNING, started.lastStatus)
+        assertEquals("prior report stays visible while running", "All good.", started.lastReport)
         assertEquals(now + 30 * 60_000L, started.nextRunAt)
         assertFalse(reloaded.due(now).any { it.id == added.id })
-        reloaded.markStatus(added.id, ScheduleEntry.STATUS_SUCCESS, "All good.")
-        assertEquals(ScheduleEntry.STATUS_SUCCESS, reloaded.get(added.id)?.lastStatus)
-        assertEquals("All good.", reloaded.get(added.id)?.lastReport)
-        reloaded.markStatus(added.id, ScheduleEntry.STATUS_ERROR, "x".repeat(5_000))
-        assertEquals(ScheduleEntry.MAX_REPORT_CHARS, reloaded.get(added.id)?.lastReport?.length)
-        reloaded.markStatus(added.id, ScheduleEntry.STATUS_SUCCESS, "All good.")
+        val failed = reloaded.markFinished(
+            added.id,
+            ScheduleEntry.STATUS_ERROR,
+            "x".repeat(5_000),
+            now + 1_000L,
+        )!!
+        assertEquals(ScheduleEntry.STATUS_ERROR, failed.lastStatus)
+        assertEquals(ScheduleEntry.MAX_REPORT_CHARS, failed.lastReport?.length)
+        assertEquals(now + 1_000L + 30 * 60_000L, failed.nextRunAt)
 
         val disabled = reloaded.setEnabled(added.id, false)!!
         assertFalse(disabled.enabled)
         assertNull(disabled.nextRunAt)
+        val finishedDisabled = reloaded.markFinished(
+            added.id,
+            ScheduleEntry.STATUS_SUCCESS,
+            "ok",
+            now + 2_000L,
+        )!!
+        assertNull(finishedDisabled.nextRunAt)
         assertTrue(reloaded.cancel(added.id))
         assertNull(reloaded.get(added.id))
         assertTrue(reloaded.snapshot().any { it.id == ScheduleStore.BUILTIN_CONSOLIDATE_ID })
+    }
+
+    @Test
+    fun recoverInterruptedRunsConvertsStuckRunningToError() = runBlocking {
+        var now = 10_000L
+        val store = ScheduleStore(settings(FakeSettingsDao())) { now }
+        val scheduled = store.add(
+            ScheduleEntry(
+                name = "Long task",
+                prompt = "Run long task",
+                kind = ScheduleEntry.KIND_INTERVAL,
+                everyMinutes = 60,
+            ),
+        )
+        val untouched = store.add(
+            ScheduleEntry(
+                name = "Queued task",
+                prompt = "Run later",
+                kind = ScheduleEntry.KIND_INTERVAL,
+                everyMinutes = 60,
+            ),
+        )
+        val dueAt = now + 60 * 60_000L
+        assertEquals(ScheduleEntry.STATUS_RUNNING, store.markStarted(scheduled.id, dueAt)?.lastStatus)
+        val beforeRecovery = store.get(scheduled.id)!!
+        now = dueAt + 5_000L
+        assertEquals(1, store.recoverInterruptedRuns(now))
+        val recovered = store.get(scheduled.id)!!
+        assertEquals(ScheduleEntry.STATUS_ERROR, recovered.lastStatus)
+        assertEquals(ScheduleStore.INTERRUPTED_RUN_REPORT, recovered.lastReport)
+        assertEquals("interrupted run keeps its start timestamp", beforeRecovery.lastRunAt, recovered.lastRunAt)
+        assertEquals(
+            ScheduleEvaluator.nextRun(recovered, now),
+            recovered.nextRunAt,
+        )
+        assertNull(store.get(untouched.id)?.lastStatus)
+        assertNull(store.get(untouched.id)?.lastReport)
+        assertEquals(0, store.recoverInterruptedRuns(now))
     }
 
     @Test
@@ -209,7 +266,7 @@ class ScheduleTest {
         )
         assertTrue(cancelled["cancelled"]!!.jsonPrimitive.content.toBoolean())
         assertNull(schedules.get(id))
-        assertNotNull(schedules.get(ScheduleStore.BUILTIN_CONSOLIDATE_ID))
+        assertTrue(schedules.get(ScheduleStore.BUILTIN_CONSOLIDATE_ID) != null)
 
         val bad = tools.execute(
             ModelToolCall(
@@ -227,126 +284,138 @@ class ScheduleTest {
     }
 
     @Test
-    fun runScheduledPromptMarksLastRunAndShowsScheduleBadge() = runBlocking {
-        val fixture = ScheduleEngineFixture()
-        try {
-            val schedule = fixture.schedules.add(
-                ScheduleEntry(
-                    name = "Nightly review",
-                    prompt = "Review open tasks",
-                    kind = ScheduleEntry.KIND_INTERVAL,
-                    everyMinutes = 60,
-                ),
-            )
-            fixture.kimi.script = listOf(finalCompletion("Reviewed."))
-            assertTrue(fixture.engine.runScheduledPrompt(schedule.id))
-            awaitScheduleStatus(fixture.schedules, schedule.id, ScheduleEntry.STATUS_SUCCESS)
-            val updated = fixture.schedules.get(schedule.id)!!
-            assertEquals(fixture.now, updated.lastRunAt)
-            assertEquals(ScheduleEntry.STATUS_SUCCESS, updated.lastStatus)
-            assertEquals("Reviewed.", updated.lastReport)
-            assertNotNull(updated.nextRunAt)
+    fun runnerRunsDueScheduleToCompletionWithoutTouchingChatTimeline() = runBlocking {
+        val fixture = RunnerFixture()
+        fixture.settings.saveApiKey("oc-key", ProviderCatalog.OPENCODE_GO)
+        val schedule = fixture.schedules.add(
+            ScheduleEntry(
+                name = "Nightly review",
+                prompt = "Review open tasks",
+                kind = ScheduleEntry.KIND_INTERVAL,
+                everyMinutes = 60,
+            ),
+        )
+        val dueAt = fixture.now + 60 * 60_000L
+        fixture.now = dueAt
+        fixture.gateway.replies = ArrayDeque(listOf(finalCompletion("Reviewed.")))
+        assertEquals(1, fixture.runner.runDueSchedules(dueAt))
 
-            val timeline = fixture.chat.timeline()
-            val scheduledRow = timeline.first { it.kind == ChatStore.KIND_SCHEDULE }
-            assertEquals(ChatStore.ROLE_USER, scheduledRow.role)
-            assertEquals(schedule.id, scheduledRow.refId)
-            assertEquals("Nightly review", scheduledRow.title)
-            assertTrue(scheduledRow.content.startsWith("(定时任务 Nightly review)"))
-            assertTrue(scheduledRow.content.contains("Review open tasks"))
-            assertTrue(timeline.any { it.role == ChatStore.ROLE_ASSISTANT && it.content == "Reviewed." })
-            // The model sees the prefixed scheduled prompt as the user message.
-            val userMessage = fixture.kimi.requests.single().second
-                .first { it.jsonObject["role"]?.jsonPrimitive?.content == "user" }
-            assertTrue(userMessage.jsonObject["content"]!!.jsonPrimitive.content.contains("Review open tasks"))
-        } finally {
-            fixture.close()
-        }
+        val updated = fixture.schedules.get(schedule.id)!!
+        assertEquals(dueAt, updated.lastRunAt)
+        assertEquals(ScheduleEntry.STATUS_SUCCESS, updated.lastStatus)
+        assertEquals("Reviewed.", updated.lastReport)
+        assertEquals(dueAt + 60 * 60_000L, updated.nextRunAt)
+        assertTrue("scheduled runs never write chat timeline rows", fixture.chat.timeline().isEmpty())
+        assertTrue("scheduled runs never queue Director prompts", fixture.pendingDao.getAll().isEmpty())
+
+        val request = fixture.gateway.requests.single()
+        assertEquals("opencode-go", request.providerId)
+        assertEquals("deepseek-v4.1-flash", request.modelId)
+        assertEquals("low", request.reasoningEffort)
+        assertEquals("oc-key", request.apiKey)
+        assertEquals(setOf("project", "agent", "memory", "web"), request.toolNames.toSet())
+        val system = request.messages.firstContent("system")
+        assertTrue(system.contains(SCHEDULED_AGENT_SYSTEM_PROMPT))
+        val user = request.messages.firstContent("user")
+        assertTrue(user.contains("Nightly review"))
+        assertTrue(user.contains("Review open tasks"))
     }
 
     @Test
-    fun runScheduledPromptEndsWithBoundedErrorWhenProjectUnavailable() = runBlocking {
-        val fixture = ScheduleEngineFixture()
-        try {
-            val schedule = fixture.schedules.add(
-                ScheduleEntry(
-                    name = "Project run",
-                    prompt = "Check the project",
-                    kind = ScheduleEntry.KIND_INTERVAL,
-                    everyMinutes = 60,
-                    projectId = "missing-proj",
-                ),
-            )
-            assertTrue(fixture.engine.runScheduledPrompt(schedule.id))
-            awaitScheduleStatus(fixture.schedules, schedule.id, ScheduleEntry.STATUS_ERROR)
-            assertTrue("model must not be called when target is unavailable", fixture.kimi.requests.isEmpty())
-            val failed = fixture.schedules.get(schedule.id)!!
-            assertTrue(failed.lastReport.orEmpty().contains("unavailable"))
-            val timeline = fixture.chat.timeline()
-            val promptRow = timeline.first { it.kind == ChatStore.KIND_SCHEDULE }
-            val errorRow = timeline.firstOrNull { it.id == "error:${promptRow.id}" }
-            assertNotNull("unavailable schedule writes a bounded error row", errorRow)
-            assertTrue(errorRow!!.content.length <= 600)
-            assertTrue(errorRow.content.contains("unavailable"))
-            assertEquals(ChatStore.STATUS_ERROR, errorRow.status)
-        } finally {
-            fixture.close()
-        }
+    fun runnerMarksErrorWhenNoModelKeyIsSaved() = runBlocking {
+        val fixture = RunnerFixture()
+        val schedule = fixture.schedules.add(
+            ScheduleEntry(
+                name = "Project run",
+                prompt = "Check the project",
+                kind = ScheduleEntry.KIND_INTERVAL,
+                everyMinutes = 60,
+                projectId = "missing-proj",
+            ),
+        )
+        val dueAt = fixture.now + 60 * 60_000L
+        fixture.now = dueAt
+        assertEquals(1, fixture.runner.runDueSchedules(dueAt))
+        val failed = fixture.schedules.get(schedule.id)!!
+        assertEquals(ScheduleEntry.STATUS_ERROR, failed.lastStatus)
+        assertEquals("未配置模型 API 密钥，无法运行定时任务", failed.lastReport)
+        assertEquals(dueAt, failed.lastRunAt)
+        assertTrue("model must not be called without a key", fixture.gateway.requests.isEmpty())
+        assertTrue(fixture.chat.timeline().isEmpty())
+        assertTrue(fixture.pendingDao.getAll().isEmpty())
     }
 
-    private class ScheduleEngineFixture {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val now = 50_000_000L
-        val settingsDao = FakeSettingsDao()
+    @Test
+    fun runnerContinuesAfterOneScheduleFails() = runBlocking {
+        val fixture = RunnerFixture()
+        fixture.settings.saveApiKey("oc-key", ProviderCatalog.OPENCODE_GO)
+        val broken = fixture.schedules.add(
+            ScheduleEntry(
+                name = "Broken",
+                prompt = "Fail please",
+                kind = ScheduleEntry.KIND_INTERVAL,
+                everyMinutes = 60,
+            ),
+        )
+        val healthy = fixture.schedules.add(
+            ScheduleEntry(
+                name = "Healthy",
+                prompt = "Summarize",
+                kind = ScheduleEntry.KIND_INTERVAL,
+                everyMinutes = 60,
+            ),
+        )
+        val dueAt = fixture.now + 60 * 60_000L
+        fixture.now = dueAt
+        fixture.gateway.failAtRequest = 1
+        fixture.gateway.replies = ArrayDeque(listOf(finalCompletion("Healthy report.")))
+        assertEquals(2, fixture.runner.runDueSchedules(dueAt))
+
+        val brokenEntry = fixture.schedules.get(broken.id)!!
+        assertEquals(ScheduleEntry.STATUS_ERROR, brokenEntry.lastStatus)
+        assertTrue(brokenEntry.lastReport.orEmpty().contains("定时任务失败"))
+        val healthyEntry = fixture.schedules.get(healthy.id)!!
+        assertEquals(ScheduleEntry.STATUS_SUCCESS, healthyEntry.lastStatus)
+        assertEquals("Healthy report.", healthyEntry.lastReport)
+        assertTrue(fixture.chat.timeline().isEmpty())
+    }
+
+    private class RunnerFixture {
+        var now = 50_000_000L
         val settings = SettingsStore(
-            settingsDao,
+            FakeSettingsDao(),
             SecretBox(JvmAesGcmCipher(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())),
         )
-        val schedules = ScheduleStore(settings) { now }
+        val schedules = ScheduleStore(settings) { this.now }
+        val memory = MemoryStore(FakeMemoryDao(), settings, { this.now })
         val pendingDao = FakePendingPromptDao()
-        val chat = ChatStore(FakeTimelineDao(), pendingDao, FakeTriggerDao(), InlineTestRunner) { now }
-        val context = ContextStore(EngineFakeContextDao(), InlineTestRunner) { now }
-        val kimi = MutableScriptKimiGateway()
+        val chat = ChatStore(FakeTimelineDao(), pendingDao, FakeTriggerDao(), InlineTestRunner) { this.now }
+        val gateway = ScriptedAgentGateway()
         val tools = DirectorTools(
-            todos = TodoStore(FakeTodoDao()) { now },
+            todos = TodoStore(FakeTodoDao()) { this.now },
             settings = settings,
-            memory = testMemoryStore(settings, { now }),
+            memory = memory,
             cache = FakeNodeDataStore(paired = null),
             workers = WorkerSummaryStore(),
             gateway = FakeNodeGateway(),
-            directorGateway = kimi,
+            directorGateway = gateway,
             chat = chat,
-            clock = { now },
+            clock = { this.now },
             schedules = schedules,
         )
-        val engine = DirectorEngine(
-            scope = scope,
-            chat = chat,
-            contextStore = context,
+        val agent = ScheduledTaskAgent(
             settings = settings,
-            tools = tools,
-            gateway = kimi,
-            clock = { now },
-            schedules = schedules,
+            gateway = gateway,
+            directorTools = tools,
+            consolidationAgent = MemoryConsolidationAgent(
+                settings = settings,
+                memory = memory,
+                gateway = gateway,
+                clock = { this.now },
+            ),
+            clock = { this.now },
         )
-
-        init {
-            runBlocking { settings.saveApiKey("test-key") }
-        }
-
-        fun close() {
-            scope.cancel()
-        }
-    }
-
-    private suspend fun awaitScheduleStatus(
-        schedules: ScheduleStore,
-        id: String,
-        status: String,
-    ) {
-        withTimeout(5_000) {
-            while (schedules.get(id)?.lastStatus != status) delay(10)
-        }
+        val runner = ScheduledTaskRunnerImpl(schedules, agent, clock = { this.now })
     }
 
     private fun tools(
@@ -355,7 +424,7 @@ class ScheduleTest {
     ): DirectorTools = DirectorTools(
         todos = TodoStore(FakeTodoDao()) { 10_000L },
         settings = settings,
-        memory = testMemoryStore(settings, { 10_000L }),
+        memory = MemoryStore(FakeMemoryDao(), settings, { 10_000L }),
         cache = FakeNodeDataStore(paired = null),
         workers = WorkerSummaryStore(),
         gateway = FakeNodeGateway(),
@@ -372,6 +441,11 @@ class ScheduleTest {
         usage = TokenUsage(promptTokens = 50, completionTokens = 5, totalTokens = 55),
         finishReason = "stop",
     )
+
+    private fun JsonArray.firstContent(role: String): String =
+        map { it.jsonObject }
+            .first { it["role"]?.jsonPrimitive?.content == role }["content"]!!
+            .jsonPrimitive.content
 
     private fun parse(raw: String): JsonObject = NodeJson.parseToJsonElement(raw) as JsonObject
 }

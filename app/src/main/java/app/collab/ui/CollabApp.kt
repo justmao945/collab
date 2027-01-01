@@ -143,6 +143,15 @@ fun CollabApp(viewModel: CollabViewModel) {
                         )
                         AppRoute.Agent -> AgentSettingsScreen(state = state, viewModel = viewModel)
                         AppRoute.AgentModel -> AgentModelPickerScreen(state = state, viewModel = viewModel)
+                        AppRoute.ScheduledAgent -> ScheduledAgentSettingsScreen(
+                            state = state,
+                            viewModel = viewModel,
+                        )
+                        AppRoute.ScheduledAgentModel -> AgentModelPickerScreen(
+                            state = state,
+                            viewModel = viewModel,
+                            target = ModelPickerTarget.ScheduledTask,
+                        )
                         AppRoute.Wallpaper -> WallpaperScreen(state = state, viewModel = viewModel)
                         AppRoute.Memory -> MemoryScreen(state = state, viewModel = viewModel)
                         AppRoute.Node -> NodeSettingsScreen(state = state, viewModel = viewModel)

@@ -6,7 +6,9 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
+import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequest
 import androidx.work.WorkManager
 import app.collab.MainActivity
@@ -22,7 +24,8 @@ import java.util.concurrent.TimeUnit
  * evaluation runs on every cycle.
  */
 object BackgroundWork {
-    const val UNIQUE_PERIODIC_WORK = "collab-bg-completion"
+    const val UNIQUE_PERIODIC_WORK = "collab-bg-completion-v2"
+    private const val LEGACY_UNIQUE_PERIODIC_WORK = "collab-bg-completion"
     const val TASKS_CHANNEL_ID = "tasks"
     const val EXTRA_WORKER_ID = "app.collab.extra.worker_id"
     const val PERIOD_MINUTES = 15L
@@ -30,15 +33,23 @@ object BackgroundWork {
     private const val NOTIFICATION_BASE_ID = 5200
 
     fun ensureScheduled(context: Context) {
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
         val request = PeriodicWorkRequest.Builder(
             BgSyncWorker::class.java,
             PERIOD_MINUTES,
             TimeUnit.MINUTES,
             FLEX_MINUTES,
             TimeUnit.MINUTES,
-        ).setInitialDelay(PERIOD_MINUTES, TimeUnit.MINUTES).build()
+        ).setConstraints(constraints)
+            .setInitialDelay(PERIOD_MINUTES, TimeUnit.MINUTES)
+            .build()
         runCatching {
-            WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
+            val manager = WorkManager.getInstance(context.applicationContext)
+            // Retire the old unconstrained periodic work so only the network-bound v2 remains.
+            manager.cancelUniqueWork(LEGACY_UNIQUE_PERIODIC_WORK)
+            manager.enqueueUniquePeriodicWork(
                 UNIQUE_PERIODIC_WORK,
                 ExistingPeriodicWorkPolicy.KEEP,
                 request,

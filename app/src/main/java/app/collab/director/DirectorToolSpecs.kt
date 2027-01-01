@@ -215,8 +215,8 @@ internal fun directorToolSpecs(): List<ToolSpec> = listOf(
         description = "Manage durable phone-local Director memory (never secrets). Actions: " +
             "write (key, value, optional projectId/kind/importance 1..5/confidence 0..1/tags); " +
             "read (optional projectId); forget (key, optional projectId); search (query, optional " +
-            "projectId, top_k 1..8, max_tokens 100..600, recency_window_days 1..365); consolidate " +
-            "(merge, drop or re-rank saved entries; returns kept/merged/dropped/updated counts). " +
+            "projectId, top_k 1..8, max_tokens 100..600, recency_window_days 1..365); " +
+            "consolidate (run the memory consolidation agent to merge duplicates, normalize keys, re-rank importance and prune stale entries; returns real operation counts). " +
             "Kinds: fact, decision, preference, constraint, procedure, entity.",
         parameters = objectSchema(
             properties = buildJsonObject {
@@ -292,7 +292,7 @@ internal fun directorToolSpecs(): List<ToolSpec> = listOf(
     ),
 )
 
-private fun actionProp(description: String, allowed: List<String>): JsonObject = buildJsonObject {
+internal fun actionProp(description: String, allowed: List<String>): JsonObject = buildJsonObject {
     put("type", "string")
     put("description", "$description Allowed: ${allowed.joinToString(", ")}.")
     put(
@@ -301,7 +301,7 @@ private fun actionProp(description: String, allowed: List<String>): JsonObject =
     )
 }
 
-private fun objectSchema(properties: JsonObject, required: List<String>): JsonObject =
+internal fun objectSchema(properties: JsonObject, required: List<String>): JsonObject =
     buildJsonObject {
         put("type", "object")
         put("properties", properties)
@@ -309,12 +309,12 @@ private fun objectSchema(properties: JsonObject, required: List<String>): JsonOb
         put("additionalProperties", false)
     }
 
-private fun stringProp(description: String): JsonObject = buildJsonObject {
+internal fun stringProp(description: String): JsonObject = buildJsonObject {
     put("type", "string")
     put("description", description)
 }
 
-private fun integerProp(description: String): JsonObject = buildJsonObject {
+internal fun integerProp(description: String): JsonObject = buildJsonObject {
     put("type", "integer")
     put("description", description)
 }
@@ -329,7 +329,7 @@ private fun booleanProp(description: String): JsonObject = buildJsonObject {
     put("description", description)
 }
 
-private fun stringArrayProp(description: String, maxItems: Int): JsonObject = buildJsonObject {
+internal fun stringArrayProp(description: String, maxItems: Int): JsonObject = buildJsonObject {
     put("type", "array")
     put("description", description)
     put("items", buildJsonObject { put("type", "string") })

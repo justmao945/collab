@@ -117,42 +117,15 @@ class ChatStore(
 
     suspend fun listActivePrompts(): List<PendingPromptEntity> = pendingPromptDao.getActive()
 
-    /** Appends a scheduled-run user prompt with a schedule badge reference (kind = schedule). */
-    suspend fun appendScheduledPrompt(
-        promptId: String,
-        text: String,
-        scheduleId: String,
-        scheduleName: String,
-    ) {
-        val now = clock()
-        transactions.run {
-            timelineDao.upsert(
-                TimelineMessageEntity(
-                    id = promptId,
-                    role = ROLE_USER,
-                    content = text,
-                    createdAt = now,
-                    status = STATUS_COMPLETE,
-                    kind = KIND_SCHEDULE,
-                    refId = scheduleId,
-                    title = scheduleName,
-                ),
-            )
-            pendingPromptDao.upsert(
-                PendingPromptEntity(
-                    id = promptId,
-                    text = text,
-                    createdAt = now,
-                    status = PROMPT_PENDING,
-                ),
-            )
-        }
-    }
-
-    suspend fun scheduleIdForPrompt(promptId: String): String? {
-        val row = timelineDao.getById(promptId) ?: return null
-        if (row.kind != KIND_SCHEDULE) return null
-        return row.refId?.takeIf { it.isNotBlank() }
+    /**
+     * Legacy scheduled prompts persisted before the standalone schedule agent are cancelled on
+     * recovery instead of re-run through Director chat. Returns true when [promptId] was such a row.
+     */
+    suspend fun cancelLegacyScheduledPrompt(promptId: String): Boolean {
+        val row = timelineDao.getById(promptId) ?: return false
+        if (row.kind != KIND_SCHEDULE) return false
+        pendingPromptDao.updateStatus(promptId, PROMPT_CANCELLED)
+        return true
     }
 
     /** Re-enqueues a finished/failed prompt without duplicating its visible user bubble. */

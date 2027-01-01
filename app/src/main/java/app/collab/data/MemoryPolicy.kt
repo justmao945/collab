@@ -1,6 +1,6 @@
 package app.collab.data
 
-/** Validation, prompt rendering and consolidation-plan policy for MemoryStore. */
+/** Validation and prompt rendering policy for MemoryStore. */
 internal object MemoryPolicy {
     private const val MAX_INJECTED_VALUE_CHARS = 300
     private const val MEMORY_HEADER = "## Memory"
@@ -140,89 +140,5 @@ internal object MemoryPolicy {
         }
         if (lines.isEmpty()) return "" to emptyList()
         return (listOf(MEMORY_HEADER) + lines).joinToString("\n") to selected
-    }
-
-    /** Applies one LLM consolidation plan atomically; returns null when anything is malformed. */
-    fun applyPlan(data: MemoryData, plan: MemoryConsolidationPlan, now: Long): MemoryData? {
-        val global = data.global.toMutableList()
-        val projects = data.projects.mapValues { it.value.toMutableList() }.toMutableMap()
-        fun allEntries(): Sequence<MemoryEntry> =
-            global.asSequence() + projects.values.asSequence().flatten()
-        val existingKeys = allEntries().map { it.key }.toSet()
-        fun requireKey(raw: String): String? {
-            val key = normalizeKeyOrNull(raw) ?: return null
-            return key.takeIf { it in existingKeys }
-        }
-        val keepKeys = plan.keep.map { requireKey(it) ?: return null }
-        val dropKeys = plan.drop.map { requireKey(it) ?: return null }.toSet()
-        val updatePairs = plan.update.map { update ->
-            val key = requireKey(update.key) ?: return null
-            if (update.importance !in 1..5) return null
-            key to update.importance
-        }
-        val merges = plan.merge.map { merge ->
-            val into = requireKey(merge.into) ?: return null
-            val from = merge.from.map { requireKey(it) ?: return null }
-            if (into in from) return null
-            val value = normalizeText(merge.value)
-            if (value.isEmpty() || value.length > MemoryStore.MAX_VALUE_CHARS ||
-                hasBadControl(merge.value) || hasSecret(value) || hasSecret(merge.into)
-            ) {
-                return null
-            }
-            Triple(into, from.toSet(), value)
-        }
-        // keepKeys are validated but entries not listed are retained unless dropped/merged away.
-        if (keepKeys.isEmpty() && dropKeys.isEmpty() && updatePairs.isEmpty() && merges.isEmpty()) {
-            return data.copy(
-                global = global.toList(),
-                projects = projects.mapValues { it.value.toList() }.filterValues { it.isNotEmpty() },
-            )
-        }
-        fun MutableList<MemoryEntry>.mapEntries(transform: (MemoryEntry) -> MemoryEntry) {
-            for (i in indices) this[i] = transform(this[i])
-        }
-        for ((key, importance) in updatePairs) {
-            global.mapEntries { if (it.key == key) it.copy(importance = importance, updatedAt = now) else it }
-            for (scope in projects.keys.toList()) {
-                projects.getValue(scope).mapEntries { entry ->
-                    if (entry.key == key) entry.copy(importance = importance, updatedAt = now) else entry
-                }
-            }
-        }
-        for ((into, from, value) in merges) {
-            var targetFound = false
-            global.mapEntries { entry ->
-                if (entry.key == into) {
-                    targetFound = true
-                    entry.copy(value = value, updatedAt = now)
-                } else {
-                    entry
-                }
-            }
-            for (scope in projects.keys.toList()) {
-                projects.getValue(scope).mapEntries { entry ->
-                    if (entry.key == into) {
-                        targetFound = true
-                        entry.copy(value = value, updatedAt = now)
-                    } else {
-                        entry
-                    }
-                }
-            }
-            if (!targetFound) return null
-            global.removeAll { it.key in from }
-            for (scope in projects.keys.toList()) {
-                projects.getValue(scope).removeAll { it.key in from }
-            }
-        }
-        if (dropKeys.isNotEmpty()) {
-            global.removeAll { it.key in dropKeys }
-            for (scope in projects.keys.toList()) {
-                projects.getValue(scope).removeAll { it.key in dropKeys }
-            }
-        }
-        val projectsSorted = projects.mapValues { it.value.toList() }.filterValues { it.isNotEmpty() }
-        return data.copy(global = global.toList(), projects = projectsSorted)
     }
 }

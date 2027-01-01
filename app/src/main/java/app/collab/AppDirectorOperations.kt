@@ -29,24 +29,11 @@ suspend fun AppContainer.deleteMemoryEntry(projectId: String?, key: String): Res
         stores.memory.forget(key, projectId)
     }
 
-suspend fun AppContainer.runScheduledPrompt(scheduleId: String): Result<Boolean> = runSuspending {
-    val engine = director ?: throw ClientError("not_ready", "Director is not ready.")
-    engine.runScheduledPrompt(scheduleId)
-}
-
 suspend fun AppContainer.dueSchedules(now: Long = clock()): List<ScheduleEntry> =
     stores?.schedules?.due(now).orEmpty()
 
-suspend fun AppContainer.runDueSchedules(now: Long = clock()): Int {
-    scheduledTaskRunner?.let { return it.runDueSchedules(now) }
-    val engine = director ?: return 0
-    if (engine.state.value.active) return 0
-    var started = 0
-    for (entry in dueSchedules(now)) {
-        if (engine.runScheduledPrompt(entry.id)) started++
-    }
-    return started
-}
+suspend fun AppContainer.runDueSchedules(now: Long = clock()): Int =
+    scheduledTaskRunner?.runDueSchedules(now) ?: 0
 
 suspend fun AppContainer.fetchProviderUsage(providerId: String): Result<ProviderUsage> =
     runSuspending {

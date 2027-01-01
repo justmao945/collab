@@ -57,6 +57,7 @@ class DirectorTools(
     private val nodeSelectionConfirmation: NodeSelectionConfirmation = DismissNodeSelectionConfirmation,
     val memory: MemoryStore,
     val schedules: ScheduleStore = ScheduleStore(settings, clock),
+    memoryMaintenance: MemoryMaintenance? = null,
 ) {
     private val todoMutex = kotlinx.coroutines.sync.Mutex()
     internal val nodes = DirectorNodeResolver(cache, workers, gateway, router)
@@ -82,8 +83,8 @@ class DirectorTools(
         dedupe = dedupe,
         json = json,
     )
-    private val memoryMaintenance = MemoryMaintenance(settings, memory, directorGateway, clock)
-    private val memoryTools = DirectorMemoryTools(memory, schedules, memoryMaintenance)
+    private val maintenance = memoryMaintenance ?: MemoryMaintenance(settings, memory, directorGateway, clock)
+    private val memoryTools = DirectorMemoryTools(memory, schedules, maintenance)
     private val searchTools = DirectorSearchTools(nodes, gateway, workers, json)
 
     /** Current project scope used for bounded memory injection; updated by project-scoped tools. */
@@ -136,7 +137,11 @@ class DirectorTools(
 
     suspend fun projectAvailable(projectId: String?): Boolean = nodeTools.projectAvailable(projectId)
 
-    suspend fun execute(toolCall: ModelToolCall, assistantLocalId: String): String {
+    suspend fun execute(
+        toolCall: ModelToolCall,
+        assistantLocalId: String,
+        trackProjectScope: Boolean = true,
+    ): String {
         if (toolCall.name !in toolNames) {
             return error("unknown_tool", "Tool '${toolCall.name.take(80)}' is not allowed.")
         }
@@ -144,7 +149,7 @@ class DirectorTools(
             "invalid_arguments",
             "Tool arguments must be a JSON object.",
         )
-        recordProjectScope(args)
+        if (trackProjectScope) recordProjectScope(args)
         val raw = try {
             when (toolCall.name) {
                 "todo" -> todoTool(args, toolCall, assistantLocalId)

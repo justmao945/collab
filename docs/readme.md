@@ -150,11 +150,12 @@ Gradle wrapper `gradlew` 在仓库根目录（不是 `app/`）。本机的 JDK/A
 
 - **模型服务登录**：「设置 → 大模型」。内置两个 Director 服务商：Kimi Code（`kimi-code`）与 OpenCode Go（`opencode-go`）。API 密钥仅加密保存在手机本地，页面显示「已登录/未登录」，可测试连接；App 不会向 Node 发送密钥，也拿不到 Node 的密钥。
 - **Director 设置**：「设置 → 智能体 → 聊天」。可配置当前模型（目录中含 Kimi K3.1 Pro、Kimi K3.2 Flash、DeepSeek V4.1 Flash；默认 Kimi Code / Kimi K3.1 Pro）、思考强度（`low`/`high`/`max`）和上下文阈值（10–95，默认 50；达到阈值百分比时压缩较早上下文）。内置系统提示词只读。子智能体执行器（内置或 omp）在「设置 → 智能体 → 子智能体」中选择：点开某个执行器卡片进入其 `small`/`good`/`slow` 列表，点「使用此智能体」即为全部三档统一采用该执行器；各档的模型/强度以节点 `config.json` 为准，App 侧只读。
-- **记忆**：「设置 → 记忆」。记忆为手机本地数据，存放于 SQLCipher 加密的 Room 数据库，使用 FTS 索引搜索，分为全局与按项目两种作用域；界面可查看与删除条目。一次成功的 Director 上下文压缩后会在后台自动抽取记忆；另有内置每日定时任务「整理记忆」（id `builtin-memory-consolidate`，本地时间 03:30，默认开启，不可删除）。
-- **定时任务**：「任务」页的「定时」分段。列表为只读展示，定时任务通过聊天里的 `schedule` 工具创建或更新（间隔 ≥15 分钟或每日 HH:MM）；内置的「整理记忆」会带内置标记。
+- **定时任务智能体**：「设置 → 智能体」页共有三张卡片：聊天（Director）、子智能体、定时任务智能体。定时任务智能体页面可配置模型与思考强度（默认 OpenCode Go / DeepSeek V4.1 Flash，强度 `low`；所选服务商未保存密钥时回退到另一已配置服务商的 flash 模型，强度 `low`），并只读查看通用定时任务与记忆整理两套系统提示词及实际工具定义。通用定时任务在独立的有界只读工具循环中运行（项目只读、子智能体列表、记忆只读、Web 搜索/抓取），不会进入 Director 的聊天时间线、上下文存储或触发队列。记忆抽取在上下文压缩后也使用同一 `MaintenanceModelResolver` 路由（不再使用 Director 主模型）。
+- **记忆**：「设置 → 记忆」。记忆为手机本地数据，存放于 SQLCipher 加密的 Room 数据库，使用 FTS 索引搜索，分为全局与按项目两种作用域；界面可查看与删除条目。一次成功的 Director 上下文压缩后会在后台自动抽取记忆（使用定时任务智能体模型路由；记忆整理——包括内置定时整理与手动 `memory consolidate`——与压缩后的记忆抽取共用同一把 `MemoryConsolidationAgent.gate` 互斥锁串行执行，通用只读定时任务不占用该锁）；记忆整理由独立智能体完成：通过单个按作用域限定的 `memory` 工具（`list`/`search`/`merge`/`write`/`forget`）逐次原子写入数据库，不做整表替换，报告计数来自实际执行的工具结果。聊天里的 `memory` 工具 `action="consolidate"` 委托给同一整理智能体；另有内置每日定时任务「整理记忆」（id `builtin-memory-consolidate`，本地时间 03:30，默认开启，卡片说明固定为中文、不可编辑提示词、不可删除，仅可切换启用或修改时间）。
+- **定时任务**：「任务」页的「定时」分段。通用定时任务通过聊天里的 `schedule` 工具（`add`/`list`/`get`/`update`/`cancel`）创建、更新或取消（间隔 ≥15 分钟或每日 HH:MM）；到期任务由独立定时任务智能体串行执行至完成，并记录 `lastStatus` 与 `lastReport`（启动时把上次中断的 `running` 行标记为 `error` 状态并附中断报告，不存在单独的 `interrupted` 状态）。后台使用带 `NetworkType.CONNECTED` 约束的 `collab-bg-completion-v2` 周期任务（8 分钟超时，并取消旧的 `collab-bg-completion`）。内置的「整理记忆」会带内置标记，仅允许修改启用状态与时间，不能取消。
 - **Release 签名**：签名配置在仓库外的 `~/.local/share/collab/signing.properties`（也可用环境变量 `COLLAB_SIGNING_PROPERTIES` 指定其他路径），包含 `storeFile`、`storePassword`、`keyAlias`、`keyPassword` 四个键；`storeFile` 为相对路径时相对于该 properties 文件所在目录解析。不要提交或打印真实密码。
 - **安装 Release APK**：先 `./gradlew :app:assembleRelease`，再执行 `adb install -r app/build/outputs/apk/release/app-release.apk`。
-- **数据库与升级**：Room 版本 9，数据库 `collab.db` 使用 SQLCipher 加密。每次表结构版本升级都提供显式 SQL `Migration`（如 `MIGRATION_8_9`），不使用破坏性回退；缺少迁移路径时 Room 会拒绝打开数据库，而不是清空或重建本地数据。
+- **数据库与升级**：Room 版本 9（`MIGRATION_8_9` 为 `timeline_messages` 添加 `replyMetrics`），数据库 `collab.db` 使用 SQLCipher 加密。每次表结构版本升级都提供显式 SQL `Migration`（如 `MIGRATION_8_9`），不使用破坏性回退；缺少迁移路径时 Room 会拒绝打开数据库，而不是清空或重建本地数据。
 
 ## 安全说明
 

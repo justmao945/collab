@@ -257,6 +257,11 @@ class CollabViewModel(
                 }
             }
         }
+        launchCollector {
+            stores.settings.observeScheduledAgentModel().collect { config ->
+                _uiState.update { it.copy(scheduledAgentModel = config) }
+            }
+        }
     }
 
     fun onDraftChange(value: String) = updateDraftValue(value)

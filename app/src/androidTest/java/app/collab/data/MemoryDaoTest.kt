@@ -61,7 +61,7 @@ class MemoryDaoTest {
     @Test
     fun roomV8CreatesMemoryAndExternalContentFtsTables() {
         val version = db.openHelper.readableDatabase.version
-        assertEquals(8, version)
+        assertEquals(9, version)
         val memorySql = sqliteMaster("table", "memory").joinToString("\n")
         val ftsSql = sqliteMaster("table", "memory_fts").joinToString("\n")
         assertTrue(memorySql, memorySql.contains("`searchTokens` TEXT NOT NULL"))
@@ -100,7 +100,7 @@ class MemoryDaoTest {
         assertTrue(store.search("prefab").entries.isEmpty())
 
         store.write("temp", "temporary searchable value", null)
-        assertTrue(store.applyConsolidation(MemoryConsolidationPlan(drop = listOf("temp")), 60_000L))
+        assertEquals(listOf("temp"), store.forgetInScope(null, listOf("temp")))
         assertTrue(store.search("searchable").entries.isEmpty())
         assertNotNull(store.search("invoice").entries.firstOrNull())
     }

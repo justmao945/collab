@@ -3,10 +3,7 @@ import app.collab.FakeMemoryDao
 
 import app.collab.FakeSettingsDao
 import app.collab.data.MemoryCandidate
-import app.collab.data.MemoryConsolidationPlan
-import app.collab.data.MemoryImportanceUpdate
 import app.collab.data.MemoryKinds
-import app.collab.data.MemoryMerge
 import app.collab.data.MemoryPutStatus
 import app.collab.data.MemoryStore
 import app.collab.data.SettingsStore
@@ -141,37 +138,43 @@ class MemoryGateTest {
     }
 
     @Test
-    fun consolidationPlanIsAtomicAndMalformedPlansChangeNothing() = runBlocking {
-        var now = 100_000L
+    fun scopedMergeAndForgetAreAtomicAndCrossScopeSafe() = runBlocking {
+        val now = 100_000L
         val store = MemoryStore(FakeMemoryDao(), settings(FakeSettingsDao()), { now })
         store.write("keep", "keep this", null)
         store.write("old", "old value", null)
         store.write("target", "target value", null)
         store.write("gone", "gone value", null)
+        store.write("old", "project old", "proj-a")
+        store.write("target", "project target", "proj-a")
         val before = store.snapshot()
 
-        val malformed = listOf(
-            MemoryConsolidationPlan(drop = listOf("missing")),
-            MemoryConsolidationPlan(merge = listOf(MemoryMerge(into = "missing", from = listOf("old"), value = "x"))),
-            MemoryConsolidationPlan(merge = listOf(MemoryMerge(into = "target", from = listOf("old"), value = "token=secret"))),
-            MemoryConsolidationPlan(update = listOf(MemoryImportanceUpdate("target", 9))),
-        )
-        for (plan in malformed) {
-            assertFalse(store.applyConsolidation(plan, now))
-            assertEquals(before, store.snapshot())
-        }
+        assertFalse(store.mergeInScope(null, emptyList(), "target", "x").success)
+        val missing = store.mergeInScope(null, listOf("old", "missing"), "target", "x")
+        assertFalse(missing.success)
+        val secret = store.mergeInScope(null, listOf("old"), "target", "token=secret")
+        assertFalse(secret.success)
+        val badImportance = store.mergeInScope(null, listOf("old"), "target", "merged", importance = 9)
+        assertFalse(badImportance.success)
+        assertEquals("malformed merges change nothing", before, store.snapshot())
 
-        val plan = MemoryConsolidationPlan(
-            keep = listOf("keep"),
-            merge = listOf(MemoryMerge(into = "target", from = listOf("old"), value = "merged value")),
-            drop = listOf("gone"),
-            update = listOf(MemoryImportanceUpdate("keep", 5)),
-        )
-        assertTrue(store.applyConsolidation(plan, now))
+        val merged = store.mergeInScope(null, listOf("old"), "target", "merged value")
+        assertTrue(merged.success)
+        assertEquals(listOf("old"), merged.removedKeys)
+        val deleted = store.forgetInScope(null, listOf("gone", "missing"))
+        assertEquals(listOf("gone"), deleted)
         val after = store.snapshot()
-        assertEquals(2, after.global.size)
         assertEquals("merged value", after.global.first { it.key == "target" }.value)
-        assertEquals(5, after.global.first { it.key == "keep" }.importance)
         assertFalse(after.global.any { it.key == "old" || it.key == "gone" })
+        assertEquals("project old", after.projects.getValue("proj-a").first { it.key == "old" }.value)
+        assertEquals("project target", after.projects.getValue("proj-a").first { it.key == "target" }.value)
+
+        val projectMerge = store.mergeInScope("proj-a", listOf("old", "target"), "target", "project merged")
+        assertTrue(projectMerge.success)
+        assertEquals(listOf("old"), projectMerge.removedKeys)
+        val finalState = store.snapshot()
+        assertEquals("project merged", finalState.projects.getValue("proj-a").first { it.key == "target" }.value)
+        assertFalse(finalState.projects.getValue("proj-a").any { it.key == "old" })
+        assertEquals("merged value", finalState.global.first { it.key == "target" }.value)
     }
 }

@@ -138,6 +138,7 @@ class SettingsRegressionUiTest {
         composeRule.onNodeWithTag("settings_agent").performClick()
         waitForTag("settings_agents_screen")
         composeRule.onNodeWithTag("agent_row_director").assertIsDisplayed()
+        composeRule.onNodeWithTag("agent_row_scheduled").assertIsDisplayed()
         composeRule.onNodeWithTag("agent_row_children").performClick()
         waitForTag("settings_child_agents_screen")
         waitForTag("child_agent_group_builtin")

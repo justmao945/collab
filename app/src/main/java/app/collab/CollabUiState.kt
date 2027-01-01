@@ -8,6 +8,7 @@ import app.collab.director.DirectorPhase
 import app.collab.director.PendingNodeSelectionRequest
 import app.collab.director.PendingTaskCancelRequest
 import app.collab.schedule.ScheduleEntry
+import app.collab.schedule.ScheduledAgentModelConfig
 import app.collab.model.ACTIVE_WORKER_STATUSES
 import app.collab.model.AgentSettings
 import app.collab.model.ChildAgentExecutorId
@@ -51,6 +52,8 @@ sealed interface AppRoute {
     data class ProviderDetail(val providerId: String) : AppRoute
     data object Agent : AppRoute
     data object AgentModel : AppRoute
+    data object ScheduledAgent : AppRoute
+    data object ScheduledAgentModel : AppRoute
     data object Wallpaper : AppRoute
     data object Memory : AppRoute
     data object Node : AppRoute
@@ -76,6 +79,8 @@ object RouteCodec {
         is AppRoute.ProviderDetail -> "settings:provider:${route.providerId}"
         AppRoute.Agent -> "settings:agent"
         AppRoute.AgentModel -> "settings:agent-model"
+        AppRoute.ScheduledAgent -> "settings:agents:scheduled"
+        AppRoute.ScheduledAgentModel -> "settings:agents:scheduled-model"
         AppRoute.Wallpaper -> "settings:wallpaper"
         AppRoute.Memory -> "settings:memory"
         AppRoute.Node -> "settings:node"
@@ -117,6 +122,8 @@ object RouteCodec {
             )
             raw == "settings:agent" -> AppRoute.Agent
             raw == "settings:agent-model" -> AppRoute.AgentModel
+            raw == "settings:agents:scheduled" -> AppRoute.ScheduledAgent
+            raw == "settings:agents:scheduled-model" -> AppRoute.ScheduledAgentModel
             raw == "settings:wallpaper" -> AppRoute.Wallpaper
             raw == "settings:memory" -> AppRoute.Memory
             raw == "settings:node" -> AppRoute.Node
@@ -150,6 +157,8 @@ object RouteCodec {
         is AppRoute.ProviderDetail -> AppRoute.LargeModels
         AppRoute.Agent -> AppRoute.Agents
         AppRoute.AgentModel -> AppRoute.Agent
+        AppRoute.ScheduledAgent -> AppRoute.Agents
+        AppRoute.ScheduledAgentModel -> AppRoute.ScheduledAgent
         AppRoute.Wallpaper -> AppRoute.Settings
         AppRoute.Memory -> AppRoute.Settings
         AppRoute.Node -> AppRoute.Settings
@@ -388,6 +397,7 @@ data class CollabUiState(
     val customWallpaperAvailable: Boolean = false,
     val wallpaperImporting: Boolean = false,
     val agentSettings: AgentSettings = AgentSettings(),
+    val scheduledAgentModel: ScheduledAgentModelConfig = ScheduledAgentModelConfig(),
     val providerKeyPresent: Map<String, Boolean> = emptyMap(),
     val providerKeyLoaded: Map<String, String> = emptyMap(),
     val providerKeysLoadedReady: Boolean = false,

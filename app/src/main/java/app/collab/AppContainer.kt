@@ -17,6 +17,7 @@ import app.collab.db.CollabDatabaseFactory
 import app.collab.db.RoomTransactionRunner
 import app.collab.director.DirectorEngine
 import app.collab.director.DirectorTools
+import app.collab.director.MemoryMaintenance
 import app.collab.director.NodeSelectionConfirmationCoordinator
 import app.collab.director.TaskCancelConfirmationCoordinator
 import app.collab.model.AgentSettings
@@ -32,8 +33,10 @@ import app.collab.provider.ModelCatalog
 import app.collab.provider.ProviderCatalog
 import app.collab.provider.ProviderQuotaStore
 import app.collab.provider.ProviderUsage
-import app.collab.schedule.DirectorScheduledTaskRunner
+import app.collab.schedule.MemoryConsolidationAgent
+import app.collab.schedule.ScheduledTaskAgent
 import app.collab.schedule.ScheduledTaskRunner
+import app.collab.schedule.ScheduledTaskRunnerImpl
 import app.collab.session.BackgroundWork
 import app.collab.session.DirectorForegroundService
 import app.collab.session.NetworkChangeMonitor
@@ -175,6 +178,7 @@ class AppContainer(private val app: Application) {
             val memoryStore = MemoryStore(db.memoryDao(), settingsStore, clock)
             val scheduleStore = ScheduleStore(settingsStore, clock)
             scheduleStore.ensureBuiltin()
+            scheduleStore.recoverInterruptedRuns()
             val chatStore = ChatStore(
                 timelineDao = db.timelineDao(),
                 pendingPromptDao = db.pendingPromptDao(),
@@ -189,6 +193,10 @@ class AppContainer(private val app: Application) {
             // Legacy persisted remote Worker/Model/Sync rows belong to the removed event contract.
             cacheStore.clearLegacyRemoteCaches()
             val workerStore = WorkerSummaryStore()
+            val consolidationAgent =
+                MemoryConsolidationAgent(settingsStore, memoryStore, directorGateway, clock)
+            val memoryMaintenance =
+                MemoryMaintenance(settingsStore, memoryStore, directorGateway, clock, consolidationAgent)
             val tools = DirectorTools(
                 todos = todoStore,
                 settings = settingsStore,
@@ -203,6 +211,7 @@ class AppContainer(private val app: Application) {
                 nodeSelectionConfirmation = nodeSelectionConfirmation,
                 memory = memoryStore,
                 schedules = scheduleStore,
+                memoryMaintenance = memoryMaintenance,
             )
             val scope = CoroutineScope(SupervisorJob(appJob) + Dispatchers.Default)
             sessionJob = scope.coroutineContext[Job]
@@ -215,9 +224,16 @@ class AppContainer(private val app: Application) {
                 tools = tools,
                 gateway = directorGateway,
                 clock = clock,
-                schedules = scheduleStore,
+                memoryMaintenance = memoryMaintenance,
             )
-            val scheduleRunner = DirectorScheduledTaskRunner(scheduleStore, directorEngine)
+            val scheduledTaskAgent = ScheduledTaskAgent(
+                settings = settingsStore,
+                gateway = directorGateway,
+                directorTools = tools,
+                consolidationAgent = consolidationAgent,
+                clock = clock,
+            )
+            val scheduleRunner = ScheduledTaskRunnerImpl(scheduleStore, scheduledTaskAgent, clock)
             val completionNotifier = BackgroundWork.notifier(app, settingsStore)
             val syncController = MultiNodeSyncController(
                 scope = scope,

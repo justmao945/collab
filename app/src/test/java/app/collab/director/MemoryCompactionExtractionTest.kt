@@ -197,7 +197,9 @@ private class TestCompactionMemoryGateway : app.collab.net.DirectorGateway {
             ?.get("content") as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
         val user = ((messages.getOrNull(1) as? kotlinx.serialization.json.JsonObject)
             ?.get("content") as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
-        if (system.contains(MEMORY_EXTRACTION_MARKER) || system.contains(MEMORY_CONSOLIDATION_MARKER)) {
+        if (system.contains(MEMORY_EXTRACTION_MARKER) ||
+            system.contains(app.collab.schedule.MEMORY_CONSOLIDATION_SYSTEM_PROMPT)
+        ) {
             maintenanceCalls += system to user
             return ModelCompletion(
                 content = replyFor(system),

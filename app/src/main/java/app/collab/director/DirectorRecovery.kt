@@ -43,9 +43,11 @@ internal suspend fun recoverDirectorContext(
         chat.resetRunningPromptsToPending()
         val prompts = chat.listActivePrompts()
         for (prompt in prompts) {
-            if (prompt.status != ChatStore.PROMPT_CANCELLED) {
-                enqueue(DirectorTrigger.Prompt(prompt.id, generation))
-            }
+            if (prompt.status == ChatStore.PROMPT_CANCELLED) continue
+            // Legacy scheduled prompts from before the standalone schedule agent are cancelled,
+            // never re-run through Director chat.
+            if (chat.cancelLegacyScheduledPrompt(prompt.id)) continue
+            enqueue(DirectorTrigger.Prompt(prompt.id, generation))
         }
         for (trigger in chat.listUnconsumedTriggers()) {
             enqueue(DirectorTrigger.WorkerDone(trigger.key, trigger.workerId, generation))

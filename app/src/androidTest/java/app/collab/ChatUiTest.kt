@@ -140,6 +140,7 @@ class ChatUiTest {
         waitForTag("settings_agents_screen")
         composeRule.onNodeWithTag("agent_row_director").assertIsDisplayed()
         composeRule.onNodeWithTag("agent_row_children").assertIsDisplayed()
+        composeRule.onNodeWithTag("agent_row_scheduled").assertIsDisplayed()
         composeRule.onNodeWithTag("agent_row_director").performClick()
         waitForTag("settings_agent_screen")
         composeRule.onNodeWithTag("agent_model_route").assertIsDisplayed()

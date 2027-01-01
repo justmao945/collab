@@ -2,7 +2,6 @@ package app.collab.data
 
 import app.collab.db.MemoryEntity
 import app.collab.net.NodeJson
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 
@@ -51,26 +50,13 @@ data class MemoryCandidate(
     val tags: List<String> = emptyList(),
 )
 
-@Serializable
-data class MemoryMerge(
-    val into: String = "",
-    val from: List<String> = emptyList(),
-    val value: String = "",
-)
-
-@Serializable
-data class MemoryImportanceUpdate(
-    val key: String = "",
-    val importance: Int = 0,
-)
-
-/** Strict JSON shape returned by the daily background consolidation LLM call. */
-@Serializable
-data class MemoryConsolidationPlan(
-    val keep: List<String> = emptyList(),
-    val merge: List<MemoryMerge> = emptyList(),
-    val drop: List<String> = emptyList(),
-    val update: List<MemoryImportanceUpdate> = emptyList(),
+/** Result of one atomic scoped merge; [removedKeys] are source keys deleted in the same scope. */
+data class MemoryMergeResult(
+    val success: Boolean,
+    val error: String? = null,
+    val mergedKey: String = "",
+    val removedKeys: List<String> = emptyList(),
+    val sources: Int = 0,
 )
 
 enum class MemoryPutStatus { ACCEPTED, REJECTED }

@@ -114,14 +114,15 @@ internal class DirectorMemoryTools(
     }
 
     private suspend fun memoryConsolidate(): String {
-        val outcome = maintenance.consolidate()
-        outcome.error?.let { return toolErrorJson("consolidation_failed", it) }
-        val counts = outcome.counts
+        val result = maintenance.consolidate()
         return buildJsonObject {
-            put("kept", counts.kept)
-            put("merged", counts.merged)
-            put("dropped", counts.dropped)
-            put("updated", counts.updated)
+            put("ok", result.success)
+            put("merges", result.merges)
+            put("removedKeys", result.removedKeys)
+            put("written", result.written)
+            put("forgotten", result.forgotten)
+            put("toolCalls", result.toolCalls)
+            put("report", result.report)
         }.toString()
     }
 

@@ -100,8 +100,15 @@ class ScheduleBuiltinUiTest {
             .assertIsDisplayed()
         composeRule.onNodeWithTag("schedule_idle_$builtinId").assertIsDisplayed()
         composeRule.onNodeWithText("等待首次运行").assertIsDisplayed()
-        composeRule.onNodeWithTag("schedule_prompt_$builtinId").assertIsDisplayed()
-        composeRule.onNodeWithTag("schedule_prompt_toggle_$builtinId").assertIsDisplayed()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        composeRule.onNodeWithTag("schedule_prompt_$builtinId")
+            .assertIsDisplayed()
+            .assertTextEquals(context.getString(R.string.schedule_builtin_consolidate_desc))
+        assertTrue(
+            "builtin schedule shows a short description instead of the internal instruction prompt",
+            composeRule.onAllNodesWithTag("schedule_prompt_toggle_$builtinId")
+                .fetchSemanticsNodes().isEmpty(),
+        )
         assertTrue(
             "schedule cards are view-only",
             listOf(

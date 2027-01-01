@@ -110,7 +110,7 @@ internal fun ScheduleTaskCard(
     val onSurface = MaterialTheme.colorScheme.onSurface
     var promptExpanded by rememberSaveable(schedule.id) { mutableStateOf(false) }
     var reportExpanded by rememberSaveable(schedule.id) { mutableStateOf(false) }
-    val prompt = schedule.prompt
+    val prompt = if (schedule.builtin) stringResource(R.string.schedule_builtin_consolidate_desc) else schedule.prompt
     val reportText = schedule.lastReport?.trim().orEmpty()
     GlassCard(
         spec = spec,

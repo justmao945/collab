@@ -21,6 +21,7 @@ import app.collab.R
 import app.collab.UiLogic
 import app.collab.model.ChildAgentExecutorLabels
 import app.collab.model.shortNodeId
+import app.collab.provider.ModelCatalog
 import app.collab.provider.ProviderCatalog
 
 /** Agents hub: local Chat settings plus the read-only cross-node child agent catalog. */
@@ -35,6 +36,9 @@ fun AgentsSettingsScreen(
     val model = settings.model
     val provider = ProviderCatalog.require(model.providerId)
     val directorReady = state.providerKeyPresent[provider.id] == true
+    val scheduled = state.scheduledAgentModel
+    val scheduledModel = ModelCatalog.resolve(scheduled.providerId, scheduled.modelId)
+    val scheduledProvider = ProviderCatalog.resolve(scheduledModel.providerId)
     val childLine = when {
         pairedNodes.isEmpty() -> stringResource(R.string.agent_child_none)
         agents.isEmpty() -> stringResource(R.string.child_agents_empty)
@@ -99,6 +103,22 @@ fun AgentsSettingsScreen(
                     notReadyLabel = stringResource(R.string.node_not_paired),
                     onClick = { viewModel.navigate(AppRoute.ChildAgents) },
                     testTag = "agent_row_children",
+                )
+                AgentListCard(
+                    title = stringResource(R.string.scheduled_agent_title),
+                    hint = stringResource(R.string.scheduled_agent_hint),
+                    iconRes = R.drawable.ic_agent,
+                    iconColor = MaterialTheme.colorScheme.tertiary,
+                    modelLine = scheduledModel.name,
+                    meta = listOf(
+                        scheduledProvider.name,
+                        "${stringResource(R.string.agent_effort_label)} ${effortLabel(scheduled.effort)}",
+                    ).joinToString(" · "),
+                    ready = state.providerKeyPresent[scheduledModel.providerId] == true,
+                    readyLabel = stringResource(R.string.scheduled_agent_ready),
+                    notReadyLabel = stringResource(R.string.scheduled_agent_no_key),
+                    onClick = { viewModel.navigate(AppRoute.ScheduledAgent) },
+                    testTag = "agent_row_scheduled",
                 )
             }
         }

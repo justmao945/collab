@@ -309,6 +309,13 @@
     <string name="agent_child_hint">统一选择一个智能体</string>
     <string name="agent_child_none">暂无子智能体 · 请配对节点</string>
     <string name="child_agents_synced_from">同步自 %1$s</string>
+    <string name="scheduled_agent_title">定时任务</string>
+    <string name="scheduled_agent_hint">独立后台智能体，执行定时任务与记忆整理</string>
+    <string name="scheduled_agent_page_hint">独立运行后台定时任务与每日记忆整理。默认使用 DeepSeek V4.1 Flash，可在下方调整模型与思考强度。提示词与工具为内置只读。若所选模型服务未配置密钥，将回退使用其他已配置密钥的服务。</string>
+    <string name="scheduled_agent_ready">可用</string>
+    <string name="scheduled_agent_no_key">未配置密钥</string>
+    <string name="scheduled_agent_general_section">通用定时任务提示词与工具</string>
+    <string name="scheduled_agent_memory_section">记忆整理提示词与工具</string>
 
     <string name="wallpaper_title">壁纸</string>
     <string name="wallpaper_hint">选择预设或手机图片作为聊天背景</string>
@@ -354,6 +361,7 @@
     <string name="schedule_section_title">定时任务</string>
     <string name="schedule_badge">定时 · %1$s</string>
     <string name="schedule_builtin_consolidate_name">整理记忆</string>
+    <string name="schedule_builtin_consolidate_desc">自动合并重复与相似记忆、统一命名与表述，并清理过期内容。</string>
     <string name="schedule_builtin_badge">内置</string>
     <string name="schedule_paused">已暂停</string>
     <string name="schedule_prompt_expand">展开</string>

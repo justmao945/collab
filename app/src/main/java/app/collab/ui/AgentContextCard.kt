@@ -57,10 +57,13 @@ internal fun AgentContextCard(
     prompt: String,
     tools: List<AgentContextTool>,
     tagPrefix: String,
+    sectionTitleRes: Int = R.string.settings_agent_context_section,
+    promptLabelRes: Int = R.string.agent_prompt_label,
+    toolsLabelRes: Int = R.string.agent_tools_toggle,
 ) {
     var promptExpanded by rememberSaveable(tagPrefix) { mutableStateOf(false) }
     var toolsExpanded by rememberSaveable(tagPrefix) { mutableStateOf(false) }
-    SectionTitle(stringResource(R.string.settings_agent_context_section))
+    SectionTitle(stringResource(sectionTitleRes))
     QuietCard {
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
             Row(
@@ -78,7 +81,7 @@ internal fun AgentContextCard(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = stringResource(R.string.agent_prompt_label),
+                        text = stringResource(promptLabelRes),
                         style = MaterialTheme.typography.titleSmall,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -129,7 +132,7 @@ internal fun AgentContextCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = stringResource(R.string.agent_tools_toggle),
+                    text = stringResource(toolsLabelRes),
                     style = MaterialTheme.typography.titleSmall,
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.SemiBold,

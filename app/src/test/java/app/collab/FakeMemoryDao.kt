@@ -11,6 +11,8 @@ class FakeMemoryDao : MemoryDao {
     private val rows = LinkedHashMap<Long, MemoryEntity>()
     private val flow = MutableStateFlow<List<MemoryEntity>>(emptyList())
     private var nextId = 1L
+    var clearAllCalls: Int = 0
+        private set
 
     private fun publish() {
         flow.value = rows.values.sortedWith(compareBy({ it.scope }, { it.updatedAt }, { it.key }))
@@ -94,13 +96,19 @@ class FakeMemoryDao : MemoryDao {
         publish()
     }
 
+    override suspend fun pageInScope(scope: String, limit: Int, offset: Int): List<MemoryEntity> =
+        rows.values.filter { it.scope == scope }
+            .sortedWith(
+                compareByDescending<MemoryEntity> { it.importance }
+                    .thenByDescending { it.updatedAt }
+                    .thenBy { it.key },
+            )
+            .drop(offset)
+            .take(limit)
+
     override suspend fun clearAll() {
+        clearAllCalls++
         rows.clear()
         publish()
-    }
-
-    override suspend fun replaceAllForConsolidation(entities: List<MemoryEntity>) {
-        clearAll()
-        for (entity in entities) upsert(entity)
     }
 }

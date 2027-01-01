@@ -12,8 +12,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.builtins.ListSerializer
 
 /**
- * Persisted scheduled prompts stored only as settings-KV JSON. Evaluation is a pure local-time
- * check; a periodic worker asks [due] and calls [app.collab.director.DirectorEngine.runScheduledPrompt].
+ * Persisted scheduled tasks stored only as settings-KV JSON. Evaluation is a pure local-time
+ * check; a periodic worker asks [due] and runs them to completion via the standalone schedule
+ * runner, which records real status/report through [markStarted]/[markFinished].
  */
 class ScheduleStore(
     private val settings: SettingsStore,
@@ -112,13 +113,51 @@ class ScheduleStore(
         val started = existing.copy(
             lastRunAt = now,
             lastStatus = ScheduleEntry.STATUS_RUNNING,
-            lastReport = null,
         )
         val next = started.copy(
             nextRunAt = ScheduleEvaluator.nextRun(started, now),
         )
         persistLocked(current.map { if (it.id == id) next else it })
         next
+    }
+
+    /** Records the terminal status/report of a background run and schedules the next occurrence. */
+    suspend fun markFinished(
+        id: String,
+        status: String,
+        report: String? = null,
+        now: Long = clock(),
+    ): ScheduleEntry? = mutex.withLock {
+        val current = ensureBuiltinLocked(currentLocked())
+        val existing = current.firstOrNull { it.id == id } ?: return@withLock null
+        val updated = existing.copy(
+            lastStatus = status,
+            lastReport = report?.trim()?.takeIf { it.isNotEmpty() }
+                ?.take(ScheduleEntry.MAX_REPORT_CHARS),
+            lastRunAt = now,
+        )
+        val next = updated.copy(
+            nextRunAt = if (updated.enabled) ScheduleEvaluator.nextRun(updated, now) else null,
+        )
+        persistLocked(current.map { if (it.id == id) next else it })
+        next
+    }
+
+    /** Converts any run left in [ScheduleEntry.STATUS_RUNNING] by a killed process into an error. */
+    suspend fun recoverInterruptedRuns(now: Long = clock()): Int = mutex.withLock {
+        val current = ensureBuiltinLocked(currentLocked())
+        var recovered = 0
+        val updated = current.map { entry ->
+            if (entry.lastStatus != ScheduleEntry.STATUS_RUNNING) return@map entry
+            recovered++
+            val failed = entry.copy(
+                lastStatus = ScheduleEntry.STATUS_ERROR,
+                lastReport = INTERRUPTED_RUN_REPORT,
+            )
+            failed.copy(nextRunAt = if (failed.enabled) ScheduleEvaluator.nextRun(failed, now) else null)
+        }
+        if (recovered > 0) persistLocked(updated)
+        recovered
     }
 
     suspend fun markStatus(id: String, status: String, report: String? = null): ScheduleEntry? =
@@ -259,11 +298,8 @@ class ScheduleStore(
         const val BUILTIN_CONSOLIDATE_ID = "builtin-memory-consolidate"
         const val BUILTIN_CONSOLIDATE_NAME = "Consolidate memory"
         const val BUILTIN_CONSOLIDATE_TIME = "03:30"
-        const val BUILTIN_CONSOLIDATE_PROMPT =
-            "Run the scheduled memory consolidation. Call the memory tool with " +
-                "{\"action\":\"consolidate\"}, review the returned counts (kept, merged, dropped, " +
-                "updated), and report a one-line summary. Do not edit memory entries directly unless " +
-                "consolidation reports an error."
+        const val BUILTIN_CONSOLIDATE_PROMPT = "由定时任务智能体自动合并、归一并清理记忆。"
+        const val INTERRUPTED_RUN_REPORT = "上次运行被中断（进程退出或重启）"
         const val MAX_SCHEDULES = 50
         const val MAX_NAME_CHARS = 100
         const val MAX_PROMPT_CHARS = 4000

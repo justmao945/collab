@@ -9,20 +9,13 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-/** Background memory maintenance prompts are answered without consuming test scripts or logs. */
+/** Background memory extraction prompts are answered without consuming test scripts or logs. */
 internal fun maintenanceCompletion(messages: JsonArray): ModelCompletion? {
     val system = ((messages.firstOrNull() as? JsonObject)?.get("content") as? JsonPrimitive)
         ?.content.orEmpty()
     return when {
         system.contains(MEMORY_EXTRACTION_MARKER) -> ModelCompletion(
             content = """{"entries":[]}""",
-            reasoning = null,
-            toolCalls = emptyList(),
-            usage = null,
-            finishReason = "stop",
-        )
-        system.contains(MEMORY_CONSOLIDATION_MARKER) -> ModelCompletion(
-            content = """{"keep":[],"merge":[],"drop":[],"update":[]}""",
             reasoning = null,
             toolCalls = emptyList(),
             usage = null,
@@ -69,6 +62,67 @@ internal class MutableScriptKimiGateway : DirectorGateway {
     ): String = """{"search_results":[]}"""
 
     override suspend fun fetch(providerId: String, apiKey: String, url: String): String = """{"content":""}"""
+
+    override suspend fun testApiKey(providerId: String, apiKey: String, sessionId: String) = Unit
+}
+
+/** Scripted gateway that records the full model route, wire messages and exposed tool names. */
+internal class ScriptedAgentGateway(
+    replies: List<ModelCompletion> = emptyList(),
+) : DirectorGateway {
+    data class Request(
+        val providerId: String,
+        val modelId: String,
+        val apiKey: String,
+        val sessionId: String,
+        val reasoningEffort: String,
+        val messages: JsonArray,
+        val toolNames: List<String>,
+    )
+
+    var replies: ArrayDeque<ModelCompletion> = ArrayDeque(replies)
+    var failAtRequest: Int? = null
+    var failure: Exception = app.collab.model.ProviderTransportException("simulated failure")
+    val requests: MutableList<Request> = mutableListOf()
+
+    override suspend fun streamChat(
+        providerId: String,
+        modelId: String,
+        apiKey: String,
+        sessionId: String,
+        messages: JsonArray,
+        tools: List<ToolSpec>,
+        reasoningEffort: String,
+        onDelta: (ModelDelta) -> Unit,
+    ): ModelCompletion {
+        requests += Request(
+            providerId = providerId,
+            modelId = modelId,
+            apiKey = apiKey,
+            sessionId = sessionId,
+            reasoningEffort = reasoningEffort,
+            messages = messages,
+            toolNames = tools.map { it.name },
+        )
+        if (failAtRequest == requests.size) throw failure
+        val completion = replies.removeFirstOrNull()
+            ?: error("No scripted completion for request ${requests.size}")
+        if (completion.reasoning != null) onDelta(ModelDelta(reasoning = completion.reasoning))
+        if (completion.content != null) onDelta(ModelDelta(content = completion.content))
+        if (completion.toolCalls.isNotEmpty()) onDelta(ModelDelta(toolCallsChanged = true))
+        return completion
+    }
+
+    override suspend fun webSearch(
+        providerId: String,
+        apiKey: String,
+        query: String,
+        count: Int,
+        needContent: Boolean,
+    ): String = """{"search_results":[]}"""
+
+    override suspend fun fetch(providerId: String, apiKey: String, url: String): String =
+        """{"content":""}"""
 
     override suspend fun testApiKey(providerId: String, apiKey: String, sessionId: String) = Unit
 }

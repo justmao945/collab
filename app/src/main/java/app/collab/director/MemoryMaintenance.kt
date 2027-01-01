@@ -1,14 +1,13 @@
 package app.collab.director
 
 import app.collab.data.MemoryCandidate
-import app.collab.data.MemoryConsolidationPlan
-import app.collab.data.MemoryEntry
 import app.collab.data.MemoryPutStatus
 import app.collab.data.MemoryStore
-import app.collab.data.ScopedMemory
 import app.collab.data.SettingsStore
 import app.collab.net.DirectorGateway
-import app.collab.provider.ModelCatalog
+import app.collab.schedule.ConsolidationResult
+import app.collab.schedule.MaintenanceModelResolver
+import app.collab.schedule.MemoryConsolidationAgent
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.logging.Logger
 import kotlin.math.max
@@ -25,7 +24,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 internal const val MEMORY_EXTRACTION_MARKER = "MEMORY_EXTRACTION_V1"
-internal const val MEMORY_CONSOLIDATION_MARKER = "MEMORY_CONSOLIDATION_V1"
 internal const val MAX_EXTRACTION_ENTRIES = 8
 
 @Serializable
@@ -44,57 +42,40 @@ internal data class ExtractedMemoryResponse(val entries: List<ExtractedMemoryEnt
 
 internal data class MemoryExtractionResult(val accepted: Int, val rejected: Int)
 
-internal data class ConsolidationCounts(
-    val kept: Int = 0,
-    val merged: Int = 0,
-    val dropped: Int = 0,
-    val updated: Int = 0,
-) {
-    operator fun plus(other: ConsolidationCounts): ConsolidationCounts = ConsolidationCounts(
-        kept = kept + other.kept,
-        merged = merged + other.merged,
-        dropped = dropped + other.dropped,
-        updated = updated + other.updated,
-    )
-}
-
-internal data class ConsolidationOutcome(
-    val counts: ConsolidationCounts = ConsolidationCounts(),
-    val error: String? = null,
-) {
-    val success: Boolean get() = error == null
-}
-
 /**
  * Background phone-local memory LLM maintenance: compaction-time extraction and scheduled or
- * manual consolidation. Both calls use the Director's selected provider/model (the phone Director
- * has no separate small tier, so it uses the default AgentSettings route).
+ * manual consolidation. Extraction uses the scheduled-agent model route through
+ * [MaintenanceModelResolver]; consolidation delegates to the shared [MemoryConsolidationAgent].
+ * Both paths share one mutex so extraction and consolidation never run simultaneously.
  */
-internal class MemoryMaintenance(
+class MemoryMaintenance(
     private val settings: SettingsStore,
     private val memory: MemoryStore,
     private val gateway: DirectorGateway,
     private val clock: () -> Long = System::currentTimeMillis,
+    consolidationAgent: MemoryConsolidationAgent? = null,
 ) {
     internal var log: (String) -> Unit = { message ->
         Logger.getLogger(LOGGER_NAME).warning(message)
     }
-    private val mutex = Mutex()
     private val extractionRunning = AtomicBoolean(false)
     private val strictJson = Json {
         ignoreUnknownKeys = false
         isLenient = false
         coerceInputValues = false
     }
+    private val agent: MemoryConsolidationAgent by lazy {
+        consolidationAgent ?: MemoryConsolidationAgent(settings, memory, gateway, clock)
+    }
 
-    suspend fun extractFrom(
+    internal suspend fun extractFrom(
         content: String,
         defaultProjectId: String? = null,
         workerId: String = "",
     ): MemoryExtractionResult? {
         val normalized = content.trim()
         if (normalized.isEmpty()) return null
-        return mutex.withLock {
+        return agent.gate.withLock {
             val reply = callModel(EXTRACTION_PROMPT, normalized.take(MAX_EXTRACTION_CHARS), "memory extraction")
                 ?: return@withLock null
             val parsed = decodeStrict(reply, ExtractedMemoryResponse.serializer())
@@ -126,7 +107,7 @@ internal class MemoryMaintenance(
     }
 
     /** Runs extraction once on [scope]; a compaction while one is running is skipped, no retry. */
-    fun extractInBackground(
+    internal fun extractInBackground(
         scope: CoroutineScope,
         content: String,
         defaultProjectId: String? = null,
@@ -147,82 +128,15 @@ internal class MemoryMaintenance(
         }
     }
 
-    /** Consolidates all memory entries in bounded 500-entry batches; plans apply atomically. */
-    suspend fun consolidate(now: Long = clock()): ConsolidationOutcome = mutex.withLock {
-        val entries = scopedEntries()
-        if (entries.isEmpty()) return@withLock ConsolidationOutcome()
-        val ordered = entries.sortedWith(
-            compareByDescending<ScopedMemory> { it.entry.importance }
-                .thenByDescending { maxOf(it.entry.updatedAt, it.entry.lastUsedAt) }
-                .thenBy { it.entry.key }
-                .thenBy { it.projectId.orEmpty() },
-        )
-        var counts = ConsolidationCounts()
-        var index = 0
-        val startedAt = clock()
-        while (index < ordered.size) {
-            if (index > 0 && clock() - startedAt >= MAX_CONSOLIDATION_MS) break
-            val chunk = ordered.subList(index, minOf(index + MAX_CONSOLIDATION_BATCH, ordered.size))
-            index += chunk.size
-            val payload = buildJsonObject {
-                put(
-                    "entries",
-                    buildJsonArray {
-                        for (scoped in chunk) add(memoryEntryJson(scoped.entry, scoped.projectId))
-                    },
-                )
-            }.toString()
-            val reply = callModel(CONSOLIDATION_PROMPT, payload, "memory consolidation")
-                ?: return@withLock ConsolidationOutcome(counts, "Consolidation model call failed.")
-            val plan = decodeStrict(reply, MemoryConsolidationPlan.serializer())
-            if (plan == null) {
-                log("memory consolidation returned invalid JSON")
-                return@withLock ConsolidationOutcome(counts, "Consolidation plan was invalid.")
-            }
-            if (!memory.applyConsolidation(plan, now)) {
-                log("memory consolidation plan was rejected")
-                return@withLock ConsolidationOutcome(counts, "Consolidation plan was rejected.")
-            }
-            counts += ConsolidationCounts(
-                kept = plan.keep.size,
-                merged = plan.merge.size,
-                dropped = plan.drop.size,
-                updated = plan.update.size,
-            )
-        }
-        ConsolidationOutcome(counts)
-    }
-
-    private suspend fun scopedEntries(): List<ScopedMemory> {
-        val data = memory.snapshot()
-        val result = ArrayList<ScopedMemory>()
-        for (entry in data.global) result += ScopedMemory(null, entry)
-        for ((projectId, list) in data.projects) {
-            for (entry in list) result += ScopedMemory(projectId, entry)
-        }
-        return result
-    }
-
-    private fun memoryEntryJson(
-        entry: MemoryEntry,
-        projectId: String?,
-    ) = buildJsonObject {
-        put("key", entry.key)
-        put("value", entry.value)
-        put("kind", entry.kind)
-        put("importance", entry.importance)
-        put("confidence", entry.confidence)
-        if (projectId != null) put("projectId", projectId)
-    }
+    /** Delegates consolidation to the standalone agent; its gate serializes extraction too. */
+    suspend fun consolidate(): ConsolidationResult = agent.consolidate()
 
     private suspend fun callModel(
         systemPrompt: String,
         userContent: String,
         failureContext: String,
     ): String? {
-        val agent = settings.getAgentSettings()
-        val providerId = ModelCatalog.resolve(agent.providerId, agent.modelId).providerId
-        val apiKey = settings.readApiKey(providerId)?.takeIf { it.isNotBlank() } ?: return null
+        val target = MaintenanceModelResolver.fromSettings(settings).resolve() ?: return null
         val sessionId = settings.getOrCreateSessionId()
         val messages = buildJsonArray {
             add(
@@ -240,20 +154,20 @@ internal class MemoryMaintenance(
         }
         return try {
             val completion = gateway.streamChat(
-                providerId = providerId,
-                modelId = agent.modelId,
-                apiKey = apiKey,
+                providerId = target.provider.id,
+                modelId = target.model.modelId,
+                apiKey = target.apiKey,
                 sessionId = sessionId,
                 messages = messages,
                 tools = emptyList(),
-                reasoningEffort = agent.effort,
+                reasoningEffort = target.effort,
                 onDelta = {},
             )
             completion.content?.takeIf { it.isNotBlank() }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            log(redactedFailure("$failureContext failed", e, apiKey))
+            log(redactedFailure("$failureContext failed", e, target.apiKey))
             null
         }
     }
@@ -290,8 +204,6 @@ internal class MemoryMaintenance(
                 "transient status, guesses, or raw code/tool logs. Return {\"entries\":[]} when nothing " +
                 "qualifies. At most 8 entries; each value at most 300 characters; automatic entries " +
                 "must have importance 4 or 5."
-        const val MAX_CONSOLIDATION_BATCH = 500
-        const val MAX_CONSOLIDATION_MS = 30_000L
         private const val LOGGER_NAME = "app.collab.director.MemoryMaintenance"
         private const val REDACTED = "[redacted]"
         private const val MAX_LOG_DETAIL_CHARS = 200
@@ -304,13 +216,5 @@ internal class MemoryMaintenance(
             ),
             Regex("\\b(?:sk-[A-Za-z0-9_-]{8,}|sk-ant-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{8,}|xoxb-[A-Za-z0-9-]{8,})\\b"),
         )
-        val CONSOLIDATION_PROMPT =
-            "$MEMORY_CONSOLIDATION_MARKER\n" +
-                "You consolidate phone-local memory entries. Return ONLY one JSON object with shape " +
-                "{\"keep\":[\"key\"],\"merge\":[{\"into\":\"key\",\"from\":[\"key\"],\"value\":\"merged value\"}],\"drop\":[\"key\"],\"update\":[{\"key\":\"key\",\"importance\":4}]}. " +
-                "keep lists keys to retain unchanged; merge combines the from keys into the into key " +
-                "with the new value; drop lists keys to delete; update changes importance 1..5. Keys " +
-                "must exactly match existing entries. Entries not listed in drop or merge are retained. " +
-                "Never invent keys, secrets or facts. Return empty lists when no change is needed."
     }
 }

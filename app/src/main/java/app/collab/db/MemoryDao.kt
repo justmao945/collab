@@ -54,10 +54,18 @@ interface MemoryDao {
     @Query("DELETE FROM memory")
     suspend fun clearAll()
 
-    /** Replaces the whole memory table atomically for an applied consolidation plan. */
+    @Query(
+        "SELECT * FROM memory WHERE scope = :scope " +
+            "ORDER BY importance DESC, updatedAt DESC, `key` ASC LIMIT :limit OFFSET :offset",
+    )
+    suspend fun pageInScope(scope: String, limit: Int, offset: Int): List<MemoryEntity>
+
+    /** Atomically upserts the merged target and deletes only the given source keys in one scope. */
     @Transaction
-    suspend fun replaceAllForConsolidation(entities: List<MemoryEntity>) {
-        clearAll()
-        for (entity in entities) upsert(entity)
+    suspend fun applyScopedMerge(target: MemoryEntity, scope: String, deleteKeys: List<String>) {
+        upsert(target)
+        for (key in deleteKeys) {
+            if (key != target.key) deleteByScopeKey(scope, key)
+        }
     }
 }

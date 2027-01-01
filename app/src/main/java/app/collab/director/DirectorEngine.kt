@@ -2,17 +2,14 @@ package app.collab.director
 
 import app.collab.data.ChatStore
 import app.collab.data.ContextStore
-import app.collab.data.ScheduleStore
 import app.collab.data.SettingsStore
 import app.collab.model.WorkerSummary
 import app.collab.net.DirectorGateway
 import app.collab.net.NodeJson
-import app.collab.schedule.ScheduleEntry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,14 +17,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 
 /**
- * The single serialized Director. Triggers (user prompts, scheduled prompts, worker completion
- * events) are queued one at a time. The selected provider runs rounds with strict native tools,
- * repairs incomplete tool calls on cancellation/crash, persists encrypted context checkpoints/event
- * tails, and never writes to the database per streamed token.
+ * The single serialized Director. Triggers (user prompts and worker completion events) are
+ * queued one at a time. The selected provider runs rounds with strict native tools, repairs
+ * incomplete tool calls on cancellation/crash, persists encrypted context checkpoints/event tails,
+ * and never writes to the database per streamed token. Scheduled tasks run separately through
+ * `ScheduledTaskAgent` and never enter this queue.
  */
 class DirectorEngine(
     private val scope: CoroutineScope,
@@ -41,11 +38,12 @@ class DirectorEngine(
     private val maxRounds: Int = DEFAULT_MAX_ROUNDS,
     /** Overall runaway guard: the total model/tool rounds one trigger may spend. */
     private val maxTotalRounds: Int = DEFAULT_MAX_TOTAL_ROUNDS,
-    private val schedules: ScheduleStore = tools.schedules,
+    memoryMaintenance: MemoryMaintenance? = null,
 ) {
     private val _state = MutableStateFlow(DirectorState())
     val state: StateFlow<DirectorState> = _state.asStateFlow()
-    private val memoryMaintenance = MemoryMaintenance(settings, tools.memory, gateway, clock)
+    private val maintenance: MemoryMaintenance =
+        memoryMaintenance ?: MemoryMaintenance(settings, tools.memory, gateway, clock)
     private val processor = DirectorTriggerProcessor(
         chat = chat,
         contextStore = contextStore,
@@ -55,9 +53,8 @@ class DirectorEngine(
         clock = clock,
         maxRounds = maxRounds,
         maxTotalRounds = maxTotalRounds,
-        schedules = schedules,
         state = _state,
-        memoryMaintenance = memoryMaintenance,
+        memoryMaintenance = maintenance,
         backgroundScope = scope,
     )
 
@@ -113,23 +110,6 @@ class DirectorEngine(
 
     fun enqueuePrompt(promptId: String) {
         enqueue(DirectorTrigger.Prompt(promptId, triggerGeneration))
-    }
-
-    /**
-     * Entry point for scheduled tasks (called by a periodic worker after [ScheduleStore.due]).
-     * Creates a pending prompt with the "(定时任务 <name>)" prefix and schedule badge, marks the
-     * schedule as started (lastRunAt/nextRunAt) and enqueues the serialized trigger.
-     */
-    suspend fun runScheduledPrompt(scheduleId: String): Boolean {
-        val schedule = schedules.get(scheduleId) ?: return false
-        if (!schedule.enabled) return false
-        val now = clock()
-        val promptId = ChatStore.newPromptId()
-        val text = "$SCHEDULED_PROMPT_PREFIX${schedule.name})\n\n${schedule.prompt}"
-        chat.appendScheduledPrompt(promptId, text, schedule.id, schedule.name)
-        schedules.markStarted(schedule.id, now)
-        enqueue(DirectorTrigger.Prompt(promptId, triggerGeneration))
-        return true
     }
 
     suspend fun onWorkerCompletion(worker: WorkerSummary) {
@@ -201,9 +181,8 @@ class DirectorEngine(
                 activeAssistantId = null,
             )
         }
-        var outcome = TriggerOutcome.ERROR
         try {
-            outcome = when (trigger) {
+            when (trigger) {
                 is DirectorTrigger.Prompt -> processor.processPrompt(trigger.promptId)
                 is DirectorTrigger.WorkerDone -> processor.processWorkerDone(trigger.key, trigger.workerId)
             }
@@ -217,11 +196,9 @@ class DirectorEngine(
                 activeRound = processor.activeRound,
                 clock = clock,
             )
-            recordScheduleOutcome(trigger, ScheduleEntry.STATUS_STOPPED)
             throw e
         } catch (e: Exception) {
             handleDirectorFailure(trigger, chat, contextStore, clock, e)
-            outcome = TriggerOutcome.ERROR
         } finally {
             _state.update {
                 it.copy(
@@ -232,42 +209,6 @@ class DirectorEngine(
                 )
             }
         }
-        recordScheduleOutcome(
-            trigger,
-            if (outcome == TriggerOutcome.SUCCESS) {
-                ScheduleEntry.STATUS_SUCCESS
-            } else {
-                ScheduleEntry.STATUS_ERROR
-            },
-        )
-    }
-
-    private suspend fun recordScheduleOutcome(trigger: DirectorTrigger, status: String) {
-        val promptId = (trigger as? DirectorTrigger.Prompt)?.promptId ?: return
-        val scheduleId = runCatching { chat.scheduleIdForPrompt(promptId) }.getOrNull() ?: return
-        val report = scheduleRunReport(promptId, status)
-        withContext(NonCancellable) {
-            runCatching { schedules.markStatus(scheduleId, status, report) }
-        }
-    }
-
-    /** Captures the final assistant text or bounded error/partial text for the schedule card. */
-    private suspend fun scheduleRunReport(promptId: String, status: String): String? {
-        val rows = runCatching { chat.timeline() }.getOrNull().orEmpty()
-        val assistant = rows.lastOrNull { row ->
-            row.role == ChatStore.ROLE_ASSISTANT &&
-                row.content.isNotBlank() &&
-                (row.id.startsWith("assistant:$promptId:") ||
-                    row.id.startsWith("stopped:assistant:$promptId:"))
-        }
-        val error = rows.lastOrNull { row ->
-            row.id == "error:$promptId" && row.content.isNotBlank()
-        }
-        val text = when (status) {
-            ScheduleEntry.STATUS_ERROR -> error?.content ?: assistant?.content
-            else -> assistant?.content ?: error?.content
-        }.orEmpty().trim()
-        return text.takeIf { it.isNotEmpty() }?.take(ScheduleEntry.MAX_REPORT_CHARS)
     }
 
     companion object {
@@ -280,6 +221,5 @@ class DirectorEngine(
         /** Overall runaway guard for a single Director trigger. */
         const val DEFAULT_MAX_TOTAL_ROUNDS = 64
         const val STREAM_COALESCE_MS = 40L
-        const val SCHEDULED_PROMPT_PREFIX = "(定时任务 "
     }
 }

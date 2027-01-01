@@ -14,8 +14,8 @@ import kotlinx.serialization.builtins.serializer
  * Phone-local Director memory backed by Room `memory` + external-content FTS table. Writes pass
  * the validation-only gate in [MemoryPolicy]; search uses the FTS MATCH index for the top 50
  * candidates, BM25-scored in Kotlin x importance x 30-day recency with top_k <= 8 and a hard
- * token budget. There is no entry-count cap. Consolidation plans are validated and applied
- * atomically through [MemoryDao.replaceAllForConsolidation].
+ * token budget. There is no entry-count cap. Consolidation mutates individual scopes atomically
+ * through [mergeInScope] and [forgetInScope] without ever wiping the table.
  */
 class MemoryStore(
     private val dao: MemoryDao,
@@ -157,19 +157,152 @@ class MemoryStore(
         return MemoryPolicy.render(ranked.map { it.scoped }, MAX_INJECTION_CHARS).first
     }
 
-    /** Atomically applies a validated LLM consolidation plan; malformed plans change nothing. */
-    suspend fun applyConsolidation(plan: MemoryConsolidationPlan, now: Long): Boolean = mutex.withLock {
-        val existing = dao.getAll()
-        val current = toMemoryData(existing)
-        val next = MemoryPolicy.applyPlan(current, plan, now) ?: return@withLock false
-        val priorByIdentity = existing.associateBy { it.scope to it.key }
-        val entities = ArrayList<MemoryEntity>()
-        for (entry in next.global) entities += entry.toEntity(GLOBAL_SCOPE, priorByIdentity[GLOBAL_SCOPE to entry.key]?.id ?: 0L)
-        for ((scope, entries) in next.projects) {
-            for (entry in entries) entities += entry.toEntity(scope, priorByIdentity[scope to entry.key]?.id ?: 0L)
+    /** Reads one normalized key from exactly one scope, or null when absent. */
+    suspend fun getInScope(projectId: String?, key: String): MemoryEntry? = mutex.withLock {
+        val cleanKey = MemoryPolicy.normalizeKeyOrNull(key) ?: return@withLock null
+        val scopeKey = normalizeScope(projectId) ?: GLOBAL_SCOPE
+        dao.getByScopeKey(scopeKey, cleanKey)?.toEntry()
+    }
+
+    /** Non-empty scope counts keyed by "global" or projectId, in deterministic order. */
+    suspend fun scopeCounts(): Map<String, Int> = mutex.withLock {
+        val counts = LinkedHashMap<String, Int>()
+        for (entity in dao.getAll()) {
+            val name = if (entity.scope == GLOBAL_SCOPE) GLOBAL_SCOPE_NAME else entity.scope
+            counts[name] = (counts[name] ?: 0) + 1
         }
-        dao.replaceAllForConsolidation(entities)
-        true
+        counts
+    }
+
+    /** Deterministic page inside exactly one scope: importance DESC, updatedAt DESC, key ASC. */
+    suspend fun pageInScope(
+        projectId: String?,
+        offset: Int = 0,
+        limit: Int = MAX_SCOPE_PAGE,
+    ): List<MemoryEntry> = mutex.withLock {
+        val scopeKey = normalizeScope(projectId) ?: GLOBAL_SCOPE
+        dao.pageInScope(
+            scopeKey,
+            limit.coerceIn(1, MAX_SCOPE_PAGE),
+            offset.coerceAtLeast(0),
+        ).map { it.toEntry() }
+    }
+
+    /** Case-insensitive substring/token search restricted to a single scope (no cross-scope rows). */
+    suspend fun searchInScope(
+        projectId: String?,
+        query: String,
+        limit: Int = 20,
+    ): List<MemoryEntry> = mutex.withLock {
+        val scopeKey = normalizeScope(projectId) ?: GLOBAL_SCOPE
+        val clean = MemoryPolicy.normalizeText(query).lowercase()
+        if (clean.isEmpty()) return@withLock emptyList()
+        val needles = LinkedHashSet<String>()
+        needles += clean
+        for (part in clean.split(' ')) if (part.isNotEmpty()) needles += part
+        for (token in MemoryScoring.queryTokens(segmenter, query)) {
+            val lowered = token.lowercase()
+            if (lowered.isNotEmpty()) needles += lowered
+        }
+        dao.getByScope(scopeKey)
+            .filter { entity ->
+                val haystack = "${entity.key} ${entity.value}".lowercase()
+                needles.any { haystack.contains(it) }
+            }
+            .sortedWith(
+                compareByDescending<MemoryEntity> { it.importance }
+                    .thenByDescending { it.updatedAt }
+                    .thenBy { it.key },
+            )
+            .take(limit.coerceIn(1, MAX_SCOPE_PAGE))
+            .map { it.toEntry() }
+    }
+
+    /**
+     * Atomically merges existing [keys] in one scope into [into] with [value]. Every source key
+     * must already exist in that exact scope; otherwise nothing changes and an error is returned.
+     * Source metadata (earliest createdAt, highest importance, tags, use counters) is preserved.
+     */
+    suspend fun mergeInScope(
+        projectId: String?,
+        keys: List<String>,
+        into: String,
+        value: String,
+        kind: String? = null,
+        importance: Int? = null,
+    ): MemoryMergeResult = mutex.withLock {
+        val now = clock()
+        val scope = normalizeScope(projectId)
+        val scopeKey = scope ?: GLOBAL_SCOPE
+        val intoKey = MemoryPolicy.normalizeKeyOrNull(into)
+            ?: return@withLock MemoryMergeResult(false, "Invalid target key.")
+        val sourceKeys = LinkedHashSet<String>()
+        for (raw in keys) {
+            val key = MemoryPolicy.normalizeKeyOrNull(raw)
+                ?: return@withLock MemoryMergeResult(false, "Invalid source key.")
+            sourceKeys += key
+        }
+        if (sourceKeys.isEmpty()) {
+            return@withLock MemoryMergeResult(false, "At least one source key is required.")
+        }
+        if (importance != null && importance !in 1..5) {
+            return@withLock MemoryMergeResult(false, "Memory importance must be 1..5.")
+        }
+        val sources = ArrayList<MemoryEntry>(sourceKeys.size)
+        for (key in sourceKeys) {
+            val entity = dao.getByScopeKey(scopeKey, key)
+                ?: return@withLock MemoryMergeResult(false, "Memory key not found in scope: $key")
+            sources += entity.toEntry()
+        }
+        val primary = sources.maxByOrNull { it.importance } ?: sources.first()
+        val resolvedKind = kind?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: primary.kind
+        val resolvedImportance = importance ?: sources.maxOf { it.importance }
+        val tags = sources.asSequence().flatMap { it.tags.asSequence() }.distinct().take(MAX_TAGS).toList()
+        val candidate = MemoryCandidate(
+            key = intoKey,
+            value = value,
+            kind = resolvedKind,
+            importance = resolvedImportance.coerceIn(1, 5),
+            confidence = 0.95,
+            source = SOURCE_MANUAL,
+            sourceWorkerId = primary.sourceWorkerId,
+            tags = tags,
+        )
+        val validated = MemoryPolicy.validateCandidate(candidate, scope, now)
+        val validatedEntry = validated.entry
+        if (validated.error != null || validatedEntry == null) {
+            return@withLock MemoryMergeResult(
+                false,
+                validated.error ?: "Invalid merged memory entry.",
+            )
+        }
+        val merged = validatedEntry.copy(
+            updatedAt = now,
+            createdAt = sources.minOf { it.createdAt },
+            lastUsedAt = sources.maxOf { it.lastUsedAt },
+            useCount = sources.maxOf { it.useCount },
+        )
+        val prior = dao.getByScopeKey(scopeKey, intoKey)
+        dao.applyScopedMerge(merged.toEntity(scopeKey, prior?.id ?: 0L), scopeKey, sourceKeys.toList())
+        MemoryMergeResult(
+            success = true,
+            mergedKey = intoKey,
+            removedKeys = sourceKeys.filter { it != intoKey },
+            sources = sourceKeys.size,
+        )
+    }
+
+    /** Deletes [keys] only from one scope; returns the normalized keys actually removed. */
+    suspend fun forgetInScope(projectId: String?, keys: List<String>): List<String> = mutex.withLock {
+        val scopeKey = normalizeScope(projectId) ?: GLOBAL_SCOPE
+        val deleted = ArrayList<String>()
+        val seen = HashSet<String>()
+        for (raw in keys) {
+            val key = MemoryPolicy.normalizeKeyOrNull(raw) ?: continue
+            if (!seen.add(key)) continue
+            if (dao.deleteByScopeKey(scopeKey, key) > 0) deleted += key
+        }
+        deleted
     }
 
     /** Validation-gated bulk ingest helper for candidates produced by maintenance. */
@@ -250,6 +383,8 @@ class MemoryStore(
         const val MAX_TAGS = 8
         const val MAX_TAG_CHARS = 32
         const val MAX_TOP_K = 8
+        const val MAX_SCOPE_PAGE = 50
+        const val GLOBAL_SCOPE_NAME = "global"
         const val MIN_SEARCH_TOKENS = 100
         const val MAX_SEARCH_TOKENS = 600
         const val MAX_INJECTION_CHARS = 2400

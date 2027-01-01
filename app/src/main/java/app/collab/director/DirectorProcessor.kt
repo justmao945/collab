@@ -2,7 +2,6 @@ package app.collab.director
 
 import app.collab.data.ChatStore
 import app.collab.data.ContextStore
-import app.collab.data.ScheduleStore
 import app.collab.data.SettingsStore
 import app.collab.model.AgentSettings
 import app.collab.model.ModelMessage
@@ -18,7 +17,7 @@ import kotlinx.coroutines.flow.update
 
 /**
  * Executes one Director trigger: prompt or worker_done. Owns the persisted context buffer and the
- * per-round system prompt (including bounded memory injection) and schedule status.
+ * per-round system prompt (including bounded memory injection).
  */
 internal class DirectorTriggerProcessor(
     private val chat: ChatStore,
@@ -29,7 +28,6 @@ internal class DirectorTriggerProcessor(
     private val clock: () -> Long,
     private val maxRounds: Int,
     private val maxTotalRounds: Int,
-    private val schedules: ScheduleStore,
     private val state: MutableStateFlow<DirectorState>,
     private val memoryMaintenance: MemoryMaintenance? = null,
     private val backgroundScope: CoroutineScope? = null,
@@ -48,22 +46,6 @@ internal class DirectorTriggerProcessor(
         val prompt = chat.getPrompt(promptId) ?: return TriggerOutcome.ERROR
         if (prompt.status == ChatStore.PROMPT_DONE || prompt.status == ChatStore.PROMPT_CANCELLED) {
             return TriggerOutcome.SUCCESS
-        }
-        val scheduleId = chat.scheduleIdForPrompt(promptId)
-        if (scheduleId != null) {
-            val schedule = schedules.get(scheduleId)
-            val projectId = schedule?.projectId
-            if (schedule == null || !tools.projectAvailable(projectId)) {
-                val target = projectId?.take(128) ?: "unpaired"
-                chat.upsertAssistantMessage(
-                    id = "error:$promptId",
-                    content = "Scheduled run skipped: target project '$target' is unavailable on paired Agent Nodes.",
-                    status = ChatStore.STATUS_ERROR,
-                    createdAt = clock(),
-                )
-                chat.markPromptDone(promptId)
-                return TriggerOutcome.ERROR
-            }
         }
         val agentSettings = settings.getAgentSettings()
         val provider = ProviderCatalog.require(
