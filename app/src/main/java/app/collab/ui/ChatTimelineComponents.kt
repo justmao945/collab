@@ -61,6 +61,7 @@ import app.collab.data.ChatStore
 import app.collab.director.DirectorPhase
 import app.collab.model.WorkerDisplay
 import app.collab.model.WorkerSummary
+import app.collab.showsStatusBar
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
@@ -213,12 +214,14 @@ private fun AssistantRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .then(if (item.activePhase == null) Modifier.padding(top = 4.dp) else Modifier),
+                .then(
+                    when {
+                        !hasBody -> Modifier
+                        item.activePhase == null -> Modifier.padding(top = 4.dp)
+                        else -> Modifier.padding(top = 8.dp)
+                    },
+                ),
         ) {
-            item.activePhase?.let { phase ->
-                DirectorActivityIndicator(phase, Modifier.padding(top = 8.dp))
-                if (hasBody) Spacer(Modifier.height(6.dp))
-            }
             when {
                 item.status == ChatStore.STATUS_ERROR_NO_KEY -> ErrorMessage(
                     text = stringResource(R.string.error_no_api_key),
@@ -257,6 +260,15 @@ private fun AssistantRow(
                         fontSize = 15.sp,
                         streaming = item.streaming,
                         tag = if (item.streaming) "assistant_stream_text" else "markdown_text",
+                    )
+                }
+            }
+            item.activePhase?.let { phase ->
+                if (showsStatusBar(phase, hasBody)) {
+                    if (hasBody) Spacer(Modifier.height(8.dp))
+                    DirectorActivityIndicator(
+                        phase,
+                        if (hasBody) Modifier else Modifier.padding(top = 8.dp),
                     )
                 }
             }

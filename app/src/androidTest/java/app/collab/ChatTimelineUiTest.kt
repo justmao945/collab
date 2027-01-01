@@ -30,6 +30,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.collab.db.TimelineMessageEntity
+import app.collab.director.DirectorPhase
 import app.collab.model.ModelCompletion
 import app.collab.model.ModelDelta
 import app.collab.model.ModelToolCall
@@ -100,9 +101,12 @@ class ChatTimelineUiTest {
 
         kimi.emitContent.complete(Unit)
         waitForMarkdown("Partial")
-        waitForText("Replying…")
+        assertEquals(DirectorPhase.RESPONDING, viewModel.uiState.value.directorPhase)
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithTag("assistant_activity").fetchSemanticsNodes().isEmpty()
+        }
+        assertTrue("no Replying… once text exists", composeRule.onAllNodesWithText("Replying…").fetchSemanticsNodes().isEmpty())
         assertEquals(1, composeRule.onAllNodesWithTag("timeline_assistant").fetchSemanticsNodes().size)
-        assertActivityInsideAssistantTimelineRow()
 
         kimi.finishFirstRound.complete(Unit)
         CollabTestSupport.waitFor("tool started") { kimi.toolStarted.isCompleted }

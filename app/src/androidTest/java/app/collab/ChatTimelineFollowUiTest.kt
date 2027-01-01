@@ -16,10 +16,13 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.collab.db.TimelineMessageEntity
+import app.collab.director.DirectorPhase
 import app.collab.model.ModelCompletion
 import app.collab.model.ModelDelta
+import app.collab.model.ModelToolCall
 import app.collab.model.ToolSpec
 import app.collab.net.DirectorGateway
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
@@ -58,47 +61,23 @@ class ChatTimelineFollowUiTest {
     }
 
     @Test
-    fun streamingStatusSitsFirstBelowAvatarAndPinsToBottom() {
+    fun respondingStreamHidesStatusAndPinsToBottom() {
         val gateway = BurstStreamGateway()
-        assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), gateway) })
-        runBlocking {
-            app.container.stores!!.settings.saveApiKey("test-key")
-            val dao = app.container.stores!!.database.timelineDao()
-            (0 until 8).forEach { index ->
-                dao.upsert(
-                    TimelineMessageEntity(
-                        id = "stream-history-$index",
-                        role = "user",
-                        content = "history item $index\n" + filler(),
-                        createdAt = (index + 1).toLong(),
-                        status = "complete",
-                    ),
-                )
-            }
-        }
-        launch()
-        waitForText("history item 7")
-        waitForTag("composer_input")
-
-        composeRule.onNodeWithTag("composer_input").performTextInput("Stream a detailed answer")
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("composer_action_button").performClick()
+        startWithPrompt(gateway, "Stream a detailed answer", seedHistory = true)
         CollabTestSupport.waitFor("first delta") { gateway.firstEmitted.isCompleted }
-        waitForTag("assistant_activity")
         waitForTag("assistant_stream_text")
+        CollabTestSupport.waitFor("responding with text") {
+            viewModel.uiState.value.directorPhase == DirectorPhase.RESPONDING &&
+                viewModel.uiState.value.streamingText.isNotBlank()
+        }
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithTag("assistant_activity").fetchSemanticsNodes().isEmpty()
+        }
         composeRule.waitForIdle()
 
         val header = bounds("assistant_header")
-        val activity = bounds("assistant_activity")
         val streamText = bounds("assistant_stream_text")
-        assertTrue(
-            "avatar-bottom to status-top ~8dp: headerBottom=${header.bottom} activityTop=${activity.top}",
-            kotlin.math.abs((activity.top - header.bottom) - 8f * density) <= 2f * density,
-        )
-        assertTrue(
-            "status to streamed text gap ~6dp: activityBottom=${activity.bottom} textTop=${streamText.top}",
-            kotlin.math.abs((streamText.top - activity.bottom) - 6f * density) <= 2f * density,
-        )
+        assertGap("streamed text under header", streamText.top - header.bottom, 8f * density)
         RedesignScreens.capture("chat_streaming_status")
 
         // Emit several long bursts while the list stays latched; the last row must stay pinned so
@@ -121,22 +100,54 @@ class ChatTimelineFollowUiTest {
     }
 
     @Test
+    fun thinkingStatusSitsUnderAvatarBeforeAnyText() {
+        val gateway = HeldKimiGateway()
+        startWithPrompt(gateway, "Think before answering")
+        CollabTestSupport.waitFor("thinking stream started") { gateway.started.isCompleted }
+        waitForTag("assistant_activity")
+        assertTrue(composeRule.onAllNodesWithTag("assistant_stream_text").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithTag("markdown_text").fetchSemanticsNodes().isEmpty())
+
+        val header = bounds("assistant_header")
+        val activity = bounds("assistant_activity")
+        assertGap("thinking status under header", activity.top - header.bottom, 8f * density)
+        RedesignScreens.capture("chat_streaming_thinking")
+
+        gateway.release.complete(Unit)
+        CollabTestSupport.waitFor("director idle") { !viewModel.uiState.value.directorActive }
+    }
+
+    @Test
+    fun toolCallingStatusTrailsBodyText() {
+        val gateway = ToolPhaseGateway()
+        startWithPrompt(gateway, "Run a tool after answering")
+        CollabTestSupport.waitFor("tool phase") {
+            viewModel.uiState.value.directorPhase == DirectorPhase.TOOL_CALLING
+        }
+        CollabTestSupport.waitFor("tool started") { gateway.toolStarted.isCompleted }
+        waitForText("Calling tools…")
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithTag("markdown_text").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.waitForIdle()
+
+        val body = bounds("markdown_text")
+        val activity = bounds("assistant_activity")
+        assertTrue(
+            "tool status sits below the body text: activityTop=${activity.top} bodyBottom=${body.bottom}",
+            activity.top >= body.bottom,
+        )
+        assertGap("tool status trail gap", activity.top - body.bottom, 8f * density)
+        RedesignScreens.capture("chat_streaming_tool_status")
+
+        gateway.releaseTool.complete(Unit)
+        CollabTestSupport.waitFor("director idle") { !viewModel.uiState.value.directorActive }
+    }
+
+    @Test
     fun detachChipRestoresLatestAndSendingReArmsFollowing() {
         assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), FakeUiKimiGateway()) })
-        runBlocking {
-            val dao = app.container.stores!!.database.timelineDao()
-            (0 until 8).forEach { index ->
-                dao.upsert(
-                    TimelineMessageEntity(
-                        id = "follow-history-$index",
-                        role = "user",
-                        content = "history item $index\n" + filler(),
-                        createdAt = (index + 1).toLong(),
-                        status = "complete",
-                    ),
-                )
-            }
-        }
+        seedHistoryRows("follow-history")
         launch()
         waitForText("history item 7")
         assertTrue(
@@ -198,20 +209,7 @@ class ChatTimelineFollowUiTest {
     @Test
     fun jumpChipHidesAfterOnePullToBottom() {
         assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), FakeUiKimiGateway()) })
-        runBlocking {
-            val dao = app.container.stores!!.database.timelineDao()
-            (0 until 8).forEach { index ->
-                dao.upsert(
-                    TimelineMessageEntity(
-                        id = "one-pull-history-$index",
-                        role = "user",
-                        content = "history item $index\n" + filler(),
-                        createdAt = (index + 1).toLong(),
-                        status = "complete",
-                    ),
-                )
-            }
-        }
+        seedHistoryRows("one-pull-history")
         launch()
         waitForText("history item 7")
         assertTrue(
@@ -305,6 +303,46 @@ class ChatTimelineFollowUiTest {
     private fun filler(): String =
         "This paragraph keeps the row tall so a single swipe leaves the end of the timeline."
 
+    private fun startWithPrompt(
+        gateway: DirectorGateway,
+        prompt: String,
+        seedHistory: Boolean = false,
+    ) {
+        assertTrue(runBlocking { app.container.resetForTests(FakeUiNodeGateway(), gateway) })
+        runBlocking { app.container.stores!!.settings.saveApiKey("test-key") }
+        if (seedHistory) seedHistoryRows("stream-history")
+        launch()
+        if (seedHistory) waitForText("history item 7")
+        waitForTag("composer_input")
+        composeRule.onNodeWithTag("composer_input").performTextInput(prompt)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("composer_action_button").performClick()
+    }
+
+    private fun seedHistoryRows(prefix: String) {
+        val dao = app.container.stores!!.database.timelineDao()
+        runBlocking {
+            (0 until 8).forEach { index ->
+                dao.upsert(
+                    TimelineMessageEntity(
+                        id = "$prefix-$index",
+                        role = "user",
+                        content = "history item $index\n" + filler(),
+                        createdAt = (index + 1).toLong(),
+                        status = "complete",
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun assertGap(label: String, actual: Float, expected: Float) {
+        assertTrue(
+            "$label: actual=$actual expected=$expected",
+            kotlin.math.abs(actual - expected) <= 2f * density,
+        )
+    }
+
     private fun launch() {
         val launched = ActivityScenario.launch(MainActivity::class.java)
         scenario = launched
@@ -335,8 +373,91 @@ class ChatTimelineFollowUiTest {
         composeRule.waitForIdle()
     }
 
+    private abstract class StatusTestGateway : DirectorGateway {
+        override suspend fun webSearch(
+            providerId: String,
+            apiKey: String,
+            query: String,
+            count: Int,
+            needContent: Boolean,
+        ): String = """{"search_results":[]}"""
+
+        override suspend fun fetch(providerId: String, apiKey: String, url: String): String =
+            """{"content":""}"""
+
+        override suspend fun testApiKey(providerId: String, apiKey: String, sessionId: String) = Unit
+    }
+
+    /** Holds the first streaming round open before any token so the phase stays THINKING. */
+    private class HeldKimiGateway : StatusTestGateway() {
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+
+        override suspend fun streamChat(
+            providerId: String,
+            modelId: String,
+            apiKey: String,
+            sessionId: String,
+            messages: JsonArray,
+            tools: List<ToolSpec>,
+            reasoningEffort: String,
+            onDelta: (ModelDelta) -> Unit,
+        ): ModelCompletion {
+            started.complete(Unit)
+            release.await()
+            return ModelCompletion("Done", null, emptyList(), null, "stop")
+        }
+    }
+
+    /** Emits partial answer text, then blocks inside a tool call so the phase stays TOOL_CALLING. */
+    private class ToolPhaseGateway : StatusTestGateway() {
+        val toolStarted = CompletableDeferred<Unit>()
+        val releaseTool = CompletableDeferred<Unit>()
+        private val streamCalls = AtomicInteger(0)
+
+        override suspend fun streamChat(
+            providerId: String,
+            modelId: String,
+            apiKey: String,
+            sessionId: String,
+            messages: JsonArray,
+            tools: List<ToolSpec>,
+            reasoningEffort: String,
+            onDelta: (ModelDelta) -> Unit,
+        ): ModelCompletion {
+            return when (streamCalls.getAndIncrement()) {
+                0 -> {
+                    onDelta(ModelDelta(content = "Partial answer."))
+                    ModelCompletion(
+                        "Partial answer.",
+                        "Run the probe tool",
+                        listOf(ModelToolCall("phase_probe_tool", "web", """{"action":"search","query":"probe"}""")),
+                        null,
+                        "tool_calls",
+                    )
+                }
+                else -> {
+                    onDelta(ModelDelta(content = "Final answer."))
+                    ModelCompletion("Final answer.", null, emptyList(), null, "stop")
+                }
+            }
+        }
+
+        override suspend fun webSearch(
+            providerId: String,
+            apiKey: String,
+            query: String,
+            count: Int,
+            needContent: Boolean,
+        ): String {
+            toolStarted.complete(Unit)
+            releaseTool.await()
+            return """{"search_results":[]}"""
+        }
+    }
+
     /** Emits a first line, then several long bursts, then waits for the test to finish. */
-    private class BurstStreamGateway : DirectorGateway {
+    private class BurstStreamGateway : StatusTestGateway() {
         val firstEmitted = CompletableDeferred<Unit>()
         val more = CompletableDeferred<Unit>()
         val finish = CompletableDeferred<Unit>()
@@ -362,26 +483,7 @@ class ChatTimelineFollowUiTest {
                 delay(140)
             }
             finish.await()
-            return ModelCompletion(
-                content = emitted.get().toString(),
-                reasoning = null,
-                toolCalls = emptyList(),
-                usage = null,
-                finishReason = "stop",
-            )
+            return ModelCompletion(emitted.get().toString(), null, emptyList(), null, "stop")
         }
-
-        override suspend fun webSearch(
-            providerId: String,
-            apiKey: String,
-            query: String,
-            count: Int,
-            needContent: Boolean,
-        ): String = """{"search_results":[]}"""
-
-        override suspend fun fetch(providerId: String, apiKey: String, url: String): String =
-            """{"content":""}"""
-
-        override suspend fun testApiKey(providerId: String, apiKey: String, sessionId: String) = Unit
     }
 }
