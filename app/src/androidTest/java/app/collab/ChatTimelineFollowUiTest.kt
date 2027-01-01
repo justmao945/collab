@@ -77,7 +77,7 @@ class ChatTimelineFollowUiTest {
 
         val header = bounds("assistant_header")
         val streamText = bounds("assistant_stream_text")
-        assertGap("streamed text under header", streamText.top - header.bottom, 8f * density)
+        assertGap("streamed text under header", streamText.top - header.bottom, 12f * density)
         RedesignScreens.capture("chat_streaming_status")
 
         // Emit several long bursts while the list stays latched; the last row must stay pinned so

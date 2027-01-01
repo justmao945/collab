@@ -365,4 +365,5 @@
     <string name="director_retry_action">Retry</string>
     <string name="director_retry_description">Retry this message</string>
     <string name="director_retry_failed">Could not retry this message.</string>
+    <string name="message_time_separator">·</string>
 </resources>

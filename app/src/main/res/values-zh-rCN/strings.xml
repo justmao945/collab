@@ -365,4 +365,5 @@
     <string name="director_retry_action">重试</string>
     <string name="director_retry_description">重试这条消息</string>
     <string name="director_retry_failed">无法重试这条消息。</string>
+    <string name="message_time_separator">·</string>
 </resources>

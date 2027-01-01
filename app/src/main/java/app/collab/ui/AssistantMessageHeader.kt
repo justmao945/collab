@@ -17,7 +17,7 @@ import app.collab.R
 
 /** Assistant identity row: 24dp brand mark, comfortable optical gap, then the quiet sender label. */
 @Composable
-internal fun AssistantMessageHeader() {
+internal fun AssistantMessageHeader(timeText: String? = null) {
     Row(
         modifier = Modifier.testTag("assistant_header"),
         verticalAlignment = Alignment.CenterVertically,
@@ -31,5 +31,15 @@ internal fun AssistantMessageHeader() {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontWeight = FontWeight.SemiBold,
         )
+        if (timeText != null) {
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = "${stringResource(R.string.message_time_separator)} $timeText",
+                style = MaterialTheme.typography.labelMedium,
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.Normal,
+            )
+        }
     }
 }

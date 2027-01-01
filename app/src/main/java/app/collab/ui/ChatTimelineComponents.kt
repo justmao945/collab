@@ -62,6 +62,10 @@ import app.collab.director.DirectorPhase
 import app.collab.model.WorkerDisplay
 import app.collab.model.WorkerSummary
 import app.collab.showsStatusBar
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 
@@ -177,6 +181,16 @@ private fun UserBubble(item: TimelineItem) {
                 modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
             )
         }
+        messageTimeText(item.createdAt)?.let { timeText ->
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = timeText,
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("timeline_user_time"),
+            )
+        }
     }
 }
 
@@ -197,18 +211,12 @@ private fun AssistantRow(
             .padding(top = 4.dp, bottom = 12.dp)
             .testTag("timeline_assistant"),
     ) {
-        AssistantMessageHeader()
+        AssistantMessageHeader(messageTimeText(item.createdAt))
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .then(
-                    when {
-                        !hasBody -> Modifier
-                        item.activePhase == null -> Modifier.padding(top = 4.dp)
-                        else -> Modifier.padding(top = 8.dp)
-                    },
-                ),
+                .then(if (hasBody) Modifier.padding(top = 12.dp) else Modifier),
         ) {
             when {
                 item.status == ChatStore.STATUS_ERROR_NO_KEY -> ErrorMessage(
@@ -262,6 +270,30 @@ private fun AssistantRow(
         RetryRow(item, onRetry)
     }
 }
+
+/** Local 24-hour message time; older-than-today messages carry their date prefix. */
+internal fun formatMessageTime(
+    epochMillis: Long,
+    zone: ZoneId = ZoneId.systemDefault(),
+    nowMillis: Long = System.currentTimeMillis(),
+): String {
+    val timestamp = Instant.ofEpochMilli(epochMillis).atZone(zone)
+    val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
+    return if (timestamp.toLocalDate() == today) {
+        TIME_ONLY_FORMATTER.format(timestamp)
+    } else {
+        DATE_TIME_FORMATTER.format(timestamp)
+    }
+}
+
+private fun messageTimeText(createdAt: Long): String? =
+    if (createdAt > 0L && createdAt != Long.MAX_VALUE) formatMessageTime(createdAt) else null
+
+private val TIME_ONLY_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
+
+private val DATE_TIME_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("MM-dd HH:mm", Locale.ROOT)
 
 @Composable
 private fun TaskCard(
