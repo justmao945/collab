@@ -108,6 +108,7 @@ fun PairScannerScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
             .testTag("pair_scanner_screen"),
     ) {
         CollabBackBar(

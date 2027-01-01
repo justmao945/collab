@@ -61,6 +61,7 @@ fun ChildAgentGroupScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
             .testTag("settings_child_agent_group_screen"),
     ) {
         CollabBackBar(

@@ -36,6 +36,8 @@ sealed interface ProviderUsageState {
     data class Ready(val usage: ProviderUsage) : ProviderUsageState
 }
 
+enum class NavDirection { Forward, Back, Replace }
+
 sealed interface AppRoute {
     data object Chat : AppRoute
     data object Tasks : AppRoute
@@ -372,6 +374,7 @@ data class CollabUiState(
     val loading: Boolean = true,
     val databaseFailure: String? = null,
     val route: AppRoute = AppRoute.Chat,
+    val navDirection: NavDirection = NavDirection.Forward,
     val draft: String = "",
     val timeline: List<TimelineItem> = emptyList(),
     val directorActive: Boolean = false,

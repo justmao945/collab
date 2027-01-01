@@ -63,6 +63,7 @@ internal fun TimelineFollowEffect(
         var lastFirstIndex: Int? = null
         var lastFirstOffset = 0
         var lastItemCount = -1
+        var initialPositionPending = true
         var dragPending = false
         val mainHandler = Handler(Looper.getMainLooper())
         suspend fun afterLayout() = suspendCancellableCoroutine<Unit> { cont ->
@@ -143,6 +144,17 @@ internal fun TimelineFollowEffect(
                     val itemDelta = frame.timelineSize - lastItemCount
                     lastItemCount = frame.timelineSize
                     if (next != TimelineChipState.AtBottom || frame.lastItemIndex < 0) {
+                        if (frame.lastItemIndex >= 0) initialPositionPending = false
+                        return@collect
+                    }
+                    if (initialPositionPending) {
+                        initialPositionPending = false
+                        val restored = frame.firstVisibleIndex != null &&
+                            (frame.firstVisibleIndex > 0 || frame.firstVisibleOffset > 0)
+                        if (restored) return@collect
+                        val atEnd = frame.lastVisibleIndex == frame.lastItemIndex &&
+                            frame.bottomGapPx <= frame.afterContentPaddingPx
+                        if (!atEnd) listState.scrollToItem(frame.lastItemIndex)
                         return@collect
                     }
                     when {

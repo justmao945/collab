@@ -304,17 +304,21 @@ class CollabViewModel(
         val previousRoute = _uiState.value.route
         if (route == previousRoute) return
         writeBackStack(RouteStack.replace(readBackStack(), previousRoute, route))
-        applyRoute(route, previousRoute)
+        applyRoute(route, previousRoute, NavDirection.Replace)
     }
 
     /** Deep-link entry always unwinds back to the Chat root. */
     fun openDeepLink(route: AppRoute) {
         val previousRoute = _uiState.value.route
         writeBackStack(listOf(AppRoute.Chat))
-        applyRoute(route, previousRoute)
+        applyRoute(route, previousRoute, NavDirection.Replace)
     }
 
-    internal fun applyRoute(route: AppRoute, previousRoute: AppRoute) {
+    internal fun applyRoute(
+        route: AppRoute,
+        previousRoute: AppRoute,
+        direction: NavDirection = NavDirection.Forward,
+    ) {
         val wasProviderRoute = previousRoute.isProviderRoute()
         val isProviderRoute = route.isProviderRoute()
         val leavingProviders = wasProviderRoute && !isProviderRoute
@@ -324,7 +328,7 @@ class CollabViewModel(
         _uiState.update {
             it.copy(
                 route = route,
-                childAgentDetail = if (route is AppRoute.ChildAgentDetail) it.childAgentDetail else null,
+                navDirection = direction,
                 childAgentDetailLoading = if (route is AppRoute.ChildAgentDetail) {
                     it.childAgentDetailLoading
                 } else {
@@ -335,8 +339,6 @@ class CollabViewModel(
                 } else {
                     null
                 },
-                providerKeyLoaded = if (leavingProviders) emptyMap() else it.providerKeyLoaded,
-                providerKeysLoadedReady = if (leavingProviders) false else it.providerKeysLoadedReady,
                 keyTestStatus = if (leavingProviders) emptyMap() else it.keyTestStatus,
                 keyTestRunning = if (leavingProviders) null else it.keyTestRunning,
                 pairingOrigin = if (route == AppRoute.PairScanner) null else it.pairingOrigin,

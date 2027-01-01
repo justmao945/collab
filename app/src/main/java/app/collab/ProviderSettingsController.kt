@@ -63,8 +63,12 @@ class ProviderSettingsController(
         providerUsageFetchAt[provider.id] = System.currentTimeMillis()
         val loadToken = providerUsageLoadSeq.incrementAndGet()
         providerUsageLoadTokens[provider.id] = loadToken
-        update {
-            it.copy(providerUsage = it.providerUsage + (provider.id to ProviderUsageState.Loading))
+        update { current ->
+            val existing = current.providerUsage[provider.id]
+            current.copy(
+                providerUsage = current.providerUsage +
+                    (provider.id to providerUsageWhileReloading(existing)),
+            )
         }
         scope.launch {
             val result = container.fetchProviderUsage(provider.id)
@@ -183,3 +187,7 @@ class ProviderSettingsController(
         }
     }
 }
+
+/** Keeps an already loaded usage card visible while a background refresh runs. */
+internal fun providerUsageWhileReloading(existing: ProviderUsageState?): ProviderUsageState =
+    if (existing is ProviderUsageState.Ready) existing else ProviderUsageState.Loading

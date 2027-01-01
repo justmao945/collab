@@ -51,6 +51,6 @@ internal fun CollabViewModel.navigateBackRoute(): Boolean {
     if (current == AppRoute.Chat) return false
     val result = RouteStack.pop(readBackStack(), current)
     writeBackStack(result.stack)
-    applyRoute(result.route, current)
+    applyRoute(result.route, current, NavDirection.Back)
     return true
 }

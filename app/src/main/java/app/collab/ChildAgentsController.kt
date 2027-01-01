@@ -21,6 +21,7 @@ internal class ChildAgentsController(
     private val setMessage: (UiText) -> Unit,
 ) {
     private var detailJob: Job? = null
+    private var loadedDetailKey: Pair<String, String?>? = null
 
     fun cancelDetail() {
         detailJob?.cancel()
@@ -29,10 +30,16 @@ internal class ChildAgentsController(
 
     fun loadDetail(agentId: String, nodeId: String? = null) {
         detailJob?.cancel()
-        update {
-            it.copy(
-                childAgentDetail = null,
-                childAgentDetailLoading = true,
+        val key = agentId to nodeId
+        var hasCached = false
+        update { current ->
+            val cached = current.childAgentDetail?.takeIf {
+                it.id == agentId && loadedDetailKey == key
+            }
+            hasCached = cached != null
+            current.copy(
+                childAgentDetail = cached,
+                childAgentDetailLoading = cached == null,
                 childAgentDetailError = null,
             )
         }
@@ -41,6 +48,7 @@ internal class ChildAgentsController(
             if (currentRoute() != AppRoute.ChildAgentDetail(agentId, nodeId)) return@launch
             val detail = result.getOrNull()
             if (detail != null) {
+                loadedDetailKey = key
                 update {
                     it.copy(
                         childAgentDetail = detail,
@@ -49,12 +57,16 @@ internal class ChildAgentsController(
                     )
                 }
             } else {
-                update {
-                    it.copy(
-                        childAgentDetail = null,
-                        childAgentDetailLoading = false,
-                        childAgentDetailError = errorText(result.exceptionOrNull()),
-                    )
+                update { current ->
+                    if (hasCached && current.childAgentDetail != null) {
+                        current.copy(childAgentDetailLoading = false)
+                    } else {
+                        current.copy(
+                            childAgentDetail = null,
+                            childAgentDetailLoading = false,
+                            childAgentDetailError = errorText(result.exceptionOrNull()),
+                        )
+                    }
                 }
             }
         }

@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.Collab" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.Collab" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FFF5F6FA</item>
+        <item name="android:windowSplashScreenBackground">#FFF5F6FA</item>
+    </style>
 </resources>

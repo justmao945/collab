@@ -54,6 +54,7 @@ fun MemoryScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
             .testTag("memory_screen"),
     ) {
         CollabBackBar(

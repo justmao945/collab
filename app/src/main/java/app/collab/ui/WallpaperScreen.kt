@@ -63,6 +63,7 @@ fun WallpaperScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
             .testTag("settings_wallpaper_screen"),
     ) {
         CollabBackBar(

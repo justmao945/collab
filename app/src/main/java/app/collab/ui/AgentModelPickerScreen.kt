@@ -105,6 +105,7 @@ fun AgentModelPickerScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
             .testTag("agent_model_picker_screen"),
     ) {
         CollabBackBar(

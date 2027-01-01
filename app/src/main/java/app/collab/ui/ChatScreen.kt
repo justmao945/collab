@@ -42,6 +42,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -67,6 +68,7 @@ import kotlinx.coroutines.launch
 fun ChatScreen(
     state: CollabUiState,
     viewModel: CollabViewModel,
+    initialComposerHeightPx: Int = 0,
     onComposerHeightChanged: (Int) -> Unit = {},
 ) {
     val container = (LocalContext.current.applicationContext as CollabApplication).container
@@ -91,7 +93,7 @@ fun ChatScreen(
             viewModel.retryPrompt(promptId)
         }
     }
-    var composerHeightPx by remember { mutableIntStateOf(0) }
+    var composerHeightPx by remember { mutableIntStateOf(initialComposerHeightPx) }
     val density = LocalDensity.current
     val bottomInsets = WindowInsets.navigationBars.union(WindowInsets.ime)
     val composerHeightDp = with(density) { composerHeightPx.toDp() }
@@ -121,14 +123,9 @@ fun ChatScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(Color.Transparent)
             .testTag("chat_screen"),
     ) {
-        WallpaperBackdrop(
-            wallpaperId = state.wallpaper,
-            customAvailable = state.customWallpaperAvailable,
-            modifier = Modifier.fillMaxSize(),
-        )
         Box(
             modifier = Modifier
                 .fillMaxSize()
