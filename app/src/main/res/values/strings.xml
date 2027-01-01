@@ -192,7 +192,7 @@
     <string name="child_agent_context_window_label">Context window</string>
     <string name="child_agent_default">default</string>
     <string name="child_agent_model_customized">Customized</string>
-    <string name="child_agent_model_choose">Tap to change model</string>
+    <string name="child_agent_model_choose">Change</string>
     <string name="child_agent_effort_override_hint">Set on this phone for this tier; applies when new subtasks are created. Restore defaults to follow the Node config.</string>
     <string name="child_agent_reset_model_override">Restore defaults</string>
     <string name="child_agent_tier_model_picker_hint">Child agents run on the Node using its model keys. Model and thinking effort are saved on this phone and apply to new subtasks for this tier.</string>
