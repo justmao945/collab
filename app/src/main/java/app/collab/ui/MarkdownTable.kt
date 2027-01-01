@@ -304,7 +304,6 @@ internal class MarkdownTableSpan(
                 cellPaint.color = textColor
                 if (rowIndex < headerRows) cellPaint.isFakeBoldText = true
                 val cellWidth = (columnWidths[column] - 2 * cellHorizontalPadding).coerceAtLeast(0)
-                prepareInlineCodeSpans(source, cellWidth)
                 val layout = StaticLayout.Builder.obtain(source, 0, source.length, cellPaint, cellWidth)
                     .setAlignment(cell?.alignment ?: Layout.Alignment.ALIGN_NORMAL)
                     .setLineSpacing(0f, MARKDOWN_LINE_SPACING_MULTIPLIER)

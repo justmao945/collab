@@ -71,7 +71,6 @@ internal fun buildStackedTable(
                 )
             }
         }
-        prepareInlineCodeSpans(source, innerWidth)
         val layout = StaticLayout.Builder.obtain(source, 0, source.length, valuePaint, innerWidth)
             .setLineSpacing(0f, MARKDOWN_LINE_SPACING_MULTIPLIER)
             .setIncludePad(false)

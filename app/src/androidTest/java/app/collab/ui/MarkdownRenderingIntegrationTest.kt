@@ -6,6 +6,7 @@ import android.graphics.Color as AndroidColor
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.text.Layout
 import android.text.Spanned
 import android.text.TextPaint
 import android.util.TypedValue
@@ -28,8 +29,6 @@ import io.noties.markwon.core.spans.CodeBlockSpan as NativeCodeBlockSpan
 import io.noties.markwon.core.spans.CodeSpan as NativeCodeSpan
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.math.ceil
-import kotlin.math.floor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -219,93 +218,93 @@ class MarkdownRenderingIntegrationTest {
     }
 
     @Test
-    fun inlineCodeUsesBodyTypefaceWithoutBackgroundAndSmallPadding() {
-        val density = InstrumentationRegistry.getInstrumentation()
-            .targetContext.resources.displayMetrics.density
+    fun inlineCodeUsesBodyMediumTypefaceWithoutBackgroundOrPadding() {
         for (fontSize in listOf(13f, 18f)) {
             val rendered = render("see `projectId` here\n\nand `collab` now", fontSize)
             val text = rendered.view.text as Spanned
             assertFalse(
-                "inline code must not add NBSP for space-free tokens at ${fontSize}sp",
+                "inline code must not add NBSP at ${fontSize}sp",
                 text.toString().contains('\u00A0'),
             )
             assertEquals(0, text.getSpans(0, text.length, NativeCodeSpan::class.java).size)
-            val spans = text.getSpans(0, text.length, MarkdownInlineCodeSpan::class.java)
+            val spans = text.getSpans(0, text.length, MarkdownInlineCodeTextSpan::class.java)
                 .sortedBy { text.getSpanStart(it) }
             assertEquals(2, spans.size)
             assertEquals("projectId", text.spanText(spans[0]))
             assertEquals("collab", text.spanText(spans[1]))
 
             val layout = requireNotNull(rendered.view.layout)
-            val padding = rendered.style.inlineCodeHorizontalPadding.toFloat()
-            assertEquals(
-                "inline code horizontal padding must be 2dp: $padding",
-                2f * density,
-                padding,
-                1f,
-            )
+            val expectedTypeface = Typeface.create(MARKDOWN_MEDIUM_FAMILY, Typeface.NORMAL)
             for (span in spans) {
-                assertTrue(
-                    "inline code must use the body typeface, not monospace",
-                    span.typeface != Typeface.MONOSPACE && span.typeface.isBold == false,
+                val paint = TextPaint(rendered.view.paint)
+                span.updateMeasureState(paint)
+                assertEquals(
+                    "inline code must use the medium body typeface at ${fontSize}sp",
+                    expectedTypeface,
+                    paint.typeface,
                 )
+                assertTrue(
+                    "inline code must not be monospace at ${fontSize}sp",
+                    paint.typeface != Typeface.MONOSPACE,
+                )
+                assertEquals(
+                    "inline code must keep the body text size at ${fontSize}sp",
+                    rendered.view.paint.textSize,
+                    paint.textSize,
+                    0.01f,
+                )
+                assertEquals("inline code must use codeInk", rendered.style.codeInk, paint.color)
+                assertEquals("inline code must paint no background", 0, paint.bgColor)
                 val start = text.getSpanStart(span)
                 val end = text.getSpanEnd(span)
-                val paint = TextPaint(rendered.view.paint).apply { typeface = span.typeface }
                 val glyphWidth = paint.measureText(text, start, end)
                 val bounds = selectionBounds(layout, start, end)
                 assertTrue(
-                    "inline code must reserve ~padding per side at ${fontSize}sp: " +
-                        "bounds=${bounds.width()} glyph=$glyphWidth padding=$padding",
-                    bounds.width() >= glyphWidth + 2f * padding - 1f &&
-                        bounds.width() <= glyphWidth + 2f * padding + 2f,
+                    "inline code must keep normal glyph advance without painted padding at ${fontSize}sp: " +
+                        "bounds=${bounds.width()} glyph=$glyphWidth",
+                    kotlin.math.abs(bounds.width() - glyphWidth) <= 1.5f,
                 )
             }
         }
     }
 
     @Test
-    fun inlineCodePaintsNoBackgroundAndKeepsGlyphsInsidePadding() {
+    fun inlineCodePaintsNoBackgroundAndKeepsGlyphsInsideViewBounds() {
         val rendered = render("see `projectId` here", 15f)
         val text = rendered.view.text as Spanned
         val layout = requireNotNull(rendered.view.layout)
-        val span = text.getSpans(0, text.length, MarkdownInlineCodeSpan::class.java).single()
+        val span = text.getSpans(0, text.length, MarkdownInlineCodeTextSpan::class.java).single()
         val start = text.getSpanStart(span)
         val end = text.getSpanEnd(span)
         val line = layout.getLineForOffset(start)
         val bounds = selectionBounds(layout, start, end)
-        val padding = rendered.style.inlineCodeHorizontalPadding.toFloat()
         val bitmap = rendered.bitmap
-        val midY = (layout.getLineTop(line) + layout.getLineBottom(line)) / 2
-
         assertTrue(
-            "inline code left padding must leave the background untouched",
-            isMagenta(bitmap.getPixel((bounds.left + padding / 2f).toInt(), midY)),
+            "inline code bounds must stay inside the layout: bounds=$bounds width=${layout.width}",
+            bounds.left >= -0.5f && bounds.right <= layout.width + 0.5f,
         )
-        assertTrue(
-            "inline code right padding must leave the background untouched",
-            isMagenta(bitmap.getPixel((bounds.right - padding / 2f).toInt(), midY)),
-        )
-        var inkMinX = Int.MAX_VALUE
-        var inkMaxX = -1
-        val xStart = floor(bounds.left + padding).toInt().coerceAtLeast(0)
-        val xEnd = ceil(bounds.right - padding).toInt().coerceAtMost(bitmap.width - 1)
+        for (index in start until end) {
+            val x = layout.getPrimaryHorizontal(index)
+            assertTrue(
+                "inline code char $index must stay inside the layout width: x=$x width=${layout.width}",
+                x >= -0.5f && x <= layout.width + 0.5f,
+            )
+        }
+        var inkPixels = 0
+        var backgroundPixels = 0
+        val left = bounds.left.toInt().coerceIn(0, bitmap.width - 1)
+        val right = bounds.right.toInt().coerceIn(0, bitmap.width - 1)
         val yStart = layout.getLineTop(line).coerceAtLeast(0)
         val yEnd = layout.getLineBottom(line).coerceAtMost(bitmap.height - 1)
         for (y in yStart..yEnd) {
-            for (x in xStart..xEnd) {
-                if (isInk(bitmap.getPixel(x, y))) {
-                    if (x < inkMinX) inkMinX = x
-                    if (x > inkMaxX) inkMaxX = x
-                }
+            for (x in left..right) {
+                val pixel = bitmap.getPixel(x, y)
+                if (isInk(pixel)) inkPixels++
+                if (isMagenta(pixel)) backgroundPixels++
             }
         }
-        assertTrue("inline code glyphs must render", inkMaxX >= inkMinX)
-        assertTrue(
-            "inline code ink must stay clear of horizontal padding: " +
-                "ink=${inkMinX - bounds.left}..${inkMaxX - bounds.left} pad=$padding",
-            inkMinX >= bounds.left + padding - 2f && inkMaxX <= bounds.right - padding + 2f,
-        )
+        assertTrue("inline code glyphs must render", inkPixels > 0)
+        assertTrue("inline code must not paint a background fill", backgroundPixels > 0)
     }
 
     @Test
@@ -393,6 +392,7 @@ class MarkdownRenderingIntegrationTest {
                 setPadding(0, 0, 0, 0)
                 setBackgroundColor(AndroidColor.TRANSPARENT)
                 includeFontPadding = false
+                hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
                 setLineSpacing(0f, MARKDOWN_LINE_SPACING_MULTIPLIER)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSizeSp)
                 setTextColor(AndroidColor.BLACK)

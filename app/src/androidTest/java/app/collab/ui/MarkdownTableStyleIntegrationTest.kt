@@ -83,7 +83,7 @@ class MarkdownTableStyleIntegrationTest {
     }
 
     @Test
-    fun t3InlineCodeCellsStaySingleLineAt10dpPadding() {
+    fun t3InlineCodeCellsFitAt10dpPadding() {
         val markdown = "| 字段 | 类型 | 默认值 |\n| --- | --- | --- |\n" +
             "| requestId | string | — |\n" +
             "| effort | string | max |\n" +
@@ -103,6 +103,20 @@ class MarkdownTableStyleIntegrationTest {
         assertEquals("requestId must stay on one line", 1, requestCell.lineCount)
         assertEquals("profileId must stay on one line", 1, profileCell.lineCount)
         assertEquals("profileId", profileCell.text.toString())
+        val profileText = profileCell.text as Spanned
+        assertTrue(
+            "table cell inline code must not rewrite spaces to NBSP",
+            profileText.none { it == '\u00A0' },
+        )
+        assertTrue(
+            "profileId must use the stateless inline code span",
+            profileText.getSpans(0, profileText.length, MarkdownInlineCodeTextSpan::class.java).isNotEmpty(),
+        )
+        assertTrue(
+            "profileId cell must not clip its text",
+            profileCell.getLineRight(0) <= profileCell.width + 1f &&
+                profileCell.getLineLeft(0) >= -1f,
+        )
     }
 
     @Test
@@ -207,10 +221,14 @@ class MarkdownTableStyleIntegrationTest {
             "stacked label must use the body typeface, not monospace",
             labelPaint.typeface != Typeface.MONOSPACE,
         )
-        assertEquals("stacked label must use the medium body typeface", markdownBodyMediumTypeface(), labelPaint.typeface)
+        assertEquals(
+            "stacked label must use the medium body typeface",
+            Typeface.create(MARKDOWN_MEDIUM_FAMILY, Typeface.NORMAL),
+            labelPaint.typeface,
+        )
         assertTrue(
             "stacked header labels must not be inline-code spans",
-            stackedText.getSpans(0, labelEnd, MarkdownInlineCodeSpan::class.java).isEmpty(),
+            stackedText.getSpans(0, labelEnd, MarkdownInlineCodeTextSpan::class.java).isEmpty(),
         )
     }
 
@@ -297,7 +315,7 @@ class MarkdownTableStyleIntegrationTest {
     }
 
     @Test
-    fun inlineCodeInTableCellHasNoBackgroundAndSmallPadding() {
+    fun inlineCodeInTableCellUsesBodyMediumInkWithoutBackground() {
         val rendered = render("| a | b |\n| --- | --- |\n| `code` | d |", 15f)
         val text = rendered.view.text as Spanned
         val layout = requireNotNull(rendered.view.layout)
@@ -305,12 +323,32 @@ class MarkdownTableStyleIntegrationTest {
         val table = text.getSpans(0, text.length, MarkdownTableSpan::class.java).single()
         val cellLayout = requireNotNull(table.cellLayout(1, 0))
         val cellText = cellLayout.text as Spanned
+        assertEquals("code", cellText.toString())
+        assertTrue(
+            "table cell inline code must not rewrite spaces to NBSP",
+            cellText.none { it == '\u00A0' },
+        )
         val codeSpan = cellText.getSpans(
             0,
             cellText.length,
-            MarkdownInlineCodeSpan::class.java,
+            MarkdownInlineCodeTextSpan::class.java,
         ).single()
-        assertTrue("table cell inline code must use body typeface", codeSpan.typeface != Typeface.MONOSPACE)
+        val glyphPaint = TextPaint(cellLayout.paint)
+        codeSpan.updateMeasureState(glyphPaint)
+        assertEquals(
+            "table cell inline code must use the medium body typeface",
+            Typeface.create(MARKDOWN_MEDIUM_FAMILY, Typeface.NORMAL),
+            glyphPaint.typeface,
+        )
+        assertTrue("table cell inline code must not be monospace", glyphPaint.typeface != Typeface.MONOSPACE)
+        assertEquals("table cell inline code must use codeInk", rendered.style.codeInk, glyphPaint.color)
+        assertEquals(
+            "table cell inline code must keep the body text size",
+            cellLayout.paint.textSize,
+            glyphPaint.textSize,
+            0.01f,
+        )
+        assertEquals("table cell inline code must paint no background", 0, glyphPaint.bgColor)
         val tableLine = layout.getLineForOffset(text.getSpanStart(table))
         val originX = table.columnLeft(0) + rendered.style.tableCellPadding
         val originY = layout.getLineTop(tableLine) + table.rowTop(1) +
@@ -323,48 +361,37 @@ class MarkdownTableStyleIntegrationTest {
             selectionPath,
         )
         selectionPath.computeBounds(selection, true)
-        val padding = rendered.style.inlineCodeHorizontalPadding.toFloat()
-        val density = InstrumentationRegistry.getInstrumentation()
-            .targetContext.resources.displayMetrics.density
-        assertEquals("cell inline code padding must be 2dp", 2f * density, padding, 1f)
-        val glyphPaint = TextPaint(rendered.view.paint).apply { typeface = codeSpan.typeface }
         val glyphWidth = glyphPaint.measureText(
             cellText,
             cellText.getSpanStart(codeSpan),
             cellText.getSpanEnd(codeSpan),
         )
         assertTrue(
-            "inline code in cells must reserve only ~padding per side: " +
-                "selection=${selection.width()} glyph=$glyphWidth padding=$padding",
-            selection.width() >= glyphWidth + 2f * padding - 1f &&
-                selection.width() <= glyphWidth + 2f * padding + 2f,
+            "inline code in cells must keep normal glyph advance without painted padding: " +
+                "selection=${selection.width()} glyph=$glyphWidth",
+            kotlin.math.abs(selection.width() - glyphWidth) <= 1.5f,
+        )
+        assertTrue(
+            "inline code in cells must stay inside the cell width: selection=$selection width=${cellLayout.width}",
+            selection.left >= -0.5f && selection.right <= cellLayout.width + 0.5f,
         )
         val boxLeft = originX + selection.left
         val boxRight = originX + selection.right
-        val midY = originY + (cellLayout.getLineTop(0) + cellLayout.getLineBottom(0)) / 2
-        assertTrue(
-            "inline-code left padding must leave the background untouched in cells",
-            isMagenta(bitmap.getPixel((boxLeft + padding / 2f).toInt(), midY)),
-        )
-        assertTrue(
-            "inline-code right padding must leave the background untouched in cells",
-            isMagenta(bitmap.getPixel((boxRight - padding / 2f).toInt(), midY)),
-        )
-        var inkFound = false
-        val xStart = ceil(boxLeft + padding).toInt().coerceAtLeast(0)
-        val xEnd = floor(boxRight - padding).toInt().coerceAtMost(bitmap.width - 1)
+        val xStart = ceil(boxLeft).toInt().coerceAtLeast(0)
+        val xEnd = floor(boxRight).toInt().coerceAtMost(bitmap.width - 1)
         val yStart = (originY + cellLayout.getLineTop(0)).coerceAtLeast(0)
         val yEnd = (originY + cellLayout.getLineBottom(0)).coerceAtMost(bitmap.height - 1)
+        var inkFound = false
+        var backgroundFound = false
         for (y in yStart..yEnd) {
             for (x in xStart..xEnd) {
-                if (isInk(bitmap.getPixel(x, y))) {
-                    inkFound = true
-                    break
-                }
+                val pixel = bitmap.getPixel(x, y)
+                if (isInk(pixel)) inkFound = true
+                if (isMagenta(pixel)) backgroundFound = true
             }
-            if (inkFound) break
         }
         assertTrue("table cell code glyphs must render", inkFound)
+        assertTrue("table cell inline code must not paint a background fill", backgroundFound)
     }
 
     @Test

@@ -6,16 +6,13 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.text.Layout
 import android.text.Spanned
-import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.style.LeadingMarginSpan
 import android.text.style.LineBackgroundSpan
 import android.text.style.LineHeightSpan
 import android.text.style.MetricAffectingSpan
-import android.text.style.ReplacementSpan
 import android.widget.TextView
 import java.lang.ref.WeakReference
-import kotlin.math.ceil
 import kotlin.math.max
 
 internal data class MarkdownSpanRange<T>(
@@ -26,112 +23,23 @@ internal data class MarkdownSpanRange<T>(
 
 internal const val MARKDOWN_MEDIUM_FAMILY = "sans-serif-medium"
 
-internal fun markdownBodyMediumTypeface(): Typeface =
-    Typeface.create(MARKDOWN_MEDIUM_FAMILY, Typeface.NORMAL)
-
-internal fun prepareInlineCodeSpans(text: CharSequence, availableWidth: Int) {
-    val spanned = text as? Spanned ?: return
-    if (availableWidth <= 0) return
-    for (span in spanned.getSpans(0, spanned.length, MarkdownInlineCodeSpan::class.java)) {
-        span.prepare(availableWidth)
-    }
-}
-
 /**
- * Whole-token replacement span for inline code. Keeping the token a single replacement unit
- * prevents the line breaker from splitting it at hyphens, span edges or between characters, while
- * the text keeps its real characters (spaces are turned into NBSP by the visitor) for copy and
- * selection. The body typeface and 2dp horizontal padding are painted here with no background;
- * an over-wide token decomposes into an internal wrapped layout as a last resort.
+ * Inline code is plain text with the body size and medium weight, no background and no painted
+ * padding. MetricAffectingSpan keeps it stateless so cached Spanned instances can be shared and
+ * StaticLayout wraps long tokens natively at line and character boundaries.
  */
-internal class MarkdownInlineCodeSpan(
-    private val textColor: Int,
-    private val horizontalPadding: Float,
-) : ReplacementSpan() {
-    internal val typeface: Typeface = markdownBodyMediumTypeface()
-    private var maxWidth = Int.MAX_VALUE
-    private var wrappedLayout: StaticLayout? = null
-    private var wrappedHeight = 0
-    private var wrappedInnerWidth = 0
-
-    fun prepare(availableWidth: Int) {
-        maxWidth = availableWidth
+internal class MarkdownInlineCodeTextSpan(private val textColor: Int) : MetricAffectingSpan() {
+    override fun updateMeasureState(paint: TextPaint) {
+        apply(paint)
     }
 
-    private fun styledPaint(paint: Paint): TextPaint =
-        TextPaint(paint).apply {
-            typeface = this@MarkdownInlineCodeSpan.typeface
-            color = textColor
-            bgColor = 0
-        }
-
-    private fun wrapLayout(
-        paint: TextPaint,
-        text: CharSequence,
-        start: Int,
-        end: Int,
-    ): StaticLayout {
-        val innerWidth = (maxWidth - 2f * horizontalPadding).toInt().coerceAtLeast(1)
-        val key = innerWidth * 31 + paint.textSize.toInt()
-        val cached = wrappedLayout
-        if (cached != null && wrappedInnerWidth == key) return cached
-        val token = text.subSequence(start, end).toString()
-        val layout = StaticLayout.Builder.obtain(token, 0, token.length, paint, innerWidth)
-            .setIncludePad(false)
-            .setLineSpacing(0f, 1f)
-            .build()
-        wrappedLayout = layout
-        wrappedInnerWidth = key
-        wrappedHeight = layout.height
-        return layout
+    override fun updateDrawState(drawState: TextPaint) {
+        apply(drawState)
     }
 
-    override fun getSize(
-        paint: Paint,
-        text: CharSequence,
-        start: Int,
-        end: Int,
-        fm: Paint.FontMetricsInt?,
-    ): Int {
-        val styled = styledPaint(paint)
-        val total = ceil(styled.measureText(text, start, end) + 2f * horizontalPadding).toInt()
-        if (maxWidth > 0 && total > maxWidth) {
-            wrapLayout(styled, text, start, end)
-            fm?.let {
-                it.ascent = -wrappedHeight
-                it.top = -wrappedHeight
-                it.descent = 0
-                it.bottom = 0
-            }
-            return maxWidth
-        }
-        wrappedLayout = null
-        wrappedHeight = 0
-        fm?.let { styled.getFontMetricsInt(it) }
-        return total
-    }
-
-    override fun draw(
-        canvas: Canvas,
-        text: CharSequence,
-        start: Int,
-        end: Int,
-        x: Float,
-        top: Int,
-        y: Int,
-        bottom: Int,
-        paint: Paint,
-    ) {
-        val styled = styledPaint(paint)
-        val layout = wrappedLayout
-        if (layout != null && maxWidth > 0) {
-            canvas.save()
-            canvas.translate(x + horizontalPadding, top.toFloat())
-            layout.draw(canvas)
-            canvas.restore()
-            return
-        }
-        canvas.drawText(text, start, end, x + horizontalPadding, y.toFloat(), styled)
+    private fun apply(paint: TextPaint) {
+        paint.typeface = Typeface.create(MARKDOWN_MEDIUM_FAMILY, Typeface.NORMAL)
+        paint.color = textColor
     }
 }
 

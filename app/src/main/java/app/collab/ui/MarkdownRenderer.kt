@@ -65,7 +65,6 @@ internal data class MarkdownStyle(
     val codeHorizontalPadding: Int,
     val codeVerticalPadding: Int,
     val codeRadius: Int,
-    val inlineCodeHorizontalPadding: Int,
     val paragraphSpacing: Int,
     val listItemSpacing: Int,
     val listSpacing: Int,
@@ -104,7 +103,6 @@ internal data class MarkdownStyle(
                 codeHorizontalPadding = dp(12),
                 codeVerticalPadding = dp(10),
                 codeRadius = dp(12),
-                inlineCodeHorizontalPadding = dp(2),
                 paragraphSpacing = dp(8),
                 listItemSpacing = dp(2),
                 listSpacing = dp(6),
@@ -220,8 +218,7 @@ private class MarkdownCorePlugin(private val style: MarkdownStyle) : CorePlugin(
         builder.on(Code::class.java, object : MarkwonVisitor.NodeVisitor<Code> {
             override fun visit(visitor: MarkwonVisitor, node: Code) {
                 val start = visitor.length()
-                val literal = node.literal.replace(' ', '\u00A0')
-                visitor.builder().append(literal)
+                visitor.builder().append(node.literal)
                 val end = visitor.length()
                 if (end <= start) return
                 visitor.setSpansForNodeOptional(node, start)
@@ -235,10 +232,7 @@ private class MarkdownCorePlugin(private val style: MarkdownStyle) : CorePlugin(
     override fun configureSpansFactory(builder: MarkwonSpansFactory.Builder) {
         super.configureSpansFactory(builder)
         builder.setFactory(Code::class.java, SpanFactory { _, _ ->
-            MarkdownInlineCodeSpan(
-                textColor = style.codeInk,
-                horizontalPadding = style.inlineCodeHorizontalPadding.toFloat(),
-            )
+            MarkdownInlineCodeTextSpan(textColor = style.codeInk)
         })
         val codeBlockFactory = SpanFactory { _, _ ->
             MarkdownCodeBlockSpan(

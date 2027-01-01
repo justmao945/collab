@@ -7,17 +7,20 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.text.Layout
+import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.style.MetricAffectingSpan
+import android.text.style.ReplacementSpan
 import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.ui.graphics.Color
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlin.math.abs
 import kotlin.math.ceil
-import kotlin.math.floor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -25,9 +28,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Pixel + layout assertions for inline code: body typeface, no background, 2dp horizontal
- * padding per side, whole-token line breaking (no mid-token split), NBSP for spaces inside a
- * token, and trailing CJK punctuation staying on the token's line.
+ * Pixel + layout assertions for inline code: medium body typeface, body text size, codeInk color,
+ * no background fill and no painted horizontal padding, real spaces preserved in the text,
+ * native wrapping at normal break opportunities, long-token wrapping inside the line width, and
+ * trailing CJK punctuation staying off the start of a line.
  */
 @RunWith(AndroidJUnit4::class)
 class MarkdownInlineCodeSpacingIntegrationTest {
@@ -87,234 +91,257 @@ class MarkdownInlineCodeSpacingIntegrationTest {
     }
 
     @Test
-    fun inlineCodeUsesBodyTypefaceAndSmallPaddingInEnglishCjkAndHeading() {
-        val density = InstrumentationRegistry.getInstrumentation()
-            .targetContext.resources.displayMetrics.density
+    fun inlineCodeUsesBodyMediumTypefaceWithoutPaddingOrBackground() {
         for (markdown in listOf("see `projectId` here", "文字`代码`文字", "# 标题 `代码` 结尾")) {
             val rendered = render(markdown, 15f)
             val text = rendered.view.text as Spanned
-            val span = text.getSpans(0, text.length, MarkdownInlineCodeSpan::class.java).single()
-            assertTrue(
-                "inline code must use the body typeface, not monospace: $markdown",
-                span.typeface != Typeface.MONOSPACE,
-            )
-            val padding = rendered.style.inlineCodeHorizontalPadding.toFloat()
+            val span = text.getSpans(0, text.length, MarkdownInlineCodeTextSpan::class.java).single()
+            val start = text.getSpanStart(span)
+            val end = text.getSpanEnd(span)
+            val basePaint = TextPaint(rendered.view.paint)
+            for (style in text.getSpans(start, end, MetricAffectingSpan::class.java)) {
+                if (style !is MarkdownInlineCodeTextSpan) style.updateMeasureState(basePaint)
+            }
+            val paint = TextPaint(basePaint)
+            span.updateMeasureState(paint)
             assertEquals(
-                "inline code padding must be 2dp per side: $padding",
-                2f * density,
-                padding,
-                1f,
+                "inline code must use the medium body typeface: $markdown",
+                Typeface.create(MARKDOWN_MEDIUM_FAMILY, Typeface.NORMAL),
+                paint.typeface,
             )
-            val layout = requireNotNull(rendered.view.layout)
-            val bounds = selectionBounds(layout, text, span)
-            val glyphWidth = measureCodeGlyphs(rendered.view, text, span)
             assertTrue(
-                "inline code must reserve only ~padding per side: " +
-                    "bounds=${bounds.width()} glyph=$glyphWidth padding=$padding markdown=$markdown",
-                bounds.width() >= glyphWidth + 2f * padding - 1f &&
-                    bounds.width() <= glyphWidth + 2f * padding + 2f,
+                "inline code must not be monospace: $markdown",
+                paint.typeface != Typeface.MONOSPACE,
             )
-            val line = layout.getLineForOffset(text.getSpanStart(span))
-            assertNoBackgroundPaint(
-                rendered = rendered,
-                rect = bounds,
-                glyphWidth = glyphWidth,
-                originX = 0,
-                lineTop = layout.getLineTop(line),
-                lineBottom = layout.getLineBottom(line),
-                label = markdown,
+            assertEquals(
+                "inline code must preserve the surrounding text size: $markdown",
+                basePaint.textSize,
+                paint.textSize,
+                0.01f,
+            )
+            assertEquals("inline code must use codeInk", rendered.style.codeInk, paint.color)
+            assertEquals("inline code must paint no background", 0, paint.bgColor)
+
+            val layout = requireNotNull(rendered.view.layout)
+            val bounds = selectionBounds(layout, start, end)
+            val glyphWidth = paint.measureText(text, start, end)
+            assertTrue(
+                "inline code must keep its normal glyph advance without painted padding: " +
+                    "bounds=${bounds.width()} glyph=$glyphWidth markdown=$markdown",
+                abs(bounds.width() - glyphWidth) <= 1.5f,
+            )
+            assertTrue(
+                "inline code must stay within the layout width: bounds=$bounds width=${layout.width}",
+                bounds.left >= -0.5f && bounds.right <= layout.width + 0.5f,
             )
         }
     }
 
     @Test
-    fun inlineCodeInTableCellHasNoBackgroundAndSmallPadding() {
+    fun inlineCodeInTableCellUsesBodyMediumInkWithoutBackground() {
         val rendered = render("| name | value |\n| --- | --- |\n| `projectId` | ok |", 15f)
         val text = rendered.view.text as Spanned
-        val outerLayout = requireNotNull(rendered.view.layout)
         val table = text.getSpans(0, text.length, MarkdownTableSpan::class.java).single()
         val cellLayout = requireNotNull(table.cellLayout(1, 0))
         val cellText = cellLayout.text as Spanned
-        val span = cellText.getSpans(0, cellText.length, MarkdownInlineCodeSpan::class.java).single()
-        assertTrue("table cell inline code must use body typeface", span.typeface != Typeface.MONOSPACE)
-        val rect = selectionBounds(cellLayout, cellText, span)
-        val glyphWidth = measureCodeGlyphs(rendered.view, cellText, span)
-        val padding = rendered.style.inlineCodeHorizontalPadding.toFloat()
-        assertEquals("cell inline code padding must be 2dp per side", 2f * cellDensity(), padding, 1f)
-        assertTrue(
-            "cell inline code must reserve only ~padding per side: " +
-                "rect=${rect.width()} glyph=$glyphWidth padding=$padding",
-            rect.width() >= glyphWidth + 2f * padding - 1f &&
-                rect.width() <= glyphWidth + 2f * padding + 2f,
+        assertEquals("projectId", cellText.toString())
+        assertFalse(
+            "table cell inline code must not contain NBSP",
+            cellText.any { it == '\u00A0' },
         )
-        val cellPadding = rendered.style.tableCellPadding
-        val tableLine = outerLayout.getLineForOffset(text.getSpanStart(table))
-        val cellOriginX = table.columnLeft(0) + cellPadding
-        val cellOriginY = outerLayout.getLineTop(tableLine) +
-            table.rowTop(1) + rendered.style.tableCellVerticalPadding
-        assertNoBackgroundPaint(
-            rendered = rendered,
-            rect = rect,
-            glyphWidth = glyphWidth,
-            originX = cellOriginX,
-            lineTop = cellOriginY + cellLayout.getLineTop(0),
-            lineBottom = cellOriginY + cellLayout.getLineBottom(0),
-            label = "table cell",
+        val span = cellText.getSpans(0, cellText.length, MarkdownInlineCodeTextSpan::class.java).single()
+        val paint = TextPaint(cellLayout.paint)
+        span.updateMeasureState(paint)
+        assertEquals(
+            "table cell inline code must use the medium body typeface",
+            Typeface.create(MARKDOWN_MEDIUM_FAMILY, Typeface.NORMAL),
+            paint.typeface,
+        )
+        assertTrue("table cell inline code must not be monospace", paint.typeface != Typeface.MONOSPACE)
+        assertEquals("table cell inline code must use codeInk", rendered.style.codeInk, paint.color)
+        assertEquals(
+            "table cell inline code must keep the body text size",
+            cellLayout.paint.textSize,
+            paint.textSize,
+            0.01f,
+        )
+        assertEquals("table cell inline code must paint no background", 0, paint.bgColor)
+        val start = cellText.getSpanStart(span)
+        val end = cellText.getSpanEnd(span)
+        val bounds = selectionBounds(cellLayout, start, end)
+        val glyphWidth = paint.measureText(cellText, start, end)
+        assertTrue(
+            "cell inline code must keep its normal glyph advance without painted padding: " +
+                "bounds=${bounds.width()} glyph=$glyphWidth",
+            abs(bounds.width() - glyphWidth) <= 1.5f,
+        )
+        assertTrue(
+            "cell inline code must stay inside the cell width: bounds=$bounds width=${cellLayout.width}",
+            bounds.left >= -0.5f && bounds.right <= cellLayout.width + 0.5f,
         )
     }
 
     @Test
-    fun inlineCodeSpacesBecomeNbspWithinToken() {
+    fun inlineCodeSpacesStayNormalAndWrapAtSpaces() {
         val rendered = render("run `foo bar` now", 15f)
         val text = rendered.view.text as Spanned
-        val span = text.getSpans(0, text.length, MarkdownInlineCodeSpan::class.java).single()
-        val start = text.getSpanStart(span)
-        val end = text.getSpanEnd(span)
-        assertEquals("foo\u00A0bar", text.subSequence(start, end).toString())
-        assertEquals("run foo\u00A0bar now", text.toString())
         assertFalse(
-            "inline code token must not contain a breakable space",
-            text.subSequence(start, end).any { it == ' ' },
+            "inline code must not rewrite spaces to NBSP",
+            text.any { it == '\u00A0' },
         )
+        val span = text.getSpans(0, text.length, MarkdownInlineCodeTextSpan::class.java).single()
+        assertEquals("foo bar", text.subSequence(text.getSpanStart(span), text.getSpanEnd(span)).toString())
+        assertEquals("run foo bar now", text.toString())
+
+        val narrow = render("run `foo bar` now", 15f, widthPx = 200)
+        val narrowText = narrow.view.text as Spanned
+        assertEquals("run foo bar now", narrowText.toString())
+        assertFalse("narrow inline code must not contain NBSP", narrowText.any { it == '\u00A0' })
+        val narrowLayout = requireNotNull(narrow.view.layout)
+        assertTrue("inline code with spaces must wrap at native break opportunities", narrowLayout.lineCount > 1)
+        for (line in 0 until narrowLayout.lineCount) {
+            assertTrue(
+                "line right must stay inside the width: ${narrowLayout.getLineRight(line)} > ${narrowLayout.width}",
+                narrowLayout.getLineRight(line) <= narrowLayout.width + 1f,
+            )
+            assertTrue(
+                "line left must stay inside the width: ${narrowLayout.getLineLeft(line)}",
+                narrowLayout.getLineLeft(line) >= -1f,
+            )
+        }
     }
 
     @Test
-    fun inlineCodeTokenStaysWholeWithTrailingCjkPunctuation() {
-        val paragraph = "当前唯一项目 `craft` 的活跃子代理数为 0，位于节点 `just-lecoo-minipro`："
+    fun inlineCodeCjkParagraphKeepsClosingPunctuationOffLineStart() {
+        val paragraph = "当前唯一项目 `craft` 的活跃子代理数为 0，位于节点 `just-lecoo-minipro`。（`craft`）"
         val rendered = render(paragraph, 15f, widthPx = 900)
         val text = rendered.view.text as Spanned
         val layout = requireNotNull(rendered.view.layout)
         assertTrue("paragraph must wrap on the test width", layout.lineCount > 1)
-        val spans = text.getSpans(0, text.length, MarkdownInlineCodeSpan::class.java)
+        assertFalse("inline code must not rewrite text to NBSP", text.any { it == '\u00A0' })
+        val spans = text.getSpans(0, text.length, MarkdownInlineCodeTextSpan::class.java)
             .sortedBy { text.getSpanStart(it) }
-        assertEquals(2, spans.size)
+        assertEquals(3, spans.size)
         assertEquals("craft", text.spanText(spans[0]))
         assertEquals("just-lecoo-minipro", text.spanText(spans[1]))
+        assertEquals("craft", text.spanText(spans[2]))
         for (span in spans) {
             val start = text.getSpanStart(span)
             val end = text.getSpanEnd(span)
-            assertFalse(
-                "inline code token must not contain breakable spaces",
-                text.subSequence(start, end).any { it == ' ' },
+            for (index in start until end) {
+                val line = layout.getLineForOffset(index)
+                val x = layout.getPrimaryHorizontal(index)
+                assertTrue(
+                    "inline code char $index must stay on screen: x=$x width=${layout.width}",
+                    x >= -0.5f && x <= layout.width + 0.5f,
+                )
+                assertTrue(
+                    "inline code char $index must lie inside its line bounds",
+                    index >= layout.getLineStart(line) && index < layout.getLineEnd(line),
+                )
+            }
+        }
+        for (index in text.indices) {
+            if (text[index] in "，。：）") {
+                assertTrue(
+                    "closing CJK punctuation '${text[index]}' must not start a line",
+                    layout.getLineStart(layout.getLineForOffset(index)) != index,
+                )
+            }
+        }
+        for (line in 0 until layout.lineCount) {
+            assertTrue(
+                "line right must stay inside the width: ${layout.getLineRight(line)} > ${layout.width}",
+                layout.getLineRight(line) <= layout.width + 1f,
             )
-            assertEquals(
-                "inline code token ${text.spanText(span)} must stay on one line",
-                layout.getLineForOffset(start),
-                layout.getLineForOffset(end - 1),
+            assertTrue(
+                "line left must stay inside the width: ${layout.getLineLeft(line)}",
+                layout.getLineLeft(line) >= -1f,
             )
         }
-        val colon = text.indexOf('：')
-        assertTrue("trailing colon must follow the token", colon >= text.getSpanEnd(spans[1]))
-        assertEquals(
-            "trailing ： must not start a line",
-            layout.getLineForOffset(text.getSpanEnd(spans[1]) - 1),
-            layout.getLineForOffset(colon),
-        )
-        assertTrue(
-            "trailing ： must not sit at the line start",
-            layout.getLineStart(layout.getLineForOffset(colon)) != colon,
-        )
     }
 
     @Test
-    fun longInlineCodeWrapsAcrossLinesAsLastResort() {
+    fun longInlineCodeWrapsNativelyAcrossLines() {
         val code = "abcdefghij".repeat(30)
         val rendered = render("prefix `$code` suffix", 15f)
         val text = rendered.view.text as Spanned
         assertEquals("prefix $code suffix", text.toString())
+        assertFalse("long inline code must not contain NBSP", text.any { it == '\u00A0' })
+        val span = text.getSpans(0, text.length, MarkdownInlineCodeTextSpan::class.java).single()
         val layout = requireNotNull(rendered.view.layout)
         assertTrue("over-wide inline code must wrap", layout.lineCount > 1)
-        var inkedLines = 0
+
+        val codePaint = TextPaint(rendered.view.paint)
+        span.updateMeasureState(codePaint)
+        val codeWidth = codePaint.measureText(code)
+        val expectedLines = ceil(codeWidth / layout.width).toInt()
+        assertTrue(
+            "long inline code must span at least $expectedLines lines: ${layout.lineCount}",
+            layout.lineCount >= expectedLines,
+        )
         for (line in 0 until layout.lineCount) {
-            val top = layout.getLineTop(line).coerceAtLeast(0)
-            val bottom = layout.getLineBottom(line).coerceAtMost(rendered.bitmap.height)
-            var lineHasInk = false
-            for (y in top until bottom) {
-                for (x in 0 until rendered.bitmap.width) {
-                    if (isInk(rendered.bitmap.getPixel(x, y))) {
-                        lineHasInk = true
-                        break
-                    }
-                }
-                if (lineHasInk) break
+            assertTrue(
+                "line $line right must stay inside width: ${layout.getLineRight(line)} > ${layout.width}",
+                layout.getLineRight(line) <= layout.width + 1f,
+            )
+            assertTrue(
+                "line $line left must stay inside width: ${layout.getLineLeft(line)}",
+                layout.getLineLeft(line) >= -1f,
+            )
+            if (line + 1 < layout.lineCount) {
+                assertTrue(
+                    "lines must not overlap or leave giant gaps between line $line and ${line + 1}: " +
+                        "${layout.getLineBottom(line)} vs ${layout.getLineTop(line + 1)}",
+                    abs(layout.getLineBottom(line) - layout.getLineTop(line + 1)) <= 2,
+                )
             }
-            if (lineHasInk) inkedLines++
         }
-        assertTrue("wrapped inline code must keep rendering: $inkedLines/${layout.lineCount}", inkedLines >= 2)
+        for (index in text.indices) {
+            val x = layout.getPrimaryHorizontal(index)
+            assertTrue(
+                "char $index must stay within [0, width]: x=$x width=${layout.width}",
+                x >= -0.5f && x <= layout.width + 0.5f,
+            )
+        }
+        val reference = StaticLayout.Builder.obtain(
+            copyWithoutReplacementSpans(text),
+            0,
+            text.length,
+            TextPaint(rendered.view.paint),
+            layout.width,
+        )
+            .setIncludePad(false)
+            .setLineSpacing(0f, MARKDOWN_LINE_SPACING_MULTIPLIER)
+            .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+            .build()
+        assertTrue(
+            "wrapped layout height must match a normal text layout without giant gaps: " +
+                "${layout.height} vs ${reference.height} (${layout.lineCount} lines)",
+            layout.height <= reference.height + 1,
+        )
     }
 
-    private fun cellDensity(): Float = InstrumentationRegistry.getInstrumentation()
-        .targetContext.resources.displayMetrics.density
-
-    private fun assertNoBackgroundPaint(
-        rendered: Rendered,
-        rect: RectF,
-        glyphWidth: Float,
-        originX: Int,
-        lineTop: Int,
-        lineBottom: Int,
-        label: String,
-    ) {
-        val padding = rendered.style.inlineCodeHorizontalPadding.toFloat()
-        val bitmap = rendered.bitmap
-        val left = rect.left + originX
-        val right = rect.right + originX
-        val midY = ((lineTop + lineBottom) / 2).coerceIn(0, bitmap.height - 1)
-        assertTrue(
-            "$label left padding must leave the background untouched",
-            isMagenta(bitmap.getPixel((left + padding / 2f).toInt(), midY)),
-        )
-        assertTrue(
-            "$label right padding must leave the background untouched",
-            isMagenta(bitmap.getPixel((right - padding / 2f).toInt(), midY)),
-        )
-        var inkMinX = Int.MAX_VALUE
-        var inkMaxX = -1
-        val xStart = floor(left + padding).toInt().coerceAtLeast(0)
-        val xEnd = ceil(right - padding).toInt().coerceAtMost(bitmap.width - 1)
-        val yStart = lineTop.coerceAtLeast(0)
-        val yEnd = lineBottom.coerceAtMost(bitmap.height - 1)
-        for (y in yStart..yEnd) {
-            for (x in xStart..xEnd) {
-                if (isInk(bitmap.getPixel(x, y))) {
-                    if (x < inkMinX) inkMinX = x
-                    if (x > inkMaxX) inkMaxX = x
-                }
-            }
+    private fun copyWithoutReplacementSpans(source: Spanned): Spanned {
+        val copy = SpannableStringBuilder(source.toString())
+        for (span in source.getSpans(0, source.length, Any::class.java)) {
+            if (span is ReplacementSpan) continue
+            val start = source.getSpanStart(span)
+            val end = source.getSpanEnd(span)
+            if (start >= 0 && end >= 0) copy.setSpan(span, start, end, source.getSpanFlags(span))
         }
-        assertTrue("$label code glyphs must render inside the reserved area", inkMaxX >= inkMinX)
-        assertTrue(
-            "$label padding must stay clear of code ink: " +
-                "ink=${inkMinX - originX} limit=${rect.left + padding} glyph=$glyphWidth",
-            inkMinX - originX >= rect.left + padding - 2f,
-        )
-        assertTrue(
-            "$label right padding must stay clear of code ink: " +
-                "ink=${inkMaxX - originX} limit=${rect.right - padding}",
-            inkMaxX - originX <= rect.right - padding + 2f,
-        )
+        return copy
     }
 
     @Suppress("DEPRECATION")
-    private fun selectionBounds(layout: Layout, text: Spanned, span: Any): RectF {
+    private fun selectionBounds(layout: Layout, start: Int, end: Int): RectF {
         val path = Path()
-        layout.getSelectionPath(text.getSpanStart(span), text.getSpanEnd(span), path)
+        layout.getSelectionPath(start, end, path)
         return RectF().also { path.computeBounds(it, true) }
     }
 
     private fun Spanned.spanText(span: Any): String =
         subSequence(getSpanStart(span), getSpanEnd(span)).toString()
-
-    private fun measureCodeGlyphs(view: MarkdownTextView, text: Spanned, span: MarkdownInlineCodeSpan): Float {
-        val start = text.getSpanStart(span)
-        val end = text.getSpanEnd(span)
-        val paint = TextPaint(view.paint)
-        for (style in text.getSpans(start, end, MetricAffectingSpan::class.java)) {
-            if (style !is MarkdownInlineCodeSpan) style.updateMeasureState(paint)
-        }
-        paint.typeface = span.typeface
-        return paint.measureText(text, start, end)
-    }
 
     private fun render(markdown: String, fontSizeSp: Float, widthPx: Int = 1080): Rendered {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -336,6 +363,7 @@ class MarkdownInlineCodeSpacingIntegrationTest {
                 setPadding(0, 0, 0, 0)
                 setBackgroundColor(AndroidColor.TRANSPARENT)
                 includeFontPadding = false
+                hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
                 setLineSpacing(0f, MARKDOWN_LINE_SPACING_MULTIPLIER)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSizeSp)
                 setTextColor(AndroidColor.BLACK)
@@ -356,19 +384,5 @@ class MarkdownInlineCodeSpacingIntegrationTest {
             rendered = Rendered(view, bitmap, style)
         }
         return rendered
-    }
-
-    private fun isInk(pixel: Int): Boolean {
-        val r = (pixel shr 16) and 0xFF
-        val g = (pixel shr 8) and 0xFF
-        val b = pixel and 0xFF
-        return r < 90 && g < 120 && b < 90
-    }
-
-    private fun isMagenta(pixel: Int): Boolean {
-        val r = (pixel shr 16) and 0xFF
-        val g = (pixel shr 8) and 0xFF
-        val b = pixel and 0xFF
-        return r > 200 && g < 80 && b > 200
     }
 }

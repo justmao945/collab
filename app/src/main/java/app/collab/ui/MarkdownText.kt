@@ -3,6 +3,7 @@ package app.collab.ui
 import android.content.Context
 import android.graphics.Color as AndroidColor
 import android.os.SystemClock
+import android.text.Layout
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.method.LinkMovementMethod
@@ -39,7 +40,6 @@ internal class MarkdownTextView(context: Context) : TextView(context) {
         val width = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
         val spanned = text as? Spanned
         if (width > 0 && spanned != null) {
-            prepareInlineCodeSpans(spanned, width)
             for (table in spanned.getSpans(0, spanned.length, MarkdownTableSpan::class.java)) {
                 table.prepare(width, paint, currentTextColor)
             }
@@ -158,6 +158,7 @@ fun MarkdownText(
                 movementMethod = LinkMovementMethod.getInstance()
                 linksClickable = true
                 includeFontPadding = false
+                hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
                 setLineSpacing(0f, MARKDOWN_LINE_SPACING_MULTIPLIER)
             }
         },

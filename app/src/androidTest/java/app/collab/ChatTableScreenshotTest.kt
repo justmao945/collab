@@ -19,7 +19,8 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.collab.db.TimelineMessageEntity
-import app.collab.ui.MarkdownInlineCodeSpan
+import app.collab.ui.MARKDOWN_MEDIUM_FAMILY
+import app.collab.ui.MarkdownInlineCodeTextSpan
 import app.collab.ui.MarkdownTableSpan
 import app.collab.ui.MarkdownTextView
 import java.io.File
@@ -156,7 +157,7 @@ class ChatTableScreenshotTest {
             .targetContext.resources.displayMetrics.density
         val fontScale = InstrumentationRegistry.getInstrumentation()
             .targetContext.resources.configuration.fontScale
-        val spans = text.getSpans(0, text.length, MarkdownInlineCodeSpan::class.java)
+        val spans = text.getSpans(0, text.length, MarkdownInlineCodeTextSpan::class.java)
             .sortedBy { text.getSpanStart(it) }
         assertEquals("two inline code tokens must render", 2, spans.size)
         assertEquals("craft", spans[0].let { text.subSequence(text.getSpanStart(it), text.getSpanEnd(it)).toString() })
@@ -171,35 +172,61 @@ class ChatTableScreenshotTest {
             val start = text.getSpanStart(span)
             val end = text.getSpanEnd(span)
             assertFalse(
-                "inline code must use the body typeface",
-                span.typeface == Typeface.MONOSPACE,
+                "inline code must not rewrite spaces to NBSP",
+                text.subSequence(start, end).any { it == '\u00A0' },
+            )
+            val paint = TextPaint(view.paint)
+            span.updateMeasureState(paint)
+            assertEquals(
+                "inline code must use the medium body typeface",
+                Typeface.create(MARKDOWN_MEDIUM_FAMILY, Typeface.NORMAL),
+                paint.typeface,
             )
             assertFalse(
-                "inline code token must not contain a breakable space",
-                text.subSequence(start, end).any { it == ' ' || it == '\u00A0' },
+                "inline code must not be monospace",
+                paint.typeface == Typeface.MONOSPACE,
             )
             assertEquals(
-                "inline code token must stay on one line",
-                layout.getLineForOffset(start),
-                layout.getLineForOffset(end - 1),
+                "inline code must use codeInk",
+                view.currentTextColor,
+                paint.color,
             )
+            assertEquals(
+                "inline code must keep the body text size",
+                view.paint.textSize,
+                paint.textSize,
+                0.01f,
+            )
+            for (index in start until end) {
+                val charLine = layout.getLineForOffset(index)
+                val x = layout.getPrimaryHorizontal(index)
+                assertTrue(
+                    "inline code char $index must lie on its line",
+                    index >= layout.getLineStart(charLine) && index < layout.getLineEnd(charLine),
+                )
+                assertTrue(
+                    "inline code char $index must stay on screen: x=$x width=${layout.width}",
+                    x >= -0.5f && x <= layout.width + 0.5f,
+                )
+            }
             val path = Path()
             @Suppress("DEPRECATION")
             layout.getSelectionPath(start, end, path)
             val bounds = RectF().also { path.computeBounds(it, true) }
-            val paint = TextPaint(view.paint).apply { typeface = span.typeface }
             val glyph = paint.measureText(text, start, end)
-            val padEachSide = (bounds.width() - glyph) / 2f
-            assertEquals(
-                "inline code padding must be 2dp per side: $padEachSide dense=$density",
-                2f * density,
-                padEachSide,
-                1f,
+            assertTrue(
+                "inline code must stay inside the view width: bounds=$bounds width=${layout.width}",
+                bounds.left >= -0.5f && bounds.right <= layout.width + 0.5f,
+            )
+            assertTrue(
+                "inline code must keep normal glyph advance without painted padding: " +
+                    "bounds=${bounds.width()} glyph=$glyph",
+                kotlin.math.abs(bounds.width() - glyph) <= 1.5f,
             )
             banner.append("token=${text.subSequence(start, end)} ")
             banner.append("line=${layout.getLineForOffset(start)}..${layout.getLineForOffset(end - 1)} ")
-            banner.append("bounds=${bounds.width()} glyph=$glyph padEachSide=$padEachSide ")
-            banner.append("typeface=${span.typeface}\n")
+            banner.append("bounds=${bounds.width()} glyph=$glyph ")
+            banner.append("typeface=${paint.typeface}\n")
         }
         val colon = text.indexOf('：')
         assertTrue("trailing colon must follow the token", colon >= text.getSpanEnd(spans[1]))
