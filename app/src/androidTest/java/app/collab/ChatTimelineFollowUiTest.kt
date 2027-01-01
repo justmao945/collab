@@ -81,7 +81,7 @@ class ChatTimelineFollowUiTest {
         RedesignScreens.capture("chat_streaming_status")
 
         // Emit several long bursts while the list stays latched; the last row must stay pinned so
-        // its trailing content padding (composer + 12dp) is fully visible above the composer.
+        // its trailing content padding (composer + 28dp) is fully visible above the composer.
         gateway.more.complete(Unit)
         waitForStreamLength(500)
         assertPinnedToBottom()
@@ -256,9 +256,9 @@ class ChatTimelineFollowUiTest {
         composeRule.waitForIdle()
         val row = lastAssistantRowBounds()
         val composerTop = bounds("composer_bar").top
-        val expected = composerTop - 12f * density
+        val expected = composerTop - 28f * density
         // While the reveal loop is catching up, one frame of growth can trail the pin; keep the
-        // row within the approved 12dp-of-bottom tolerance and always above the composer.
+        // row within the approved 28dp-of-bottom tolerance and always above the composer.
         assertEquals(
             "streaming row bottom stays pinned above composer padding: " +
                 "rowBottom=${row.bottom} expected=$expected composerTop=$composerTop",

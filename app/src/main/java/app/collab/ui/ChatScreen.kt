@@ -95,7 +95,8 @@ fun ChatScreen(
     val density = LocalDensity.current
     val bottomInsets = WindowInsets.navigationBars.union(WindowInsets.ime)
     val composerHeightDp = with(density) { composerHeightPx.toDp() }
-    val bottomContentPadding = composerHeightDp + 12.dp
+    // 12dp baseline clearance plus 16dp of extra breathing room above the composer.
+    val bottomContentPadding = composerHeightDp + 28.dp
 
     LaunchedEffect(showContextDetails, currentProviderId) {
         if (showContextDetails) viewModel.refreshProviderUsageIfStale(currentProviderId)

@@ -48,6 +48,10 @@
     <string name="timeline_worker_completion">Received worker completion: %1$s</string>
     <string name="timeline_jump_latest">↓ Latest</string>
     <string name="timeline_jump_latest_description">Jump to the latest message</string>
+    <string name="reply_duration">%1$s s</string>
+    <string name="reply_cache_rate">cache %1$d%%</string>
+    <string name="reply_cost">cost %1$s</string>
+    <string name="reply_cost_unpriced">excl. unpriced fees</string>
 
     <string name="task_cancel_dialog_title">Cancel worker?</string>
     <string name="task_cancel_dialog_worker">Worker: %1$s</string>

@@ -48,6 +48,10 @@
     <string name="timeline_worker_completion">收到子代理完成通知：%1$s</string>
     <string name="timeline_jump_latest">↓ 最新</string>
     <string name="timeline_jump_latest_description">跳到最新消息</string>
+    <string name="reply_duration">%1$s 秒</string>
+    <string name="reply_cache_rate">缓存 %1$d%%</string>
+    <string name="reply_cost">花费 %1$s</string>
+    <string name="reply_cost_unpriced">含未定价费用</string>
 
     <string name="task_cancel_dialog_title">取消子任务？</string>
     <string name="task_cancel_dialog_worker">子任务：%1$s</string>

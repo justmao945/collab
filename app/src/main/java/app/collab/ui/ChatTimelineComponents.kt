@@ -59,8 +59,12 @@ import app.collab.R
 import app.collab.TimelineItem
 import app.collab.data.ChatStore
 import app.collab.director.DirectorPhase
+import app.collab.director.formatReplyDuration
 import app.collab.model.WorkerDisplay
 import app.collab.model.WorkerSummary
+import app.collab.provider.ReplyMetrics
+import app.collab.provider.cacheHitPercent
+import app.collab.provider.replyCostSummary
 import app.collab.showsStatusBar
 import java.time.Instant
 import java.time.ZoneId
@@ -205,11 +209,12 @@ private fun AssistantRow(
         ChatStore.STATUS_ERROR_NO_KEY, ChatStore.STATUS_ERROR, ChatStore.STATUS_STOPPED -> true
         else -> item.content.isNotBlank()
     }
+    val footerMetrics = item.replyMetrics?.takeIf { !item.streaming && item.activePhase == null }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 4.dp, bottom = 12.dp)
-            .testTag("timeline_assistant"),
+            .testTag("timeline_assistant")
+            .padding(top = 4.dp, bottom = 24.dp),
     ) {
         AssistantMessageHeader(messageTimeText(item.createdAt))
         Column(
@@ -239,6 +244,9 @@ private fun AssistantRow(
                             markdown = item.content,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
                         )
+                        footerMetrics?.let { metrics ->
+                            ReplyMetricsFooter(metrics)
+                        }
                     }
                     Text(
                         text = stringResource(R.string.message_stopped),
@@ -255,6 +263,9 @@ private fun AssistantRow(
                         streaming = item.streaming,
                         tag = if (item.streaming) "assistant_stream_text" else "markdown_text",
                     )
+                    footerMetrics?.let { metrics ->
+                        ReplyMetricsFooter(metrics)
+                    }
                 }
             }
             item.activePhase?.let { phase ->
@@ -268,6 +279,39 @@ private fun AssistantRow(
             }
         }
         RetryRow(item, onRetry)
+    }
+}
+
+/** Quiet duration / cache-hit / cost footer under a finished assistant reply. */
+@Composable
+private fun ReplyMetricsFooter(metrics: ReplyMetrics) {
+    val style = MaterialTheme.typography.labelSmall.copy(
+        fontSize = 11.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+        fontFeatureSettings = "tnum",
+    )
+    val durationText = stringResource(
+        R.string.reply_duration,
+        formatReplyDuration(metrics.durationMs),
+    )
+    val cacheText = cacheHitPercent(metrics.cachedTokens, metrics.promptTokens)?.let { percent ->
+        stringResource(R.string.reply_cache_rate, percent)
+    }
+    val unpricedLabel = stringResource(R.string.reply_cost_unpriced)
+    val costText = replyCostSummary(metrics, unpricedLabel)?.let { summary ->
+        stringResource(R.string.reply_cost, summary)
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp)
+            .testTag("assistant_reply_metrics"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text = durationText, style = style)
+        if (cacheText != null) Text(text = cacheText, style = style)
+        if (costText != null) Text(text = costText, style = style)
     }
 }
 

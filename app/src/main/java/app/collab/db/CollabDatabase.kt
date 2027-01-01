@@ -4,7 +4,9 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
 import androidx.room.withTransaction
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
@@ -30,7 +32,7 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
         MemoryEntity::class,
         MemoryFtsEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = true,
 )
 abstract class CollabDatabase : RoomDatabase() {
@@ -51,6 +53,13 @@ abstract class CollabDatabase : RoomDatabase() {
     abstract fun memoryDao(): MemoryDao
 }
 
+/** Adds the nullable assistant reply metrics JSON column without touching existing rows. */
+val MIGRATION_8_9: Migration = object : Migration(8, 9) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE timeline_messages ADD COLUMN replyMetrics TEXT")
+    }
+}
+
 object CollabDatabaseFactory {
     const val DB_NAME = "collab.db"
 
@@ -58,9 +67,8 @@ object CollabDatabaseFactory {
     private var sqlCipherLoaded = false
 
     /**
-     * Opens the SQLCipher-encrypted Room database. There is a single current schema: any
-     * version mismatch (including an older installed schema) is explicitly destructive and
-     * recreates the encrypted database rather than preserving incompatible local data.
+     * Opens the SQLCipher-encrypted Room database. Every schema version bump ships an explicit
+     * Migration; Room refuses to open when a migration path is missing and never drops user data.
      */
     fun open(context: Context, passphrase: ByteArray): CollabDatabase {
         require(passphrase.size == 32) { "SQLCipher passphrase must be 32 bytes" }
@@ -73,7 +81,7 @@ object CollabDatabaseFactory {
             DB_NAME,
         )
             .openHelperFactory(factory)
-            .fallbackToDestructiveMigration()
+            .addMigrations(MIGRATION_8_9)
             .build()
     }
 

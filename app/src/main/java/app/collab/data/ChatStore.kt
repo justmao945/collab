@@ -8,6 +8,8 @@ import app.collab.db.TimelineDao
 import app.collab.db.TimelineMessageEntity
 import app.collab.db.TransactionRunner
 import app.collab.model.WorkerSummary
+import app.collab.net.NodeJson
+import app.collab.provider.ReplyMetrics
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -66,7 +68,12 @@ class ChatStore(
         content: String,
         status: String = STATUS_COMPLETE,
         createdAt: Long = clock(),
+        replyMetrics: ReplyMetrics? = null,
     ) {
+        val existing = timelineDao.getById(id)
+        val encodedMetrics = replyMetrics?.let {
+            NodeJson.encodeToString(ReplyMetrics.serializer(), it)
+        } ?: existing?.replyMetrics
         timelineDao.upsert(
             TimelineMessageEntity(
                 id = id,
@@ -75,6 +82,7 @@ class ChatStore(
                 createdAt = createdAt,
                 status = status,
                 kind = KIND_CHAT,
+                replyMetrics = encodedMetrics,
             ),
         )
     }

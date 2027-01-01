@@ -16,6 +16,7 @@ data class TimelineMessageEntity(
     val refId: String? = null,
     val title: String? = null,
     val reasoning: String? = null,
+    val replyMetrics: String? = null,
 )
 
 @Entity(tableName = "context_checkpoint")

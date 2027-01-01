@@ -22,9 +22,11 @@ import app.collab.model.PairedNode
 import app.collab.model.STATUS_RUNNING
 import app.collab.model.WorkerSummary
 import app.collab.model.shortNodeId
+import app.collab.net.NodeJson
 import app.collab.net.SyncStatus
 import app.collab.provider.ProviderQuota
 import app.collab.provider.ProviderUsage
+import app.collab.provider.ReplyMetrics
 
 sealed interface ProviderUsageState {
     data object Loading : ProviderUsageState
@@ -182,6 +184,7 @@ data class TimelineItem(
     val title: String? = null,
     val streaming: Boolean = false,
     val activePhase: DirectorPhase? = null,
+    val replyMetrics: ReplyMetrics? = null,
 )
 
 enum class FunctionItem { TASKS, SETTINGS }
@@ -299,6 +302,9 @@ object UiLogic {
         status = message.status,
         refId = message.refId,
         title = message.title,
+        replyMetrics = message.replyMetrics?.let { raw ->
+            runCatching { NodeJson.decodeFromString(ReplyMetrics.serializer(), raw) }.getOrNull()
+        },
     )
 
     const val STREAMING_ITEM_ID = "__streaming__"

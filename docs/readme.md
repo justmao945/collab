@@ -154,7 +154,7 @@ Gradle wrapper `gradlew` 在仓库根目录（不是 `app/`）。本机的 JDK/A
 - **定时任务**：「任务」页的「定时」分段。列表为只读展示，定时任务通过聊天里的 `schedule` 工具创建或更新（间隔 ≥15 分钟或每日 HH:MM）；内置的「整理记忆」会带内置标记。
 - **Release 签名**：签名配置在仓库外的 `~/.local/share/collab/signing.properties`（也可用环境变量 `COLLAB_SIGNING_PROPERTIES` 指定其他路径），包含 `storeFile`、`storePassword`、`keyAlias`、`keyPassword` 四个键；`storeFile` 为相对路径时相对于该 properties 文件所在目录解析。不要提交或打印真实密码。
 - **安装 Release APK**：先 `./gradlew :app:assembleRelease`，再执行 `adb install -r app/build/outputs/apk/release/app-release.apk`。
-- **数据库与升级**：Room 版本 8，数据库 `collab.db` 使用 SQLCipher 加密，并启用了 `fallbackToDestructiveMigration()`。任何表结构版本变化都会重建本地数据库而不是迁移：聊天记录、记忆、本地密钥与配对信息都会清空，需要重新配对并重新登录模型服务。
+- **数据库与升级**：Room 版本 9，数据库 `collab.db` 使用 SQLCipher 加密。每次表结构版本升级都提供显式 SQL `Migration`（如 `MIGRATION_8_9`），不使用破坏性回退；缺少迁移路径时 Room 会拒绝打开数据库，而不是清空或重建本地数据。
 
 ## 安全说明
 

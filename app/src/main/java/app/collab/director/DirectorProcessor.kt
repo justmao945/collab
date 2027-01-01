@@ -222,6 +222,7 @@ internal class DirectorTriggerProcessor(
         startRound: Int,
         memoryOnlyContent: Map<String, String> = emptyMap(),
     ): Boolean {
+        val turnMetrics = TurnMetricsAccumulator(turnStartedAt = clock())
         val totalBudget = totalRoundBudget()
         val segmentSize = maxRounds.coerceAtLeast(1)
         var current = work
@@ -236,6 +237,7 @@ internal class DirectorTriggerProcessor(
                 startRound = nextStart,
                 roundBudget = minOf(segmentSize, totalBudget - roundsSpent),
                 memoryOnlyContent = memoryOnlyContent,
+                metrics = turnMetrics,
             )
             roundsSpent += segment.roundsRun
             if (segment.finished) return true
@@ -255,6 +257,7 @@ internal class DirectorTriggerProcessor(
         startRound: Int,
         roundBudget: Int,
         memoryOnlyContent: Map<String, String> = emptyMap(),
+        metrics: TurnMetricsAccumulator,
     ): RoundSegmentOutcome {
         var round = startRound
         val toolSpecs = tools.specs()
@@ -279,6 +282,7 @@ internal class DirectorTriggerProcessor(
                 provider = provider,
                 memoryOnlyContent = memoryOnlyContent,
             )
+            val roundStartedAt = clock()
             val completion = streamDirectorRound(
                 gateway = gateway,
                 settings = settings,
@@ -287,6 +291,13 @@ internal class DirectorTriggerProcessor(
                 apiKey = apiKey,
                 messages = wireMessages,
                 tools = toolSpecs,
+            )
+            val roundFinishedAt = clock()
+            metrics.recordUsage(
+                usage = completion.usage,
+                providerId = provider.id,
+                modelId = agentSettings.modelId,
+                atMillis = roundStartedAt,
             )
             currentCoroutineContext().ensureActive()
             val toolCalls = context.normalizeToolCalls(completion.toolCalls, round)
@@ -329,6 +340,7 @@ internal class DirectorTriggerProcessor(
                     content = visibleContent,
                     status = ChatStore.STATUS_COMPLETE,
                     createdAt = assistantMessage.createdAt,
+                    replyMetrics = metrics.snapshot(roundFinishedAt),
                 )
             }
             state.update { it.copy(streamingText = "") }
