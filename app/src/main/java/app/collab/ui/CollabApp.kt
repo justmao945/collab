@@ -178,6 +178,7 @@ fun CollabApp(viewModel: CollabViewModel) {
                             )
                             AppRoute.Wallpaper -> WallpaperScreen(state = state, viewModel = viewModel)
                             AppRoute.Memory -> MemoryScreen(state = state, viewModel = viewModel)
+                            AppRoute.Permissions -> PermissionsScreen(viewModel = viewModel)
                             AppRoute.Node -> NodeSettingsScreen(state = state, viewModel = viewModel)
                             AppRoute.PairScanner -> PairScannerScreen(state = state, viewModel = viewModel)
                         }

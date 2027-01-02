@@ -61,6 +61,7 @@ sealed interface AppRoute {
     data object ScheduledAgentModel : AppRoute
     data object Wallpaper : AppRoute
     data object Memory : AppRoute
+    data object Permissions : AppRoute
     data object Node : AppRoute
     data object PairScanner : AppRoute
 }
@@ -91,6 +92,7 @@ object RouteCodec {
         AppRoute.ScheduledAgentModel -> "settings:agents:scheduled-model"
         AppRoute.Wallpaper -> "settings:wallpaper"
         AppRoute.Memory -> "settings:memory"
+        AppRoute.Permissions -> "settings:permissions"
         AppRoute.Node -> "settings:node"
         AppRoute.PairScanner -> "pair"
     }
@@ -142,6 +144,7 @@ object RouteCodec {
             raw == "settings:agents:scheduled-model" -> AppRoute.ScheduledAgentModel
             raw == "settings:wallpaper" -> AppRoute.Wallpaper
             raw == "settings:memory" -> AppRoute.Memory
+            raw == "settings:permissions" -> AppRoute.Permissions
             raw == "settings:node" -> AppRoute.Node
             raw == "pair" -> AppRoute.PairScanner
             // Saved routes from removed About and Node config/child-editor screens fall back safely.
@@ -178,6 +181,7 @@ object RouteCodec {
         AppRoute.ScheduledAgentModel -> AppRoute.ScheduledAgent
         AppRoute.Wallpaper -> AppRoute.Settings
         AppRoute.Memory -> AppRoute.Settings
+        AppRoute.Permissions -> AppRoute.Settings
         AppRoute.Node -> AppRoute.Settings
         AppRoute.PairScanner -> AppRoute.Node
     }

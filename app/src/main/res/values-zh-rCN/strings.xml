@@ -123,6 +123,22 @@
     <string name="node_unpaired_hint">扫描电脑端 collab-node 显示的二维码即可添加节点。配对支持局域网与中继。节点配置和模型服务密钥保留在电脑端；此应用只显示只读能力。</string>
 
     <string name="settings_title">设置</string>
+    <string name="settings_permissions">权限与后台运行</string>
+    <string name="settings_permissions_subtitle">电池优化、自启动与后台保活</string>
+    <string name="settings_permissions_hint">点击权限项前往系统设置开启；返回后状态会自动刷新。</string>
+    <string name="keepalive_card_title">流式后台保活已内置</string>
+    <string name="keepalive_card_body">聊天或子智能体任务运行时，已自动开启前台服务并持有 CPU/Wi-Fi 唤醒锁。vivo/iQOO 还需开启下方「忽略电池优化」和「自启动与后台运行」，避免息屏后系统冻结后台进程。</string>
+    <string name="permission_battery_title">忽略电池优化</string>
+    <string name="permission_battery_hint">减少息屏后模型流式连接与后台任务被系统限制</string>
+    <string name="permission_background_title">自启动与后台运行</string>
+    <string name="permission_background_hint">应用信息中设置：电量 → 后台耗电管理 → 允许后台耗电；权限 → 自启动（vivo/iQOO）</string>
+    <string name="permission_notifications_title">通知</string>
+    <string name="permission_notifications_hint">显示后台运行状态与任务完成通知</string>
+    <string name="permission_camera_title">相机</string>
+    <string name="permission_camera_hint">扫码配对 Agent Node</string>
+    <string name="permission_state_on">已开启</string>
+    <string name="permission_state_off">未开启</string>
+    <string name="permission_state_settings">系统设置</string>
     <string name="settings_large_models">大模型</string>
     <string name="settings_agent">智能体</string>
     <string name="settings_node">能力</string>

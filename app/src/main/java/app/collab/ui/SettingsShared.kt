@@ -242,6 +242,7 @@ private fun settingsIconColors(iconRes: Int): List<Color> = when (iconRes) {
     R.drawable.ic_agent -> listOf(Color(0xFFB6A6FF), Color(0xFF7C65F3))
     R.drawable.ic_node -> listOf(Color(0xFF7FE0BD), Color(0xFF30AC83))
     R.drawable.ic_children -> listOf(Color(0xFF7FE0D4), Color(0xFF2CA99A))
+    R.drawable.ic_shield -> listOf(Color(0xFFFFC27A), Color(0xFFE58B2A))
     else -> listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primary)
 }
 

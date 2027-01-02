@@ -1,5 +1,6 @@
 package app.collab.session
 
+import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -7,10 +8,12 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import app.collab.MainActivity
@@ -22,6 +25,9 @@ import app.collab.R
  * process management can still stop the process; this is not an impossible liveness guarantee.
  */
 class DirectorForegroundService : Service() {
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+
     override fun onCreate() {
         super.onCreate()
         activeInstance = this
@@ -32,8 +38,10 @@ class DirectorForegroundService : Service() {
         enterForeground()
         if (wantForeground) {
             state = State.RUNNING
+            acquireLocks()
         } else {
             state = State.STOPPING
+            releaseLocks()
             stopSelf()
         }
     }
@@ -43,12 +51,50 @@ class DirectorForegroundService : Service() {
             enterForeground()
             if (wantForeground) {
                 state = State.RUNNING
+                acquireLocks()
             } else {
                 state = State.STOPPING
+                releaseLocks()
                 stopSelf()
             }
         }
         return START_NOT_STICKY
+    }
+
+    /** Craft-style streaming keep-alive: partial CPU lock + high-perf Wi-Fi lock while active. */
+    @SuppressLint("WifiManagerLeak")
+    @Suppress("DEPRECATION")
+    private fun acquireLocks() {
+        val power = applicationContext.getSystemService(PowerManager::class.java)
+        if (power != null) {
+            val lock = wakeLock ?: power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG).also {
+                it.setReferenceCounted(false)
+                wakeLock = it
+            }
+            runCatching { lock.acquire(WAKE_LOCK_TIMEOUT_MS) }
+        }
+        val wifi = applicationContext.getSystemService(WifiManager::class.java)
+        if (wifi != null) {
+            val lock = wifiLock ?: wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, WIFI_LOCK_TAG).also {
+                it.setReferenceCounted(false)
+                wifiLock = it
+            }
+            if (!lock.isHeld) runCatching { lock.acquire() }
+        }
+        mainHandler.removeCallbacks(lockRefreshRunnable)
+        mainHandler.postDelayed(lockRefreshRunnable, LOCK_REFRESH_INTERVAL_MS)
+    }
+
+    private val lockRefreshRunnable = Runnable {
+        if (wantForeground && state == State.RUNNING) acquireLocks()
+    }
+
+    private fun releaseLocks() {
+        mainHandler.removeCallbacks(lockRefreshRunnable)
+        runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
+        wakeLock = null
+        runCatching { if (wifiLock?.isHeld == true) wifiLock?.release() }
+        wifiLock = null
     }
 
     private fun enterForeground() {
@@ -76,10 +122,12 @@ class DirectorForegroundService : Service() {
         // The OS timed this dataSync service out; do not let onDestroy auto-restart it.
         wantForeground = false
         state = State.STOPPING
+        releaseLocks()
         stopSelf()
     }
 
     override fun onDestroy() {
+        releaseLocks()
         val current = activeInstance === this
         if (current) activeInstance = null
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -119,6 +167,10 @@ class DirectorForegroundService : Service() {
     companion object {
         const val CHANNEL_ID = "director_activity"
         const val NOTIFICATION_ID = 4201
+        internal const val WAKE_LOCK_TAG = "Collab:director"
+        internal const val WIFI_LOCK_TAG = "Collab:director-wifi"
+        private const val WAKE_LOCK_TIMEOUT_MS = 30L * 60L * 1000L
+        private const val LOCK_REFRESH_INTERVAL_MS = 10L * 60L * 1000L
 
         private enum class State { IDLE, STARTING, RUNNING, STOPPING }
 

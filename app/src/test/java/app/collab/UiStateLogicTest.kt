@@ -101,6 +101,7 @@ class UiStateLogicTest {
             AppRoute.AgentModel,
             AppRoute.Wallpaper,
             AppRoute.Memory,
+            AppRoute.Permissions,
             AppRoute.Node,
             AppRoute.PairScanner,
         )
@@ -119,6 +120,7 @@ class UiStateLogicTest {
         assertEquals(AppRoute.Agent, RouteCodec.parent(AppRoute.AgentModel))
         assertEquals(AppRoute.Settings, RouteCodec.parent(AppRoute.Wallpaper))
         assertEquals(AppRoute.Settings, RouteCodec.parent(AppRoute.Memory))
+        assertEquals(AppRoute.Settings, RouteCodec.parent(AppRoute.Permissions))
         assertEquals(AppRoute.Settings, RouteCodec.parent(AppRoute.Node))
         assertEquals(AppRoute.Node, RouteCodec.parent(AppRoute.PairScanner))
         assertEquals(AppRoute.Chat, RouteCodec.decode("unknown-route"))

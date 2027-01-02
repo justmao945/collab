@@ -122,6 +122,14 @@ fun SettingsRootScreen(
                             onClick = { viewModel.navigate(AppRoute.Node) },
                             testTag = "settings_node",
                         )
+                        Hairline(Modifier.padding(start = 66.dp, end = 14.dp))
+                        SettingsRow(
+                            title = stringResource(R.string.settings_permissions),
+                            subtitle = stringResource(R.string.settings_permissions_subtitle),
+                            iconRes = R.drawable.ic_shield,
+                            onClick = { viewModel.navigate(AppRoute.Permissions) },
+                            testTag = "settings_permissions",
+                        )
                     }
                 }
             }
