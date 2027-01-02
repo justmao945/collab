@@ -42,6 +42,7 @@ import app.collab.CollabUiState
 import app.collab.CollabViewModel
 import app.collab.R
 import app.collab.data.MemoryEntry
+import app.collab.data.MemoryStore
 
 @Composable
 fun MemoryScreen(
@@ -245,6 +246,11 @@ private fun MemoryEntryCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                MemoryChip(
+                    text = stringResource(memorySourceLabelRes(entry.source)),
+                    tag = "memory_source_${scopeTag}_${entry.key}",
+                    sourceAccent = true,
+                )
                 MemoryChip(entry.kind)
                 MemoryChip(stringResource(R.string.memory_importance, entry.importance))
                 MemoryChip(relativeTimeLabel(entry.updatedAt))
@@ -253,12 +259,28 @@ private fun MemoryEntryCard(
     }
 }
 
+private fun memorySourceLabelRes(source: String): Int = when (source) {
+    MemoryStore.SOURCE_AUTO -> R.string.memory_source_auto
+    MemoryStore.SOURCE_ASSISTANT -> R.string.memory_source_assistant
+    else -> R.string.memory_source_manual
+}
+
 @Composable
-private fun MemoryChip(text: String) {
+private fun MemoryChip(
+    text: String,
+    tag: String? = null,
+    sourceAccent: Boolean = false,
+) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+            .background(
+                if (sourceAccent) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                },
+            )
             .padding(horizontal = 6.dp, vertical = 2.dp),
     ) {
         Text(
@@ -266,7 +288,13 @@ private fun MemoryChip(text: String) {
             style = MaterialTheme.typography.labelSmall,
             fontSize = 10.5.sp,
             fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (sourceAccent) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            maxLines = 1,
+            modifier = if (tag != null) Modifier.testTag(tag) else Modifier,
         )
     }
 }

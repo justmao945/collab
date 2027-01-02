@@ -215,7 +215,9 @@ internal fun directorToolSpecs(): List<ToolSpec> = listOf(
     ToolSpec(
         name = "memory",
         description = "Manage durable phone-local Director memory (never secrets). Actions: " +
-            "write (key, value, optional projectId/kind/importance 1..5/confidence 0..1/tags); " +
+            "write (key, value, optional projectId/kind/importance 1..5/confidence 0..1/tags; ONLY when the user " +
+            "explicitly asks to remember or states a durable preference/constraint/key architecture decision, " +
+            "never task progress or worker results; disabled in worker_done turns); " +
             "read (optional projectId); forget (key, optional projectId); search (query, optional " +
             "projectId, top_k 1..8, max_tokens 100..600, recency_window_days 1..365); " +
             "consolidate (run the memory consolidation agent to merge duplicates, normalize keys, re-rank importance and prune stale entries; returns real operation counts). " +

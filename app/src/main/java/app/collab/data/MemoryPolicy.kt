@@ -54,7 +54,7 @@ internal object MemoryPolicy {
             return Validation(error = "Memory confidence must be 0..1.")
         }
         val source = when (candidate.source) {
-            MemoryStore.SOURCE_MANUAL, MemoryStore.SOURCE_AUTO -> candidate.source
+            MemoryStore.SOURCE_MANUAL, MemoryStore.SOURCE_ASSISTANT, MemoryStore.SOURCE_AUTO -> candidate.source
             else -> return Validation(error = "Unsupported memory source.")
         }
         val sourceWorkerId = candidate.sourceWorkerId.trim()

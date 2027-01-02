@@ -51,6 +51,7 @@ internal class DirectorMemoryTools(
             importance = importance,
             confidence = confidence,
             tags = tags,
+            source = MemoryStore.SOURCE_ASSISTANT,
         )
         return buildJsonObject {
             put(

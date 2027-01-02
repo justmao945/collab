@@ -141,6 +141,7 @@ class DirectorTools(
         toolCall: ModelToolCall,
         assistantLocalId: String,
         trackProjectScope: Boolean = true,
+        allowMemoryWrite: Boolean = true,
     ): String {
         if (toolCall.name !in toolNames) {
             return error("unknown_tool", "Tool '${toolCall.name.take(80)}' is not allowed.")
@@ -157,7 +158,7 @@ class DirectorTools(
                 "project" -> projectTool(args)
                 "agent" -> agentTool(args)
                 "task" -> taskTool(args, toolCall, assistantLocalId)
-                "memory" -> memoryTool(args)
+                "memory" -> memoryTool(args, allowWrite = allowMemoryWrite)
                 "schedule" -> scheduleTool(args)
                 else -> error("unknown_tool", "Tool is not allowed.")
             }
@@ -266,7 +267,7 @@ class DirectorTools(
         }
     }
 
-    private suspend fun memoryTool(args: JsonObject): String {
+    private suspend fun memoryTool(args: JsonObject, allowWrite: Boolean = true): String {
         val action = args.requireAction(MEMORY_ACTIONS)
         val allowed = when (action) {
             MEMORY_ACTION_WRITE -> setOf(
@@ -281,6 +282,13 @@ class DirectorTools(
             else -> emptySet()
         }
         args.rejectUnknownKeys(allowed)
+        if (action == MEMORY_ACTION_WRITE && !allowWrite) {
+            return error(
+                "memory_write_disabled",
+                "memory write is disabled during worker_done completion turns; " +
+                    "summarize the result in the reply and save memory only when the user explicitly asks.",
+            )
+        }
         return memoryTools.memoryTool(action, args)
     }
 

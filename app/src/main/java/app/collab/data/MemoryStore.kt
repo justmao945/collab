@@ -43,10 +43,10 @@ class MemoryStore(
             val priorEntry = prior.toEntry()
             entry.copy(
                 updatedAt = now,
-                source = if (priorEntry.source == SOURCE_MANUAL || entry.source == SOURCE_MANUAL) {
-                    SOURCE_MANUAL
-                } else {
-                    SOURCE_AUTO
+                source = when {
+                    priorEntry.source == SOURCE_MANUAL || entry.source == SOURCE_MANUAL -> SOURCE_MANUAL
+                    priorEntry.source == SOURCE_ASSISTANT || entry.source == SOURCE_ASSISTANT -> SOURCE_ASSISTANT
+                    else -> SOURCE_AUTO
                 },
                 sourceWorkerId = entry.sourceWorkerId.ifBlank { priorEntry.sourceWorkerId },
                 createdAt = priorEntry.createdAt.takeIf { it > 0 } ?: now,
@@ -70,6 +70,7 @@ class MemoryStore(
         importance: Int = 3,
         confidence: Double = 0.8,
         tags: List<String> = emptyList(),
+        source: String = SOURCE_MANUAL,
     ): MemoryEntry {
         val result = put(
             MemoryCandidate(
@@ -78,7 +79,7 @@ class MemoryStore(
                 kind = kind,
                 importance = importance,
                 confidence = confidence,
-                source = SOURCE_MANUAL,
+                source = source,
                 tags = tags,
             ),
             projectId,
@@ -376,6 +377,7 @@ class MemoryStore(
 
     companion object {
         const val SOURCE_MANUAL = "manual"
+        const val SOURCE_ASSISTANT = "assistant"
         const val SOURCE_AUTO = "auto"
         const val MAX_KEY_CHARS = 128
         const val MAX_VALUE_CHARS = 1024

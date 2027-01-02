@@ -104,9 +104,22 @@ class TasksCardLayoutUiTest {
 
         assertTrue("open touch target >=48dp: ${open.height}", open.height >= 48f * density - 1f)
         assertTrue("title above meta: ${title.top} vs ${meta.top}", title.top < meta.top)
+        // Chat-aligned 3-row card: row 1 has a 32dp icon before the title, while the summary/meta row
+        // below starts at the column's left padding (not indented past the icon like the old card).
         assertTrue(
-            "meta indented next to 48dp tier icon (original card layout): metaLeft=${meta.left} cardLeft=${card.left}",
-            meta.left - card.left >= 68f * density,
+            "title shifted right of 32dp icon: titleLeft=${title.left} cardLeft=${card.left}",
+            title.left - card.left >= 48f * density,
+        )
+        val metaRow = boundsTag("worker_card_meta_row_w1")
+        assertTrue(
+            "summary row starts at column left edge like chat task card: metaRowLeft=${metaRow.left} titleLeft=${title.left}",
+            metaRow.left < title.left && metaRow.left - card.left <= 17f * density,
+        )
+        val metrics = composeRule.onAllNodesWithTag("worker_card_metrics", useUnmergedTree = true)[0]
+            .fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "metrics right-aligned below meta on tier/phase chip row like chat task card",
+            metrics.right <= card.right && metrics.top >= metaRow.top,
         )
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val tabTexts = composeRule.onNodeWithTag("tasks_mode_tasks")

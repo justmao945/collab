@@ -127,6 +127,23 @@ class MemoryStoreTest {
             "assistant:1",
         )
         assertEquals("short answers", parse(write)["memory"]!!.jsonObject["value"]!!.jsonPrimitive.content)
+        assertEquals(MemoryStore.SOURCE_ASSISTANT, store.snapshot().global.first().source)
+        val blockedWrite = tools.execute(
+            ModelToolCall("mw", "memory", """{"action":"write","key":"noise","value":"task result"}"""),
+            "assistant:worker:1",
+            allowMemoryWrite = false,
+        )
+        assertEquals(
+            "memory_write_disabled",
+            parse(blockedWrite)["error"]!!.jsonObject["code"]!!.jsonPrimitive.content,
+        )
+        assertEquals("short answers", store.snapshot().global.first().value)
+        val readWhileWriteDisabled = tools.execute(
+            ModelToolCall("mr", "memory", """{"action":"read"}"""),
+            "assistant:worker:1",
+            allowMemoryWrite = false,
+        )
+        assertEquals(1, parse(readWhileWriteDisabled)["memories"]!!.jsonArray.size)
         tools.execute(
             ModelToolCall(
                 "m2",

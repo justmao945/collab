@@ -17,6 +17,7 @@ internal suspend fun executeDirectorToolBatch(
     tools: DirectorTools,
     toolCalls: List<ModelToolCall>,
     assistantLocalId: String,
+    allowMemoryWrite: Boolean = true,
     clock: () -> Long = System::currentTimeMillis,
     onToolStarted: (name: String, index: Int, count: Int, startedAt: Long) -> Unit = { _, _, _, _ -> },
 ): List<String> {
@@ -25,7 +26,7 @@ internal suspend fun executeDirectorToolBatch(
         currentCoroutineContext().ensureActive()
         onToolStarted(call.name, position + 1, toolCalls.size, clock())
         results += try {
-            tools.execute(call, assistantLocalId)
+            tools.execute(call, assistantLocalId, allowMemoryWrite = allowMemoryWrite)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

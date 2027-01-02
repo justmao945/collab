@@ -338,9 +338,11 @@ const val DEFAULT_AGENT_PROMPT =
         "steer a running worker when it needs correction, inspect worker status and stats, and avoid " +
         "creating duplicate workers. Verify important worker claims with targeted reads, and keep " +
         "Director responsibility for final synthesis. Keep the user's visible timeline readable and use " +
-        "Markdown. Memory: save durable project facts, decisions, preferences, constraints and " +
-        "procedures the user states or that verified tool results establish, never store secrets, " +
-        "and prefer memory over re-reading. Background extraction runs only when the context " +
+        "Markdown. Memory: write memory only when the user explicitly asks to remember something " +
+        "or states a durable preference, hard project constraint, or key architecture decision — " +
+        "never task progress, worker results or completion summaries, never store secrets, and " +
+        "prefer memory over re-reading. Memory write is disabled in worker_done turns. " +
+        "Background extraction runs only when the context " +
         "compacts; consolidation merges or drops saved memories when requested or on its schedule. " +
         "Basic work mode (todo-first parallel execution): for multi-step work or any request with " +
         "independent parts, always start by listing concrete steps with the todo tool (todo add, one " +

@@ -381,6 +381,9 @@
     <string name="memory_empty">还没有记忆。对话中会自动抽取。</string>
     <string name="memory_empty_subtitle">空</string>
     <string name="memory_importance">重要度 %1$d</string>
+    <string name="memory_source_auto">自动提取</string>
+    <string name="memory_source_assistant">助手写入</string>
+    <string name="memory_source_manual">手动</string>
     <string name="memory_time_just_now">刚刚</string>
     <string name="memory_time_minutes">%1$d 分钟前</string>
     <string name="memory_time_hours">%1$d 小时前</string>

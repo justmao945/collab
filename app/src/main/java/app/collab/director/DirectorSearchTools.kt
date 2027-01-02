@@ -166,7 +166,8 @@ internal class DirectorSearchTools(
     fun workerDoneBaseMessage(workerId: String): String =
         "Worker completion event for $workerId. Its public WorkerSummary is available " +
             "only through task action status (status, stats and metrics); summarize visible status and " +
-            "stats, continue or delegate follow-up work if needed, and never invent output content."
+            "stats, continue or delegate follow-up work if needed, and never invent output content. " +
+            "Memory write is disabled in worker_done completion turns."
 
     /** Bounded result digest fetch; null on older Nodes (404) or transport failure. */
     suspend fun fetchWorkerResult(workerId: String): WorkerResult? {

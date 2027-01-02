@@ -145,6 +145,7 @@ internal class DirectorTriggerProcessor(
             prefix = prefix,
             startRound = startRound,
             memoryOnlyContent = memoryOnly,
+            allowMemoryWrite = false,
         )
         chat.markTriggerConsumed(key)
         if (!finished) {
@@ -221,6 +222,7 @@ internal class DirectorTriggerProcessor(
         prefix: String,
         startRound: Int,
         memoryOnlyContent: Map<String, String> = emptyMap(),
+        allowMemoryWrite: Boolean = true,
     ): Boolean {
         val turnMetrics = TurnMetricsAccumulator(turnStartedAt = clock())
         val totalBudget = totalRoundBudget()
@@ -237,6 +239,7 @@ internal class DirectorTriggerProcessor(
                 startRound = nextStart,
                 roundBudget = minOf(segmentSize, totalBudget - roundsSpent),
                 memoryOnlyContent = memoryOnlyContent,
+                allowMemoryWrite = allowMemoryWrite,
                 metrics = turnMetrics,
             )
             roundsSpent += segment.roundsRun
@@ -257,6 +260,7 @@ internal class DirectorTriggerProcessor(
         startRound: Int,
         roundBudget: Int,
         memoryOnlyContent: Map<String, String> = emptyMap(),
+        allowMemoryWrite: Boolean = true,
         metrics: TurnMetricsAccumulator,
     ): RoundSegmentOutcome {
         var round = startRound
@@ -375,6 +379,7 @@ internal class DirectorTriggerProcessor(
                 tools = tools,
                 toolCalls = toolCalls,
                 assistantLocalId = assistantLocalId,
+                allowMemoryWrite = allowMemoryWrite,
                 clock = clock,
                 onToolStarted = { name, index, count, startedAt ->
                     state.update {
