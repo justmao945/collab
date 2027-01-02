@@ -44,7 +44,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -248,7 +247,7 @@ private fun AssistantRow(
                     MarkdownText(
                         markdown = item.content,
                         color = MaterialTheme.colorScheme.onSurface,
-                        fontSize = 15.sp,
+                        fontSize = ASSISTANT_TEXT_FONT_SIZE,
                         streaming = item.streaming,
                         tag = if (item.streaming) "assistant_stream_text" else "markdown_text",
                     )
@@ -263,6 +262,7 @@ private fun AssistantRow(
                     DirectorActivityIndicator(
                         phase,
                         if (hasBody) Modifier else Modifier.padding(top = 8.dp),
+                        activityInfo = item.activityInfo,
                     )
                 }
             }
@@ -345,7 +345,7 @@ private fun TaskCard(
     val activity = worker?.currentActivity?.takeIf { it.isNotBlank() }
     val error = worker?.error?.takeIf { it.isNotBlank() }
     val tier = worker?.let { WorkerCardLogic.tier(it) }
-    val spec = GlassSpec.card(isSystemInDarkTheme())
+    val spec = GlassSpec.timelineTask(isSystemInDarkTheme())
     // Legacy persisted task rows can contain old brief/result in item.content; always ignore it.
     val summary = when {
         error != null -> stringResource(R.string.worker_error_label, error)
@@ -367,73 +367,82 @@ private fun TaskCard(
             .then(clickableModifier)
             .testTag("timeline_task"),
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(11.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            TierIcon(tier = tier, size = 40.dp)
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                TierIcon(tier = tier, size = 32.dp)
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontSize = 14.5.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (worker == null) {
+                    WorkerStatusPill(status = status)
+                }
+                if (workerId != null) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_chevron_right),
+                        contentDescription = null,
+                        tint = LocalCollabColors.current.chevron,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            if (summary.isNotBlank() || !workerNodeLabel.isNullOrBlank()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    WorkerStatusPill(status = status)
-                }
-                if (!workerNodeLabel.isNullOrBlank()) {
-                    NodeBadge(
-                        label = workerNodeLabel,
-                        modifier = Modifier.testTag("timeline_task_node_${workerId.orEmpty()}"),
-                    )
-                }
-                if (worker != null) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        WorkerTierChip(tier = tier)
-                        WorkerPhaseChip(worker = worker)
+                    if (!workerNodeLabel.isNullOrBlank()) {
+                        NodeBadge(
+                            label = workerNodeLabel,
+                            modifier = Modifier.testTag("timeline_task_node_${workerId.orEmpty()}"),
+                        )
                     }
-                    WorkerMetricsLine(worker = worker)
-                }
-                if (summary.isNotBlank()) {
-                    Text(
-                        text = summary,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontSize = 12.5.sp,
-                        lineHeight = 18.sp,
-                        color = if (error != null) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    if (summary.isNotBlank()) {
+                        Text(
+                            text = summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = 12.5.sp,
+                            lineHeight = 18.sp,
+                            color = if (error != null) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
-            if (workerId != null) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_chevron_right),
-                    contentDescription = null,
-                    tint = LocalCollabColors.current.chevron,
-                    modifier = Modifier.size(18.dp),
-                )
+            if (worker != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    WorkerTierChip(tier = tier)
+                    WorkerPhaseChip(worker = worker)
+                    Spacer(Modifier.weight(1f))
+                    WorkerMetricsLine(worker = worker)
+                }
             }
         }
     }

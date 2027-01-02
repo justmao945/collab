@@ -38,6 +38,14 @@ internal data class GlassSpec(
             )
         }
 
+        /** Translucent task card over the chat wallpaper, still high-contrast and readable. */
+        fun timelineTask(dark: Boolean): GlassSpec = card(dark).let { base ->
+            GlassSpec(
+                surfaceColor = base.surfaceColor.copy(alpha = if (dark) 0.56f else 0.74f),
+                borderColor = base.borderColor.copy(alpha = 0.62f),
+            )
+        }
+
         fun userBubble(dark: Boolean, base: Color): GlassSpec = card(dark).copy(
             surfaceColor = base.copy(alpha = 1f),
             borderColor = Color.Transparent,

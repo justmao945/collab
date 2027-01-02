@@ -1,8 +1,8 @@
 package app.collab.ui
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color as AndroidColor
-import android.os.SystemClock
 import android.text.Layout
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -15,7 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -28,20 +28,37 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.consumeAsFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
 /**
  * TextView that resolves every table's cell layouts against the real measured content width
  * before StaticLayout builds the paragraph, so the table height reserved in [getSize] is exact.
+ * When a table's cached geometry changes after StaticLayout exists (resize, font/theme change),
+ * it rebuilds the text layout so reserved line boxes match the span's draw coordinates.
  */
 internal class MarkdownTextView(context: Context) : TextView(context) {
+    private var rebuildingTableLayout = false
+
+    @SuppressLint("DrawAllocation") // Only on rare width/typeface table geometry changes, never per frame.
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
         val spanned = text as? Spanned
-        if (width > 0 && spanned != null) {
+        if (width > 0 && spanned != null && !rebuildingTableLayout) {
+            var changed = false
             for (table in spanned.getSpans(0, spanned.length, MarkdownTableSpan::class.java)) {
-                table.prepare(width, paint, currentTextColor)
+                if (table.prepare(width, paint, currentTextColor)) changed = true
+            }
+            if (changed && layout != null) {
+                rebuildingTableLayout = true
+                try {
+                    setText(SpannableStringBuilder(text), BufferType.SPANNABLE)
+                } finally {
+                    rebuildingTableLayout = false
+                }
             }
         }
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
@@ -55,13 +72,17 @@ private data class MarkdownRenderKey(
     val style: MarkdownStyle,
 )
 
+private data class MarkdownRenderRequest(
+    val key: MarkdownRenderKey,
+    val cacheResult: Boolean,
+)
+
 private data class DisplayedMarkdown(
     val key: MarkdownRenderKey,
     val spanned: Spanned,
 )
 
 private const val SPANNED_CACHE_SIZE = 32
-private const val STREAM_RENDER_MIN_INTERVAL_MS = 80L
 
 /** Process-wide cache of parsed Markwon output; theme, colour and size are part of the key. */
 private val spannedCache = object : LruCache<MarkdownRenderKey, Spanned>(SPANNED_CACHE_SIZE) {}
@@ -80,8 +101,9 @@ private fun storeSpanned(key: MarkdownRenderKey, spanned: Spanned) {
  * Native Markwon rendering inside a TextView. No WebView and no HTML shell are involved.
  * Theme colors, block spacing, bullet tone and line height follow the active light/dark palette.
  *
- * Parsed output is cached by markdown string and parsed off the main thread. Streaming rows
- * coalesce deltas to at most one render per [STREAM_RENDER_MIN_INTERVAL_MS].
+ * Completed output is cached by markdown string and parsed off the main thread. Streaming rows
+ * reveal characters at an even typewriter cadence (smoothing SSE bursts) and feed a conflated
+ * background parser so stale intermediate parses are dropped instead of queued up.
  *
  * The TextView is natively selectable/copyable. `setTextIsSelectable` must be applied before the
  * movement method because it installs the arrow-key method, which would drop link taps; keeping
@@ -113,35 +135,54 @@ fun MarkdownText(
     val markwon = remember(context, style) {
         buildMarkdown(context, style)
     }
+    var revealedLength by remember { mutableIntStateOf(if (streaming) 0 else markdown.length) }
+    LaunchedEffect(markdown, streaming) {
+        if (!streaming) {
+            revealedLength = markdown.length
+            return@LaunchedEffect
+        }
+        if (revealedLength > markdown.length) revealedLength = markdown.length
+        var lastNs = System.nanoTime()
+        while (isActive && revealedLength < markdown.length) {
+            delay(STREAM_REVEAL_TICK_MS)
+            val nowNs = System.nanoTime()
+            val dtMs = (nowNs - lastNs) / 1_000_000L
+            lastNs = nowNs
+            revealedLength = nextStreamingRevealLength(markdown, revealedLength, dtMs)
+        }
+    }
+    val visibleMarkdown = if (streaming) {
+        markdown.substring(0, revealedLength.coerceIn(0, markdown.length))
+    } else {
+        markdown
+    }
     val renderKey = MarkdownRenderKey(
-        markdown = markdown,
+        markdown = visibleMarkdown,
         color = resolvedColor.toArgb(),
         fontSize = fontSize.value,
         style = style,
     )
-    val cached = remember(renderKey) { cachedSpanned(renderKey) }
+    val requests = remember(markwon) { Channel<MarkdownRenderRequest>(Channel.CONFLATED) }
     var displayed by remember {
-        mutableStateOf(cached?.let { DisplayedMarkdown(renderKey, it) })
+        mutableStateOf(cachedSpanned(renderKey)?.let { DisplayedMarkdown(renderKey, it) })
     }
-    var lastRenderAt by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(renderKey, streaming) {
-        val hit = cachedSpanned(renderKey)
-        if (hit != null) {
-            displayed = DisplayedMarkdown(renderKey, hit)
-            return@LaunchedEffect
-        }
-        if (streaming) {
-            val elapsed = SystemClock.uptimeMillis() - lastRenderAt
-            if (elapsed < STREAM_RENDER_MIN_INTERVAL_MS) {
-                delay(STREAM_RENDER_MIN_INTERVAL_MS - elapsed)
+    LaunchedEffect(markwon, requests) {
+        requests.consumeAsFlow().collect { request ->
+            val key = request.key
+            val hit = cachedSpanned(key)
+            if (hit != null) {
+                displayed = DisplayedMarkdown(key, hit)
+            } else {
+                val spanned = withContext(markdownRenderDispatcher) {
+                    markwon.toMarkdown(key.markdown)
+                }
+                if (request.cacheResult) storeSpanned(key, spanned)
+                displayed = DisplayedMarkdown(key, spanned)
             }
         }
-        val spanned = withContext(markdownRenderDispatcher) {
-            markwon.toMarkdown(renderKey.markdown)
-        }
-        storeSpanned(renderKey, spanned)
-        lastRenderAt = SystemClock.uptimeMillis()
-        displayed = DisplayedMarkdown(renderKey, spanned)
+    }
+    LaunchedEffect(renderKey, streaming) {
+        requests.trySend(MarkdownRenderRequest(renderKey, cacheResult = !streaming))
     }
     val shown = displayed ?: return
     AndroidView(

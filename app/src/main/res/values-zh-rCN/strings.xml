@@ -45,6 +45,8 @@
     <string name="director_thinking">思考中…</string>
     <string name="director_calling_tools">调用工具…</string>
     <string name="director_responding">正在回复…</string>
+    <string name="status_elapsed_seconds">%1$d 秒</string>
+    <string name="status_token_speed">%1$d tok/s</string>
     <string name="timeline_worker_completion">收到子代理完成通知：%1$s</string>
     <string name="timeline_jump_latest">↓ 最新</string>
     <string name="timeline_jump_latest_description">跳到最新消息</string>

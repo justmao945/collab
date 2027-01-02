@@ -19,6 +19,19 @@ class GlassSpecTest {
     }
 
     @Test
+    fun timelineTaskSurfaceIsTranslucentWhileStandardCardStaysOpaque() {
+        val dark = GlassSpec.timelineTask(true)
+        assertEquals(0.56f, dark.surfaceColor.alpha, 0.005f)
+        assertEquals(0.62f, dark.borderColor.alpha, 0.005f)
+        assertEquals(GlassSpec.DarkSurface.red, dark.surfaceColor.red, 0.001f)
+
+        val light = GlassSpec.timelineTask(false)
+        assertEquals(0.74f, light.surfaceColor.alpha, 0.005f)
+        assertEquals(1f, GlassSpec.card(true).surfaceColor.alpha)
+        assertEquals(1f, GlassSpec.card(false).surfaceColor.alpha)
+    }
+
+    @Test
     fun userBubbleIsOpaqueBrandFillWithoutBorder() {
         val base = Color(0xFF5B55E7)
         val lightBubble = GlassSpec.userBubble(false, base)

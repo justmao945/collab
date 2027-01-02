@@ -92,13 +92,14 @@ class ChatStore(
      * output content; live status/activity/stats come from the in-memory summary in UI.
      */
     suspend fun upsertWorkerCard(worker: WorkerSummary) {
-        // Preserve createdAt across concurrent card updates and serialize get-then-upsert so a
-        // slower stale caller cannot overwrite a newer status/title for the same worker id.
+        // Anchor the card where it enters this local chat (phone clock), not at the Node worker's
+        // original createdAt: querying/cancelling an older worker must not insert its card back in
+        // the middle of old history. Preserve createdAt across subsequent card updates.
         workerCardMutex.withLock {
             transactions.run {
                 val id = workerCardId(worker.id)
                 val existing = timelineDao.getById(id)
-                val createdAt = existing?.createdAt ?: worker.createdAt.takeIf { it > 0 } ?: clock()
+                val createdAt = existing?.createdAt ?: clock()
                 val title = worker.name.takeIf { it.isNotBlank() } ?: worker.id
                 val card = TimelineMessageEntity(
                     id = id,

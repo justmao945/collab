@@ -42,7 +42,7 @@ class ChatStoreWorkerCardTest {
 
         val card = dao.getById(ChatStore.workerCardId("w1"))!!
         assertEquals("idle", card.status)
-        assertEquals(10L, card.createdAt)
+        assertEquals("card anchors to local insertion clock, not worker.createdAt", 100L, card.createdAt)
     }
 
     private class BlockingTimelineDao : TimelineDao {

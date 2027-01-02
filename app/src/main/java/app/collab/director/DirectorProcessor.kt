@@ -260,11 +260,19 @@ internal class DirectorTriggerProcessor(
         while (round < startRound + roundBudget) {
             activePrefix = prefix
             activeRound = round
+            val roundStartedAt = clock()
             state.update {
                 it.copy(
                     streamingText = "",
                     phase = DirectorPhase.THINKING,
                     activeAssistantId = "$prefix:$round",
+                    phaseStartedAt = roundStartedAt,
+                    roundStartedAt = roundStartedAt,
+                    tokensPerSecond = 0,
+                    activeToolName = null,
+                    activeToolStartedAt = 0L,
+                    activeToolIndex = 0,
+                    activeToolCount = 0,
                 )
             }
             val provider = ProviderCatalog.require(
@@ -278,7 +286,6 @@ internal class DirectorTriggerProcessor(
                 provider = provider,
                 memoryOnlyContent = memoryOnlyContent,
             )
-            val roundStartedAt = clock()
             val completion = streamDirectorRound(
                 gateway = gateway,
                 settings = settings,
@@ -287,6 +294,7 @@ internal class DirectorTriggerProcessor(
                 apiKey = apiKey,
                 messages = wireMessages,
                 tools = toolSpecs,
+                clock = clock,
             )
             val roundFinishedAt = clock()
             metrics.recordUsage(
@@ -347,8 +355,30 @@ internal class DirectorTriggerProcessor(
                 return RoundSegmentOutcome(finished = true, roundsRun = round - startRound + 1)
             }
 
-            state.update { it.copy(phase = DirectorPhase.TOOL_CALLING) }
-            val results = executeDirectorToolBatch(tools, toolCalls, assistantLocalId)
+            state.update {
+                it.copy(
+                    phase = DirectorPhase.TOOL_CALLING,
+                    phaseStartedAt = clock(),
+                    tokensPerSecond = 0,
+                    activeToolCount = toolCalls.size,
+                )
+            }
+            val results = executeDirectorToolBatch(
+                tools = tools,
+                toolCalls = toolCalls,
+                assistantLocalId = assistantLocalId,
+                clock = clock,
+                onToolStarted = { name, index, count, startedAt ->
+                    state.update {
+                        it.copy(
+                            activeToolName = name,
+                            activeToolIndex = index,
+                            activeToolCount = count,
+                            activeToolStartedAt = startedAt,
+                        )
+                    }
+                },
+            )
             currentCoroutineContext().ensureActive()
             for ((call, resultJson) in toolCalls.zip(results)) {
                 val toolMessage = ModelMessageCodec.toolResultMessage(
@@ -360,6 +390,20 @@ internal class DirectorTriggerProcessor(
                 context.appendCanonical(work, toolMessage)
             }
             context.saveCheckpoint(work)
+            state.update {
+                if (it.phase != DirectorPhase.TOOL_CALLING) {
+                    it
+                } else {
+                    it.copy(
+                        phase = DirectorPhase.THINKING,
+                        phaseStartedAt = clock(),
+                        activeToolName = null,
+                        activeToolStartedAt = 0L,
+                        activeToolIndex = 0,
+                        activeToolCount = 0,
+                    )
+                }
+            }
             maybeCompact(work, agentSettings, systemPrompt)
             round++
         }

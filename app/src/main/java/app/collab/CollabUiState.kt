@@ -4,6 +4,7 @@ import app.collab.data.ChatStore
 import app.collab.data.MemoryData
 import app.collab.db.TimelineMessageEntity
 import app.collab.db.TodoEntity
+import app.collab.director.DirectorActivityInfo
 import app.collab.director.DirectorPhase
 import app.collab.director.PendingNodeSelectionRequest
 import app.collab.director.PendingTaskCancelRequest
@@ -210,6 +211,7 @@ data class TimelineItem(
     val streaming: Boolean = false,
     val activePhase: DirectorPhase? = null,
     val replyMetrics: ReplyMetrics? = null,
+    val activityInfo: DirectorActivityInfo? = null,
 )
 
 enum class FunctionItem { TASKS, SETTINGS }
@@ -254,12 +256,16 @@ object UiLogic {
         directorActive: Boolean = false,
         directorPhase: DirectorPhase = DirectorPhase.THINKING,
         activeAssistantId: String? = null,
+        activeCreatedAt: Long = Long.MAX_VALUE,
+        activityInfo: DirectorActivityInfo? = null,
     ): List<TimelineItem> = mergeStreamingTimeline(
-        base = messages.map(::timelineItemOf),
+        base = messages.map(::timelineItemOf).sortedBy { it.createdAt },
         streamingText = streamingText,
         directorActive = directorActive,
         directorPhase = directorPhase,
         activeAssistantId = activeAssistantId,
+        activeCreatedAt = activeCreatedAt,
+        activityInfo = activityInfo,
     )
 
     /**
@@ -272,6 +278,8 @@ object UiLogic {
         directorActive: Boolean = false,
         directorPhase: DirectorPhase = DirectorPhase.THINKING,
         activeAssistantId: String? = null,
+        activeCreatedAt: Long = Long.MAX_VALUE,
+        activityInfo: DirectorActivityInfo? = null,
     ): List<TimelineItem> {
         if (directorActive) {
             val activeId = activeAssistantId ?: STREAMING_ITEM_ID
@@ -284,19 +292,24 @@ object UiLogic {
                     content = streamingText.ifBlank { current.content },
                     activePhase = directorPhase,
                     streaming = current.streaming || streamingText.isNotBlank(),
+                    activityInfo = activityInfo,
                 )
                 if (updated == current) return base
                 return base.toMutableList().also { it[activeIndex] = updated }
             }
-            return base + TimelineItem(
-                id = activeId,
-                role = ChatStore.ROLE_ASSISTANT,
-                kind = ChatStore.KIND_CHAT,
-                content = streamingText,
-                createdAt = Long.MAX_VALUE,
-                status = ChatStore.STATUS_STREAMING,
-                streaming = true,
-                activePhase = directorPhase,
+            return insertChronologically(
+                base,
+                TimelineItem(
+                    id = activeId,
+                    role = ChatStore.ROLE_ASSISTANT,
+                    kind = ChatStore.KIND_CHAT,
+                    content = streamingText,
+                    createdAt = activeCreatedAt,
+                    status = ChatStore.STATUS_STREAMING,
+                    streaming = true,
+                    activePhase = directorPhase,
+                    activityInfo = activityInfo,
+                ),
             )
         }
 
@@ -307,15 +320,27 @@ object UiLogic {
             last.status == ChatStore.STATUS_COMPLETE &&
             last.content == streamingText
         if (persistedFinal) return base
-        return base + TimelineItem(
-            id = STREAMING_ITEM_ID,
-            role = ChatStore.ROLE_ASSISTANT,
-            kind = ChatStore.KIND_CHAT,
-            content = streamingText,
-            createdAt = Long.MAX_VALUE,
-            status = ChatStore.STATUS_STREAMING,
-            streaming = true,
+        return insertChronologically(
+            base,
+            TimelineItem(
+                id = STREAMING_ITEM_ID,
+                role = ChatStore.ROLE_ASSISTANT,
+                kind = ChatStore.KIND_CHAT,
+                content = streamingText,
+                createdAt = activeCreatedAt,
+                status = ChatStore.STATUS_STREAMING,
+                streaming = true,
+            ),
         )
+    }
+
+    private fun insertChronologically(
+        base: List<TimelineItem>,
+        item: TimelineItem,
+    ): List<TimelineItem> {
+        val index = base.indexOfFirst { it.createdAt > item.createdAt }
+        if (index < 0) return base + item
+        return base.toMutableList().apply { add(index, item) }
     }
 
     internal fun timelineItemOf(message: TimelineMessageEntity): TimelineItem = TimelineItem(
@@ -350,10 +375,12 @@ internal class TimelineMergeCache {
         directorActive: Boolean = false,
         directorPhase: DirectorPhase = DirectorPhase.THINKING,
         activeAssistantId: String? = null,
+        activeCreatedAt: Long = Long.MAX_VALUE,
+        activityInfo: DirectorActivityInfo? = null,
     ): List<TimelineItem> {
         if (messages !== cachedMessages) {
             if (cachedMessages == null || messages != cachedMessages) {
-                cachedBase = messages.map(UiLogic::timelineItemOf)
+                cachedBase = messages.map(UiLogic::timelineItemOf).sortedBy { it.createdAt }
             }
             cachedMessages = messages
         }
@@ -363,6 +390,8 @@ internal class TimelineMergeCache {
             directorActive = directorActive,
             directorPhase = directorPhase,
             activeAssistantId = activeAssistantId,
+            activeCreatedAt = activeCreatedAt,
+            activityInfo = activityInfo,
         )
     }
 }

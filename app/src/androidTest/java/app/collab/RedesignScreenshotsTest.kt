@@ -47,7 +47,7 @@ class RedesignScreenshotsTest {
     }
 
     @Test
-    fun cardsOverDefaultMistAuroraAreOpaqueInLightAndDark() {
+    fun chatTaskCardsAreTranslucentInLightAndDark() {
         val interiorPixels = mutableListOf<Int>()
         try {
             for ((theme, night) in listOf("light" to "no", "dark" to "yes")) {
@@ -74,9 +74,9 @@ class RedesignScreenshotsTest {
                     themePixels += cardPixel
                 }
                 assertTrue(
-                    "cards stay opaque over wallpapers in $theme: " +
+                    "chat task card blends the different wallpapers behind it in $theme: " +
                         themePixels.joinToString { Integer.toHexString(it) },
-                    themePixels.distinct().size == 1,
+                    themePixels.distinct().size > 1,
                 )
                 interiorPixels += themePixels
             }

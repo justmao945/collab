@@ -79,7 +79,7 @@ object ContextCompactor {
     }
 
     /** Character weights before division by four: 3 per CJK code point, 1 per other code point. */
-    private fun weightedUnits(text: String?): Int {
+    internal fun weightedUnits(text: String?): Int {
         if (text.isNullOrEmpty()) return 0
         var units = 0
         var index = 0

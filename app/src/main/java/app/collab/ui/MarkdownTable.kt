@@ -73,9 +73,27 @@ internal class MarkdownTableSpan(
      * [textColor] comes from the TextView's resolved color because `paint.color` can still hold
      * the previous draw color right after `setTextColor`.
      */
-    internal fun prepare(width: Int, paint: TextPaint, textColor: Int) {
-        if (width > 0) ensureLayouts(width, paint, textColor)
+    internal fun prepare(width: Int, paint: TextPaint, textColor: Int): Boolean {
+        return width > 0 && ensureLayouts(width, paint, textColor)
     }
+
+    /** Fresh mutable span for one TextView so cached Spanned copies never share layout state. */
+    internal fun copy(spanStart: Int = this.spanStart): MarkdownTableSpan = MarkdownTableSpan(
+        spanStart = spanStart,
+        rows = rows,
+        headerRows = headerRows,
+        gapAfter = gapAfter,
+        borderColor = borderColor,
+        borderWidth = borderWidth,
+        radius = radius,
+        cellHorizontalPadding = cellHorizontalPadding,
+        cellVerticalPadding = cellVerticalPadding,
+        labelColor = labelColor,
+        dividerColor = dividerColor,
+        minColumnWidth = minColumnWidth,
+        blockGap = blockGap,
+        stackPadding = stackPadding,
+    )
 
     internal fun columnWidths(): IntArray = columnWidths.copyOf()
 
@@ -86,6 +104,8 @@ internal class MarkdownTableSpan(
     }
 
     internal fun cardHeight(): Int = tableHeight
+
+    internal fun gapAfterPx(): Int = gapAfter
 
     internal fun rowCount(): Int = rowLayouts.size
 

@@ -7,6 +7,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import app.collab.data.WorkerBriefStore
 import app.collab.director.DirectorEngine
+import app.collab.director.toActivityInfo
 import app.collab.model.ChildAgentExecutorId
 import app.collab.net.MultiNodeSyncController
 import kotlinx.coroutines.CancellationException
@@ -158,6 +159,8 @@ class CollabViewModel(
                             directorActive = directorState.active,
                             directorPhase = directorState.phase,
                             activeAssistantId = directorState.activeAssistantId,
+                            activeCreatedAt = directorState.roundStartedAt.takeIf { it > 0 } ?: Long.MAX_VALUE,
+                            activityInfo = directorState.toActivityInfo(),
                         ),
                         directorActive = directorState.active,
                         directorPhase = directorState.phase,

@@ -45,6 +45,8 @@
     <string name="director_thinking">Thinking…</string>
     <string name="director_calling_tools">Calling tools…</string>
     <string name="director_responding">Replying…</string>
+    <string name="status_elapsed_seconds">%1$ds</string>
+    <string name="status_token_speed">%1$d tok/s</string>
     <string name="timeline_worker_completion">Received worker completion: %1$s</string>
     <string name="timeline_jump_latest">↓ Latest</string>
     <string name="timeline_jump_latest_description">Jump to the latest message</string>

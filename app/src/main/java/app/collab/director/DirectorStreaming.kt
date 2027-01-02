@@ -15,8 +15,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
+import kotlin.math.roundToInt
 
-/** Runs one streaming provider round and coalesces visible answer deltas into DirectorState. */
+/** Runs one streaming provider round, coalescing visible answer text and live token speed. */
 internal suspend fun streamDirectorRound(
     gateway: DirectorGateway,
     settings: SettingsStore,
@@ -25,17 +26,47 @@ internal suspend fun streamDirectorRound(
     apiKey: String,
     messages: JsonArray,
     tools: List<ToolSpec>,
+    clock: () -> Long = System::currentTimeMillis,
 ): ModelCompletion = coroutineScope {
     val buffer = StreamBuffer()
     var text = ""
+    var tokenUnits = 0L
+    var speed = 0
+    val startedNs = System.nanoTime()
+    var lastSpeedSampleNs = startedNs
+
+    fun currentSpeed(): Int {
+        val elapsedMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(1L)
+        return ((tokenUnits * 1000.0 / 4.0) / elapsedMs).roundToInt().coerceAtLeast(0)
+    }
+
     val flushJob = launch {
         while (isActive) {
             delay(DirectorEngine.STREAM_COALESCE_MS)
             val contentDelta = buffer.drain()
-            if (contentDelta.isNotEmpty()) {
-                text += contentDelta
+            tokenUnits += buffer.drainTokens()
+            val nowNs = System.nanoTime()
+            val sampleSpeed = nowNs - lastSpeedSampleNs >= 500_000_000L
+            if (sampleSpeed) {
+                lastSpeedSampleNs = nowNs
+                speed = currentSpeed()
+            }
+            if (contentDelta.isNotEmpty() || sampleSpeed) {
+                if (contentDelta.isNotEmpty()) text += contentDelta
+                val nowMs = clock()
                 state.update {
-                    it.copy(streamingText = text, phase = DirectorPhase.RESPONDING)
+                    val nextPhase = if (contentDelta.isNotEmpty()) DirectorPhase.RESPONDING else it.phase
+                    val phaseChanged = nextPhase != it.phase
+                    if (it.streamingText == text && it.phase == nextPhase && it.tokensPerSecond == speed) {
+                        it
+                    } else {
+                        it.copy(
+                            streamingText = text,
+                            phase = nextPhase,
+                            phaseStartedAt = if (phaseChanged) nowMs else it.phaseStartedAt,
+                            tokensPerSecond = speed,
+                        )
+                    }
                 }
             }
         }
@@ -58,10 +89,19 @@ internal suspend fun streamDirectorRound(
         withContext(NonCancellable) {
             flushJob.cancelAndJoin()
             val contentDelta = buffer.drain()
-            if (contentDelta.isNotEmpty()) {
+            tokenUnits += buffer.drainTokens()
+            if (contentDelta.isNotEmpty() || tokenUnits > 0L) {
                 text += contentDelta
+                speed = currentSpeed()
+                val nowMs = clock()
                 state.update {
-                    it.copy(streamingText = text, phase = DirectorPhase.RESPONDING)
+                    val phaseChanged = contentDelta.isNotEmpty() && it.phase != DirectorPhase.RESPONDING
+                    it.copy(
+                        streamingText = text,
+                        phase = if (contentDelta.isNotEmpty()) DirectorPhase.RESPONDING else it.phase,
+                        phaseStartedAt = if (phaseChanged) nowMs else it.phaseStartedAt,
+                        tokensPerSecond = speed,
+                    )
                 }
             }
         }

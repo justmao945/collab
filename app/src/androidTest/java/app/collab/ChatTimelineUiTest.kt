@@ -92,7 +92,7 @@ class ChatTimelineUiTest {
         composeRule.onNodeWithTag("composer_action_button").performClick()
         CollabTestSupport.waitFor("thinking stream started") { kimi.streamStarted.isCompleted }
         waitForTag("assistant_activity")
-        composeRule.onNodeWithText("Thinking…").assertIsDisplayed()
+        composeRule.onNodeWithText("Thinking…", substring = true).assertIsDisplayed()
         assertActivityInsideAssistantTimelineRow()
         assertTrue(
             "old fixed working slot must be removed",
@@ -105,7 +105,7 @@ class ChatTimelineUiTest {
         composeRule.waitUntil(10_000) {
             composeRule.onAllNodesWithTag("assistant_activity").fetchSemanticsNodes().isEmpty()
         }
-        assertTrue("no Replying… once text exists", composeRule.onAllNodesWithText("Replying…").fetchSemanticsNodes().isEmpty())
+        assertTrue("no Replying… once text exists", composeRule.onAllNodesWithText("Replying…", substring = true).fetchSemanticsNodes().isEmpty())
         assertEquals(1, composeRule.onAllNodesWithTag("timeline_assistant").fetchSemanticsNodes().size)
 
         kimi.finishFirstRound.complete(Unit)
@@ -125,8 +125,8 @@ class ChatTimelineUiTest {
         composeRule.waitUntil(10_000) {
             composeRule.onAllNodesWithTag("assistant_activity").fetchSemanticsNodes().isEmpty()
         }
-        assertTrue(composeRule.onAllNodesWithText("Thinking…").fetchSemanticsNodes().isEmpty())
-        assertTrue(composeRule.onAllNodesWithText("Calling tools…").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithText("Thinking…", substring = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithText("Calling tools…", substring = true).fetchSemanticsNodes().isEmpty())
     }
 
     @Test

@@ -83,14 +83,7 @@ class DirectorEngine(
                     pendingCount = (pendingCount - 1).coerceAtLeast(0)
                     publishPendingCount()
                 }
-                _state.update {
-                    it.copy(
-                        running = false,
-                        streamingText = "",
-                        phase = DirectorPhase.THINKING,
-                        activeAssistantId = null,
-                    )
-                }
+                _state.update { it.clearedActivity(running = false) }
             }
         }
     }
@@ -173,14 +166,7 @@ class DirectorEngine(
             discardDirectorTrigger(trigger, chat)
             return
         }
-        _state.update {
-            it.copy(
-                running = true,
-                streamingText = "",
-                phase = DirectorPhase.THINKING,
-                activeAssistantId = null,
-            )
-        }
+        _state.update { it.clearedActivity(running = true) }
         try {
             when (trigger) {
                 is DirectorTrigger.Prompt -> processor.processPrompt(trigger.promptId)
@@ -200,14 +186,7 @@ class DirectorEngine(
         } catch (e: Exception) {
             handleDirectorFailure(trigger, chat, contextStore, clock, e)
         } finally {
-            _state.update {
-                it.copy(
-                    running = false,
-                    streamingText = "",
-                    phase = DirectorPhase.THINKING,
-                    activeAssistantId = null,
-                )
-            }
+            _state.update { it.clearedActivity(running = false) }
         }
     }
 

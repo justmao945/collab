@@ -250,6 +250,17 @@ private class MarkdownCorePlugin(private val style: MarkdownStyle) : CorePlugin(
         super.beforeSetText(view, text)
         val spannable = text as? Spannable ?: return
         if (text.isEmpty()) return
+        // MarkdownTableSpan caches mutable cell layouts and heights; never let two TextViews
+        // (or an old/new view during rotation) overwrite one shared span instance.
+        for (table in spannable.getSpans(0, text.length, MarkdownTableSpan::class.java)) {
+            val start = spannable.getSpanStart(table)
+            val end = spannable.getSpanEnd(table)
+            val flags = spannable.getSpanFlags(table)
+            spannable.removeSpan(table)
+            if (start >= 0 && end > start) {
+                spannable.setSpan(table.copy(spanStart = start), start, end, flags)
+            }
+        }
         val blockRuns = spannable.getSpans(0, text.length, MarkdownCodeBlockSpan::class.java)
             .map { span ->
                 MarkdownSpanRange(span, spannable.getSpanStart(span), spannable.getSpanEnd(span))
