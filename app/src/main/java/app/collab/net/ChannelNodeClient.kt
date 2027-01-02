@@ -15,6 +15,9 @@ import app.collab.model.ProjectInfo
 import app.collab.model.ProjectReadRequest
 import app.collab.model.ProjectSearchRequest
 import app.collab.model.ProjectSearchResult
+import app.collab.model.ResourceContent
+import app.collab.model.ResourceListRequest
+import app.collab.model.ResourcePage
 import app.collab.model.WorkerAbortRequest
 import app.collab.model.WorkerCreateRequest
 import app.collab.model.WorkerResult
@@ -201,6 +204,16 @@ class ChannelNodeClient internal constructor(
         )
         return ChannelNodeCodec.decode(WorkerResult.serializer(), ChannelNodeCodec.requireObject(element, "result"))
     }
+
+    override suspend fun listResources(connection: NodeConnection, request: ResourceListRequest): ResourcePage =
+        channelNodeResourceList(connection, request) { c, p, b ->
+            executeJson(c, "POST", p, b, ChannelNodeCodec.authorizedJsonHeaders(c))
+        }
+
+    override suspend fun readResource(connection: NodeConnection, id: String, path: String?, offset: Long, length: Int): ResourceContent =
+        channelNodeResourceContent(connection, id, path, offset, length) { c, p, b ->
+            executeJson(c, "POST", p, b, ChannelNodeCodec.authorizedJsonHeaders(c))
+        }
 
     override suspend fun projectList(connection: NodeConnection): List<ProjectInfo> {
         val element = executeJson(

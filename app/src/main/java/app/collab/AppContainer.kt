@@ -23,6 +23,8 @@ import app.collab.director.TaskCancelConfirmationCoordinator
 import app.collab.model.AgentSettings
 import app.collab.model.NodeEndpoint
 import app.collab.model.WallpaperIds
+import app.collab.resource.NodeResourceRepository
+import app.collab.resource.resourceTransport
 import app.collab.net.DirectorGateway
 import app.collab.net.HttpDirectorGateway
 import app.collab.net.ChannelNodeClient
@@ -64,20 +66,6 @@ import kotlinx.coroutines.sync.withLock
 
 class ClientError(val code: String, override val message: String) : Exception(message)
 
-class AppStores(
-    val database: CollabDatabase,
-    val chat: ChatStore,
-    val context: ContextStore,
-    val todos: TodoStore,
-    val documents: DocumentStore,
-    val settings: SettingsStore,
-    val cache: NodeCacheStore,
-    val tools: DirectorTools,
-    val workers: WorkerSummaryStore,
-    val memory: MemoryStore,
-    val schedules: ScheduleStore,
-)
-
 /**
  * Process-wide dependency container. The encrypted Room/SQLCipher database is opened lazily on a
  * background dispatcher. Any key/database failure fails closed (no plaintext fallback) and is
@@ -103,6 +91,10 @@ class AppContainer(private val app: Application) {
 
     @Volatile
     internal var nodeSession: AppNodeSession? = null
+
+    @Volatile
+    var resourceRepository: NodeResourceRepository? = null
+        internal set
 
     @Volatile
     var database: CollabDatabase? = null
@@ -262,6 +254,11 @@ class AppContainer(private val app: Application) {
                 scope.launch { syncController.refreshNow() }
             }
             database = db
+            resourceRepository = NodeResourceRepository(
+                app.cacheDir,
+                resourceTransport(cacheStore, nodeRouter, nodeGateway),
+                nodeGateway,
+            ) { settingsStore.getResourceCacheLimitMb() * 1024L * 1024L }
             stores = AppStores(
                 database = db,
                 chat = chatStore,
@@ -333,6 +330,7 @@ class AppContainer(private val app: Application) {
         runCatching { database?.close() }
         database = null
         stores = null
+        resourceRepository = null
         director = null
         sync = null
         nodeSession = null

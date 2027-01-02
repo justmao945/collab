@@ -68,8 +68,9 @@ type WebOptions struct {
 
 // Options configures one Worker's optional tool capabilities.
 type Options struct {
-	Vision bool
-	Web    *WebOptions
+	Vision       bool
+	Web          *WebOptions
+	ArtifactsDir string
 }
 
 // Event is one completed tool execution observed by the Worker runtime.

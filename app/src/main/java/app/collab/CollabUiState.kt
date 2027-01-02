@@ -94,6 +94,9 @@ object RouteCodec {
         AppRoute.Wallpaper -> "settings:wallpaper"
         AppRoute.Memory -> "settings:memory"
         AppRoute.Permissions -> "settings:permissions"
+        is Resources -> encodeResourcesRoute(route)
+        ResourceCacheSettings -> "settings:resource-cache"
+        is ResourcePreviewRoute -> encodeResourcePreviewRoute(route)
         AppRoute.Node -> "settings:node"
         AppRoute.PairScanner -> "pair"
     }
@@ -146,6 +149,9 @@ object RouteCodec {
             raw == "settings:wallpaper" -> AppRoute.Wallpaper
             raw == "settings:memory" -> AppRoute.Memory
             raw == "settings:permissions" -> AppRoute.Permissions
+            raw == "settings:resource-cache" -> ResourceCacheSettings
+            raw.startsWith("resources") -> decodeResourcesRoute(raw)
+            raw.startsWith("resource-") -> decodeResourcePreviewRoute(raw)
             raw == "settings:node" -> AppRoute.Node
             raw == "pair" -> AppRoute.PairScanner
             // Saved routes from removed About and Node config/child-editor screens fall back safely.
@@ -183,6 +189,9 @@ object RouteCodec {
         AppRoute.Wallpaper -> AppRoute.Settings
         AppRoute.Memory -> AppRoute.Settings
         AppRoute.Permissions -> AppRoute.Settings
+        ResourceCacheSettings -> AppRoute.Settings
+        is Resources -> AppRoute.Tasks
+        is ResourcePreviewRoute -> Resources()
         AppRoute.Node -> AppRoute.Settings
         AppRoute.PairScanner -> AppRoute.Node
     }

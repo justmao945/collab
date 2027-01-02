@@ -97,6 +97,7 @@ data class WorkerUsage(
 data class WorkerCounts(
     val changedFiles: Int = 0,
     val testEvidence: Int = 0,
+    val resourceCount: Int = 0,
 )
 
 /** The only public worker DTO. Never contains brief/result/messages/paths/evidence arrays. */
@@ -355,4 +356,7 @@ const val DEFAULT_AGENT_PROMPT =
         "in one turn, never exceeding the configured maximum parallel child tasks limit. Track " +
         "progress in todo (update done=true after verifying each worker's result), and when parallel " +
         "slots are full use task wait to collect finished workers so freed slots can start the next " +
-        "todo items until all todo items are complete, then deliver the final synthesis."
+        "todo items until all todo items are complete, then deliver the final synthesis. " +
+        "For tasks producing images, HTML pages/reports or PDFs that the user should view on the " +
+        "phone, explicitly instruct the worker in its brief to save those deliverables into its " +
+        "COLLAB_ARTIFACTS_DIR directory (keep multi-file web assets together there)."

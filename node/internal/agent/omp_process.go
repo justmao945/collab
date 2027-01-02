@@ -24,8 +24,12 @@ const (
 )
 
 // ompChildEnvironment returns the allowlisted child environment. Provider keys
-// and other Node internals never enter an omp subprocess.
-func ompChildEnvironment() []string {
+// and other Node internals never enter an omp subprocess. The Worker's
+// deliverables directory, when prepared, is exported as COLLAB_ARTIFACTS_DIR.
+func ompChildEnvironment(artifactsDir string) []string {
+	if dir := strings.TrimSpace(artifactsDir); dir != "" {
+		return mcp.ChildEnvironment(map[string]string{"COLLAB_ARTIFACTS_DIR": dir})
+	}
 	return mcp.BaseChildEnvironment()
 }
 
@@ -148,7 +152,7 @@ func buildOmpLaunchArgs(rec model.WorkerRecord, sessionDir, prompt string) ([]st
 	return args, nil
 }
 
-func startOmpProcess(binary string, args []string, grace time.Duration) (*ompProcess, error) {
+func startOmpProcess(binary string, args []string, grace time.Duration, artifactsDir string) (*ompProcess, error) {
 	inR, inW, err := os.Pipe()
 	if err != nil {
 		return nil, fmt.Errorf("omp stdin pipe: %w", err)
@@ -171,7 +175,7 @@ func startOmpProcess(binary string, args []string, grace time.Duration) (*ompPro
 	cmd.Stdin = inR
 	cmd.Stdout = outW
 	cmd.Stderr = errW
-	cmd.Env = ompChildEnvironment()
+	cmd.Env = ompChildEnvironment(artifactsDir)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		inR.Close()

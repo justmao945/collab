@@ -102,6 +102,12 @@ class UiStateLogicTest {
             AppRoute.Wallpaper,
             AppRoute.Memory,
             AppRoute.Permissions,
+            app.collab.Resources(),
+            app.collab.Resources(workerId = "w1", nodeId = "node-2"),
+            app.collab.ResourceCacheSettings,
+            app.collab.ResourceImageViewer(sampleResourceItem()),
+            app.collab.ResourceWebPreview(sampleResourceItem(kind = "web")),
+            app.collab.ResourceTextPreview(sampleResourceItem(kind = "text")),
             AppRoute.Node,
             AppRoute.PairScanner,
         )
@@ -121,6 +127,9 @@ class UiStateLogicTest {
         assertEquals(AppRoute.Settings, RouteCodec.parent(AppRoute.Wallpaper))
         assertEquals(AppRoute.Settings, RouteCodec.parent(AppRoute.Memory))
         assertEquals(AppRoute.Settings, RouteCodec.parent(AppRoute.Permissions))
+        assertEquals(AppRoute.Settings, RouteCodec.parent(app.collab.ResourceCacheSettings))
+        assertEquals(AppRoute.Tasks, RouteCodec.parent(app.collab.Resources()))
+        assertEquals(app.collab.Resources(), RouteCodec.parent(app.collab.ResourceImageViewer(sampleResourceItem())))
         assertEquals(AppRoute.Settings, RouteCodec.parent(AppRoute.Node))
         assertEquals(AppRoute.Node, RouteCodec.parent(AppRoute.PairScanner))
         assertEquals(AppRoute.Chat, RouteCodec.decode("unknown-route"))
@@ -423,3 +432,15 @@ class UiStateLogicTest {
     }
 
 }
+
+private fun sampleResourceItem(kind: String = "image") = app.collab.model.ResourceItem(
+    id = "abc123def456",
+    workerId = "w1",
+    nodeId = "node-test",
+    name = "pic.png",
+    relPath = "pic.png",
+    kind = kind,
+    mime = "image/png",
+    sizeBytes = 2048,
+    modifiedAt = 1700000000000L,
+)

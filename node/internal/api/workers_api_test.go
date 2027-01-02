@@ -37,7 +37,7 @@ func assertSummaryBoundary(t *testing.T, raw []byte) map[string]any {
 		}
 	}
 	counts, ok := m["counts"].(map[string]any)
-	if !ok || len(counts) != 2 {
+	if !ok || len(counts) != 3 {
 		t.Fatalf("counts = %v", m["counts"])
 	}
 	if _, ok := counts["changedFiles"].(float64); !ok {
@@ -45,6 +45,9 @@ func assertSummaryBoundary(t *testing.T, raw []byte) map[string]any {
 	}
 	if _, ok := counts["testEvidence"].(float64); !ok {
 		t.Fatalf("testEvidence count not numeric: %v", counts)
+	}
+	if _, ok := counts["resourceCount"].(float64); !ok {
+		t.Fatalf("resourceCount not numeric: %v", counts)
 	}
 	for _, key := range []string{"result", "brief", "prompt", "profilePrompt", "messages", "context", "reasoning", "toolOutput", "changedPaths", "projectRoot", "sessionId", "provider", "modelId"} {
 		if strings.Contains(string(raw), `"`+key+`"`) {
@@ -346,8 +349,8 @@ func TestWorkerSummaryCountsAreOnlyRealCounts(t *testing.T) {
 	}
 	summary := assertSummaryBoundary(t, raw)
 	counts := summary["counts"].(map[string]any)
-	if len(counts) != 2 || counts["changedFiles"].(float64) != 3 || counts["testEvidence"].(float64) != 2 {
-		t.Fatalf("counts = %v, want raw real lengths 3 and 2", counts)
+	if len(counts) != 3 || counts["changedFiles"].(float64) != 3 || counts["testEvidence"].(float64) != 2 || counts["resourceCount"].(float64) != 0 {
+		t.Fatalf("counts = %v, want raw real lengths 3 and 2 and resourceCount 0", counts)
 	}
 	if _, ok := counts["passed"]; ok {
 		t.Fatalf("fabricated pass count present: %v", counts)

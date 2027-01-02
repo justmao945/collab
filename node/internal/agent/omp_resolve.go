@@ -86,7 +86,7 @@ func (r ExecOmpRoleResolver) resolveOne(ctx context.Context, selector string) (O
 		"--mode", "rpc", "--no-ui", "--no-session", "--no-title",
 		"--model", selector,
 	}
-	p, err := startOmpProcess(binary, args, 200*time.Millisecond)
+	p, err := startOmpProcess(binary, args, 200*time.Millisecond, "")
 	if err != nil {
 		return OmpModelInfo{}, fmt.Errorf("start omp: %w", err)
 	}

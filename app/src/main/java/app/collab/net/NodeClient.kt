@@ -13,6 +13,10 @@ import app.collab.model.ProjectInfo
 import app.collab.model.ProjectReadRequest
 import app.collab.model.ProjectSearchRequest
 import app.collab.model.ProjectSearchResult
+import app.collab.model.RESOURCE_CONTENT_CHUNK_BYTES
+import app.collab.model.ResourceContent
+import app.collab.model.ResourceListRequest
+import app.collab.model.ResourcePage
 import app.collab.model.WorkerCreateRequest
 import app.collab.model.WorkerResult
 import app.collab.model.WorkerSummary
@@ -82,6 +86,21 @@ interface NodeGateway {
 
     /** Terminal result digest from `GET /v1/workers/{id}/result` (404 on older Nodes). */
     suspend fun getWorkerResult(connection: NodeConnection, id: String): WorkerResult
+
+    /** Metadata-only resource list from `POST /v1/resources/list`. */
+    suspend fun listResources(
+        connection: NodeConnection,
+        request: ResourceListRequest = ResourceListRequest(),
+    ): ResourcePage = throw NodeException(0, "not_supported", "resource list is unavailable")
+
+    /** Bounded chunk of an indexed resource or HTML subresource from `POST /v1/resources/content`. */
+    suspend fun readResource(
+        connection: NodeConnection,
+        id: String,
+        path: String? = null,
+        offset: Long = 0,
+        length: Int = RESOURCE_CONTENT_CHUNK_BYTES,
+    ): ResourceContent = throw NodeException(0, "not_supported", "resource content is unavailable")
 
     /** Read-only project list from `POST /v1/project/list`. */
     suspend fun projectList(connection: NodeConnection): List<ProjectInfo> =

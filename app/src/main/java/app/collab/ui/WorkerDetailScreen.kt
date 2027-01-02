@@ -199,6 +199,14 @@ fun WorkerDetailScreen(
                             )
                         }
                     }
+                    item(key = "resources") {
+                        WorkerResourcesSection(
+                            workerId = workerId,
+                            nodeId = nodeId ?: state.workerNodeId(workerId),
+                            viewModel = viewModel,
+                            resourceCountHint = worker.counts.resourceCount,
+                        )
+                    }
                     item(key = "agent") {
                         WorkerAgentCard(
                             worker = worker,

@@ -10,6 +10,8 @@ import app.collab.model.ChildTierModelOverride
 import app.collab.model.ChildTierModelOverrides
 import app.collab.model.DEFAULT_AGENT_PROMPT
 import app.collab.model.DEFAULT_MAX_PARALLEL_TASKS
+import app.collab.model.DEFAULT_RESOURCE_CACHE_MB
+import app.collab.model.RESOURCE_CACHE_OPTIONS_MB
 import app.collab.model.DEFAULT_THRESHOLD_PERCENT
 import app.collab.model.MAX_MAX_PARALLEL_TASKS
 import app.collab.model.MIN_MAX_PARALLEL_TASKS
@@ -121,6 +123,22 @@ class SettingsStore(
     private fun toMaxParallelTasks(raw: String?): Int =
         raw?.trim()?.toIntOrNull()?.coerceIn(MIN_MAX_PARALLEL_TASKS, MAX_MAX_PARALLEL_TASKS)
             ?: DEFAULT_MAX_PARALLEL_TASKS
+
+    fun observeResourceCacheLimitMb(): Flow<Int> =
+        observeSetting(KEY_RESOURCE_CACHE_LIMIT_MB).map(::toResourceCacheLimitMb)
+
+    suspend fun getResourceCacheLimitMb(): Int =
+        toResourceCacheLimitMb(getSetting(KEY_RESOURCE_CACHE_LIMIT_MB))
+
+    suspend fun setResourceCacheLimitMb(value: Int) {
+        dao.put(SettingEntity(KEY_RESOURCE_CACHE_LIMIT_MB, toResourceCacheLimitMb(value.toString()).toString()))
+    }
+
+    private fun toResourceCacheLimitMb(raw: String?): Int {
+        val requested = raw?.trim()?.toIntOrNull() ?: return DEFAULT_RESOURCE_CACHE_MB
+        return RESOURCE_CACHE_OPTIONS_MB.minByOrNull { kotlin.math.abs(it - requested) }
+            ?: DEFAULT_RESOURCE_CACHE_MB
+    }
 
     fun observePairingResetNotice(): Flow<Boolean> = dao.observeAll().map { list ->
         list.any { it.key == KEY_PAIRING_RESET_FOR_HTTP && it.value == "1" }
@@ -285,6 +303,7 @@ class SettingsStore(
         const val KEY_PAIRING_RESET_FOR_HTTP = "pairing_reset_for_http"
         const val KEY_CHAT_WALLPAPER = "chat_wallpaper"
         const val KEY_MAX_PARALLEL_TASKS = "max_parallel_child_tasks_v1"
+        const val KEY_RESOURCE_CACHE_LIMIT_MB = "resource_cache_limit_mb_v1"
         const val KEY_CHILD_AGENT_EXECUTOR = ChildAgentExecutorPrefs.KEY
         const val KEY_CHILD_AGENT_EXECUTORS_LEGACY = ChildAgentExecutorPrefs.LEGACY_KEY
         const val KEY_BUILTIN_TIER_MODEL_OVERRIDES = ChildTierModelOverrides.KEY

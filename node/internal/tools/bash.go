@@ -53,6 +53,25 @@ func (b *limitedBuffer) WasTruncated() bool {
 	return b.truncated
 }
 
+// bashChildEnvironment adds the Worker's deliverables directory, if prepared,
+// to the allowlisted bash environment without exposing Node provider keys.
+func bashChildEnvironment(artifactsDir string) []string {
+	env := safeChildEnvironment()
+	dir := strings.TrimSpace(artifactsDir)
+	if dir == "" {
+		return env
+	}
+	prefix := "COLLAB_ARTIFACTS_DIR="
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		if strings.HasPrefix(kv, prefix) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, prefix+dir)
+}
+
 func safeChildEnvironment() []string {
 	allowExact := map[string]bool{
 		"PATH": true, "HOME": true, "TMPDIR": true, "TMP": true, "TEMP": true,
@@ -159,7 +178,7 @@ func (r *Registry) runBash(ctx context.Context, raw json.RawMessage) Outcome {
 
 	cmd := exec.Command("/bin/sh", "-c", args.Command)
 	cmd.Dir = cwd
-	cmd.Env = safeChildEnvironment()
+	cmd.Env = bashChildEnvironment(r.options.ArtifactsDir)
 	cmd.Stdin = nil
 	stdout := &limitedBuffer{limit: r.limits.MaxBashOutputBytes}
 	stderr := &limitedBuffer{limit: r.limits.MaxBashOutputBytes}

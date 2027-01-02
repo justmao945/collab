@@ -130,6 +130,14 @@ fun SettingsRootScreen(
                             onClick = { viewModel.navigate(AppRoute.Permissions) },
                             testTag = "settings_permissions",
                         )
+                        Hairline(Modifier.padding(start = 66.dp, end = 14.dp))
+                        SettingsRow(
+                            title = stringResource(R.string.resource_cache_settings_title),
+                            subtitle = stringResource(R.string.resource_cache_subtitle),
+                            iconRes = R.drawable.ic_resource_folder,
+                            onClick = { viewModel.navigate(app.collab.ResourceCacheSettings) },
+                            testTag = "settings_resource_cache",
+                        )
                     }
                 }
             }

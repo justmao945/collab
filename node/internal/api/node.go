@@ -39,6 +39,7 @@ type Node struct {
 	createMu   sync.Mutex
 	ompRoles   *ompRoleCache
 	mcpMgr     *mcp.Manager
+	resources  *resourceCache
 }
 
 func New(runtime Runtime, st *store.Store, settings config.Settings) *Node {
@@ -63,7 +64,7 @@ func New(runtime Runtime, st *store.Store, settings config.Settings) *Node {
 			return key, nil
 		}, nil)
 	}
-	n := &Node{st: st, settings: settings, started: time.Now().UTC()}
+	n := &Node{st: st, settings: settings, started: time.Now().UTC(), resources: newResourceCache()}
 	if path, err := config.ResolveOmpBinary(settings.Omp); err == nil {
 		n.ompRoles = newOmpRoleCache(agent.ExecOmpRoleResolver{Binary: path}, ompRoleCacheTTL, ompRoleResolveTimeout)
 	}
@@ -268,6 +269,18 @@ func (s *Node) routeDevice(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.handleProjectGit(w, r)
+	case "/v1/resources/list":
+		if r.Method != http.MethodPost {
+			writeError(w, 405, "method_not_allowed", "method not allowed")
+			return
+		}
+		s.handleResourcesList(w, r)
+	case "/v1/resources/content":
+		if r.Method != http.MethodPost {
+			writeError(w, 405, "method_not_allowed", "method not allowed")
+			return
+		}
+		s.handleResourcesContent(w, r)
 	case "/v1/agents":
 		if r.Method != http.MethodGet {
 			writeError(w, 405, "method_not_allowed", "method not allowed")

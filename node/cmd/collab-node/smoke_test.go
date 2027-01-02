@@ -216,7 +216,7 @@ func TestSingleBinarySmokeWithFakeProvider(t *testing.T) {
 	entries, _ := os.ReadDir(dataDir)
 	for _, e := range entries {
 		switch e.Name() {
-		case "node.lock", "config.json", "channel.json", "devices.json", "pairing.json", "tasks", "logs":
+		case "node.lock", "config.json", "channel.json", "devices.json", "pairing.json", "tasks", "logs", "artifacts":
 		default:
 			t.Fatalf("unexpected dataDir entry %q", e.Name())
 		}

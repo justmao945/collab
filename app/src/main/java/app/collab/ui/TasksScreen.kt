@@ -91,6 +91,18 @@ fun TasksScreen(
                     onBack = { viewModel.back() },
                     actions = {
                         IconButton(
+                            onClick = { viewModel.navigate(app.collab.Resources()) },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("tasks_open_resources"),
+                        ) {
+                            Icon(
+                                painter = androidx.compose.ui.res.painterResource(R.drawable.ic_resource_folder),
+                                contentDescription = stringResource(R.string.resources_title),
+                                tint = MaterialTheme.colorScheme.onBackground,
+                            )
+                        }
+                        IconButton(
                             onClick = { viewModel.syncNow() },
                             modifier = Modifier
                                 .size(48.dp)

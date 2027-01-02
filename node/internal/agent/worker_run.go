@@ -6,8 +6,8 @@ import (
 	"os"
 	"strings"
 	"time"
-	"unicode/utf8"
 
+	"collab/node/internal/artifacts"
 	"collab/node/internal/config"
 	"collab/node/internal/model"
 	"collab/node/internal/provider"
@@ -28,6 +28,7 @@ type workerSetup struct {
 	mcpTools                map[string]mcpBinding
 	contextThresholdPercent int
 	summarizer              SummarizeFunc
+	artifactsDir            string
 }
 
 func (s *workerSetup) Close() {
@@ -121,6 +122,12 @@ func (a *workerRuntime) runFresh() error {
 			systemContext += "\n\n"
 		}
 		systemContext += skillCatalog
+	}
+	if note := artifacts.PromptNote(setup.artifactsDir); note != "" {
+		if systemContext != "" {
+			systemContext += "\n\n"
+		}
+		systemContext += note
 	}
 	mcpSnapshot, err := a.prepareWorkerMCP(a.ctx, setup, false, nil)
 	if err != nil {
@@ -258,9 +265,11 @@ func (a *workerRuntime) setupRuntime() (*workerSetup, error) {
 			webOpts.SearchEndpoint = webCfg.Search.Endpoint
 		}
 	}
+	artifactsDir := a.prepareArtifactsDir()
 	registry, err := tools.NewWithOptions(root, toolLimitsFromConfig(settings.Limits), tools.Options{
-		Vision: spec.Vision,
-		Web:    webOpts,
+		Vision:       spec.Vision,
+		Web:          webOpts,
+		ArtifactsDir: artifactsDir,
 	})
 	if err != nil {
 		return nil, err
@@ -280,6 +289,7 @@ func (a *workerRuntime) setupRuntime() (*workerSetup, error) {
 		toolDefs:                registry.Definitions(),
 		contextThresholdPercent: threshold,
 		summarizer:              newProviderSummarizer(a.sup.streamer, spec, sessionID+"-summarize"),
+		artifactsDir:            artifactsDir,
 	}, nil
 }
 
@@ -455,38 +465,4 @@ func (a *workerRuntime) checkStop() error {
 		return errStopped
 	}
 	return nil
-}
-
-func toolLimitsFromConfig(l config.LimitsConfig) tools.Limits {
-	limits := tools.DefaultLimits()
-	if l.MaxReadBytes > 0 {
-		limits.MaxReadBytes = l.MaxReadBytes
-	}
-	if l.MaxReadLines > 0 {
-		limits.MaxReadLines = l.MaxReadLines
-	}
-	if l.MaxReadFileBytes > 0 {
-		limits.MaxReadFileBytes = l.MaxReadFileBytes
-	}
-	if l.MaxDirectoryEntries > 0 {
-		limits.MaxDirectoryEntries = l.MaxDirectoryEntries
-	}
-	if l.ToolTimeoutSeconds > 0 {
-		limits.CommandTimeout = time.Duration(l.ToolTimeoutSeconds) * time.Second
-	}
-	if l.AbortGraceSeconds > 0 {
-		limits.AbortGrace = time.Duration(l.AbortGraceSeconds) * time.Second
-	}
-	return limits
-}
-
-func truncateResult(content string) string {
-	if len(content) <= maxResultBytes {
-		return content
-	}
-	cut := maxResultBytes
-	for cut > 0 && !utf8.RuneStart(content[cut]) {
-		cut--
-	}
-	return content[:cut] + "…"
 }

@@ -277,7 +277,8 @@ func (a *workerRuntime) runOmp() error {
 	if grace <= 0 {
 		grace = 5 * time.Second
 	}
-	proc, err := startOmpProcess(binary, args, grace)
+	artifactsDir := a.prepareArtifactsDir()
+	proc, err := startOmpProcess(binary, args, grace, artifactsDir)
 	if err != nil {
 		return err
 	}

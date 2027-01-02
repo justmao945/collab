@@ -179,6 +179,25 @@ fun CollabApp(viewModel: CollabViewModel) {
                             AppRoute.Wallpaper -> WallpaperScreen(state = state, viewModel = viewModel)
                             AppRoute.Memory -> MemoryScreen(state = state, viewModel = viewModel)
                             AppRoute.Permissions -> PermissionsScreen(viewModel = viewModel)
+                            is app.collab.Resources -> ResourcesScreen(
+                                state = state,
+                                viewModel = viewModel,
+                                workerId = route.workerId,
+                                nodeId = route.nodeId,
+                            )
+                            app.collab.ResourceCacheSettings -> ResourceCacheSettingsScreen(viewModel = viewModel)
+                            is app.collab.ResourceImageViewer -> ResourceImageViewerScreen(
+                                initialItem = route.item,
+                                viewModel = viewModel,
+                            )
+                            is app.collab.ResourceWebPreview -> ResourceWebPreviewScreen(
+                                item = route.item,
+                                viewModel = viewModel,
+                            )
+                            is app.collab.ResourceTextPreview -> ResourceTextPreviewScreen(
+                                item = route.item,
+                                viewModel = viewModel,
+                            )
                             AppRoute.Node -> NodeSettingsScreen(state = state, viewModel = viewModel)
                             AppRoute.PairScanner -> PairScannerScreen(state = state, viewModel = viewModel)
                         }

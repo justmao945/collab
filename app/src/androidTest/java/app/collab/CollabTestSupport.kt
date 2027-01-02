@@ -28,6 +28,7 @@ import app.collab.net.QrPayload
 import app.collab.net.WorkerPage
 import app.collab.provider.ProviderUsage
 import app.collab.provider.ProviderUsageLimit
+import java.security.MessageDigest
 import java.util.Collections
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -310,6 +311,64 @@ class FakeUiNodeGateway : NodeGateway {
     override suspend fun getWorkerResult(connection: NodeConnection, id: String): WorkerResult {
         calls += "getWorkerResult:$id"
         throw NodeException(404, "not_found", "No result for worker $id")
+    }
+
+    @Volatile
+    var resources: List<app.collab.model.ResourceItem> = emptyList()
+
+    @Volatile
+    var resourceFiles: Map<String, ByteArray> = emptyMap()
+
+    @Volatile
+    var resourceSubfiles: Map<Pair<String, String>, ByteArray> = emptyMap()
+
+    override suspend fun listResources(
+        connection: NodeConnection,
+        request: app.collab.model.ResourceListRequest,
+    ): app.collab.model.ResourcePage {
+        val filtered = resources.filter {
+            (request.workerId == null || it.workerId == request.workerId) &&
+                (request.projectId == null || it.projectId == request.projectId) &&
+                it.nodeId == connection.nodeId
+        }
+        val start = request.cursor?.let { c -> filtered.indexOfFirst { it.id == c } + 1 } ?: 0
+        val page = filtered.drop(start.coerceAtMost(filtered.size)).take(request.limit)
+        val next = if (start + page.size < filtered.size && page.isNotEmpty()) page.last().id else ""
+        return app.collab.model.ResourcePage(page, next)
+    }
+
+    override suspend fun readResource(
+        connection: NodeConnection,
+        id: String,
+        path: String?,
+        offset: Long,
+        length: Int,
+    ): app.collab.model.ResourceContent {
+        val bytes = (if (path != null) resourceSubfiles[id to path] else resourceFiles[id])
+            ?: throw NodeException(404, "resource_not_found", "no such resource")
+        val from = offset.coerceIn(0, bytes.size.toLong()).toInt()
+        val to = (from + minOf(length, 1024 * 1024)).coerceAtMost(bytes.size)
+        val slice = bytes.copyOfRange(from, to)
+        val mime = if (path != null) {
+            when {
+                path.endsWith(".css") -> "text/css"
+                path.endsWith(".js") || path.endsWith(".mjs") -> "text/javascript"
+                path.endsWith(".png") -> "image/png"
+                else -> "application/octet-stream"
+            }
+        } else {
+            resources.firstOrNull { it.id == id }?.mime ?: "application/octet-stream"
+        }
+        return app.collab.model.ResourceContent(
+            id = id,
+            mime = mime,
+            offset = from.toLong(),
+            nextOffset = to.toLong(),
+            eof = to >= bytes.size,
+            totalSize = bytes.size.toLong(),
+            sha256 = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) },
+            dataBase64 = java.util.Base64.getEncoder().encodeToString(slice),
+        )
     }
 
     override suspend fun projectSearch(

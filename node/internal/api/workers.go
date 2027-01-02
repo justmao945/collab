@@ -142,6 +142,7 @@ func (s *Node) handleListWorkers(w http.ResponseWriter, r *http.Request) {
 	if summaries == nil {
 		summaries = []model.WorkerSummary{}
 	}
+	s.fillResourceCounts(summaries)
 	writeJSON(w, 200, map[string]any{"workers": summaries, "nextCursor": next})
 }
 
@@ -155,7 +156,9 @@ func (s *Node) handleGetWorker(w http.ResponseWriter, r *http.Request, id string
 		writeError(w, 500, "internal_error", "failed to load worker")
 		return
 	}
-	writeJSON(w, 200, rec.Summary(time.Now().UTC()))
+	summary := rec.Summary(time.Now().UTC())
+	s.fillResourceCount(&summary)
+	writeJSON(w, 200, summary)
 }
 
 func (s *Node) handleCreateWorker(w http.ResponseWriter, r *http.Request) {
