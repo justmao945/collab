@@ -1,14 +1,13 @@
 package app.collab.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -18,15 +17,10 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -36,6 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.collab.R
+import app.collab.model.ACTIVE_WORKER_STATUSES
 import app.collab.model.WorkerDisplay
 import app.collab.model.WorkerSummary
 
@@ -47,74 +42,79 @@ internal fun WorkerCard(
 ) {
     val statusColor = workerStatusColor(worker.status)
     val running = worker.status == "running"
-    val shape = RoundedCornerShape(23.dp)
+    val active = worker.status in ACTIVE_WORKER_STATUSES
+    val tier = WorkerCardLogic.tier(worker)
     val title = WorkerDisplay.title(worker)
     val meta = WorkerDisplay.cardMeta(worker)
-    Surface(
+    val activity = worker.currentActivity.trim().takeIf { active && it.isNotBlank() }
+    val baseSpec = GlassSpec.timelineTask(isSystemInDarkTheme())
+    val spec = if (running) {
+        baseSpec.copy(borderColor = statusColor.copy(alpha = 0.50f))
+    } else {
+        baseSpec
+    }
+    GlassCard(
+        spec = spec,
+        shape = RoundedCornerShape(18.dp),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("worker_card_${worker.id}"),
-        shape = shape,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            1.dp,
-            if (running) statusColor.copy(alpha = 0.28f) else LocalCollabColors.current.cardBorder,
-        ),
-        tonalElevation = 0.dp,
-        shadowElevation = 1.dp,
     ) {
-        Box(
-            modifier = Modifier.background(
-                if (running) {
-                    Brush.linearGradient(listOf(statusColor.copy(alpha = 0.10f), Color.Transparent))
-                } else {
-                    SolidColor(Color.Transparent)
-                },
-            ),
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .testTag("worker_card_open_${worker.id}")
+                .clickable(role = Role.Button, onClick = onOpen)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 64.dp)
-                    .testTag("worker_card_open_${worker.id}")
-                    .clickable(role = Role.Button, onClick = onOpen)
-                    .padding(start = 14.dp, end = 13.dp, top = 13.dp, bottom = 13.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                TierIcon(tier = WorkerCardLogic.tier(worker), size = 48.dp)
-                Column(
+                TierIcon(tier = tier, size = 32.dp)
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontSize = 15.sp,
+                    lineHeight = 21.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                )
+                WorkerStatusPill(status = worker.status)
+                Icon(
+                    painter = painterResource(R.drawable.ic_chevron_right),
+                    contentDescription = null,
+                    tint = LocalCollabColors.current.chevron,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            if (meta.isNotBlank() || !nodeLabel.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        WorkerStatusPill(status = worker.status)
-                    }
                     if (meta.isNotBlank()) {
                         Text(
                             text = meta,
                             style = MaterialTheme.typography.bodySmall,
                             fontSize = 12.sp,
-                            lineHeight = 16.sp,
+                            lineHeight = 17.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("worker_card_meta_${worker.id}"),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("worker_card_meta_${worker.id}"),
                         )
+                    } else {
+                        Spacer(Modifier.weight(1f))
                     }
                     if (!nodeLabel.isNullOrBlank()) {
                         NodeBadge(
@@ -122,21 +122,31 @@ internal fun WorkerCard(
                             modifier = Modifier.testTag("worker_card_node_${worker.id}"),
                         )
                     }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        WorkerTierChip(tier = WorkerCardLogic.tier(worker))
-                        WorkerPhaseChip(worker = worker)
-                    }
-                    WorkerMetricsLine(worker = worker)
                 }
-                Icon(
-                    painter = painterResource(R.drawable.ic_chevron_right),
-                    contentDescription = null,
-                    tint = LocalCollabColors.current.chevron,
-                    modifier = Modifier.size(18.dp),
+            }
+            if (activity != null) {
+                Text(
+                    text = activity,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("worker_card_activity_${worker.id}"),
                 )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                WorkerTierChip(tier = tier)
+                if (active) {
+                    WorkerPhaseChip(worker = worker)
+                }
+                Spacer(Modifier.weight(1f))
+                WorkerMetricsLine(worker = worker)
             }
         }
     }
