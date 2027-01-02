@@ -238,8 +238,9 @@ object UiLogic {
     fun runningBadgeCount(workers: List<WorkerSummary>): Int =
         workers.count { it.status == STATUS_RUNNING }
 
-    /** Preserve immutable Node creation/list order; never re-sort by timestamps or ids. */
-    fun orderWorkers(workers: List<WorkerSummary>): List<WorkerSummary> = workers
+    /** Newest first (createdAt desc, fallback updatedAt); stable sort so progress ticks never reshuffle cards. */
+    fun orderWorkers(workers: List<WorkerSummary>): List<WorkerSummary> =
+        workers.sortedByDescending { if (it.createdAt > 0) it.createdAt else it.updatedAt }
 
     fun currentWorkers(workers: List<WorkerSummary>): List<WorkerSummary> =
         orderWorkers(workers).filter { it.status in ACTIVE_WORKER_STATUSES }

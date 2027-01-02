@@ -44,7 +44,7 @@ class UiStateLogicTest {
     }
 
     @Test
-    fun workersStayInAuthoritativeOrderAndSplitByActiveStatus() {
+    fun workersSortByTimeDescendingAndSplitByActiveStatus() {
         val workers = listOf(
             WorkerSummary(id = "z", status = "idle", updatedAt = 2000),
             WorkerSummary(id = "a", status = "running", updatedAt = 1000),
@@ -54,10 +54,21 @@ class UiStateLogicTest {
             WorkerSummary(id = "cancelled", status = "cancelled"),
             WorkerSummary(id = "interrupted", status = "interrupted"),
         )
-        assertEquals(listOf("z", "a", "m", "old", "queued", "cancelled", "interrupted"), UiLogic.orderWorkers(workers).map { it.id })
-        assertEquals(listOf("a", "m", "queued"), UiLogic.currentWorkers(workers).map { it.id })
+        assertEquals(listOf("m", "z", "a", "old", "queued", "cancelled", "interrupted"), UiLogic.orderWorkers(workers).map { it.id })
+        assertEquals(listOf("m", "a", "queued"), UiLogic.currentWorkers(workers).map { it.id })
         assertEquals(listOf("z", "old", "cancelled", "interrupted"), UiLogic.historyWorkers(workers).map { it.id })
         assertEquals(workers.size, UiLogic.currentWorkers(workers).size + UiLogic.historyWorkers(workers).size)
+
+        val withCreated = listOf(
+            WorkerSummary(id = "older-created", status = "idle", createdAt = 1000, updatedAt = 9000, finishedAt = 9000),
+            WorkerSummary(id = "newest-created", status = "idle", createdAt = 5000, updatedAt = 5000, finishedAt = 5100),
+            WorkerSummary(id = "mid-created", status = "idle", createdAt = 3000, updatedAt = 8000),
+        )
+        assertEquals(
+            listOf("newest-created", "mid-created", "older-created"),
+            UiLogic.historyWorkers(withCreated).map { it.id },
+        )
+        assertEquals("older-created", withCreated.first().id)
     }
 
     @Test
