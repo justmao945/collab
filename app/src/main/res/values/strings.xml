@@ -127,11 +127,11 @@
     <string name="settings_permissions_subtitle">Battery optimization, autostart and background keep-alive</string>
     <string name="settings_permissions_hint">Tap a row to open its system setting; statuses refresh automatically when you return.</string>
     <string name="keepalive_card_title">Built-in streaming keep-alive</string>
-    <string name="keepalive_card_body">While chat or child-agent tasks run, a foreground service and CPU/Wi-Fi wake locks stay active automatically. On vivo/iQOO, also enable battery optimization exemption and background power below so the system does not freeze the process with the screen off.</string>
+    <string name="keepalive_card_body">While chat or child-agent tasks run, a foreground service and CPU/Wi-Fi wake locks stay active automatically. Background limits differ by device maker, so also allow battery optimization exemption and background/autostart in system settings below.</string>
     <string name="permission_battery_title">Ignore battery optimization</string>
     <string name="permission_battery_hint">Keep background model streams and tasks from being restricted after the screen turns off</string>
     <string name="permission_background_title">Autostart &amp; background power</string>
-    <string name="permission_background_hint">In App info: Battery → Background power → Allow, and Permissions → Autostart (vivo/iQOO)</string>
+    <string name="permission_background_hint">Allow autostart and unrestricted background power in system settings (entry names vary by device maker)</string>
     <string name="permission_notifications_title">Notifications</string>
     <string name="permission_notifications_hint">Show background working status and task completion notices</string>
     <string name="permission_camera_title">Camera</string>

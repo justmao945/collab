@@ -44,7 +44,7 @@ object KeepAlivePermissions {
         KeepAlivePermission.BATTERY to (
             if (isIgnoringBatteryOptimizations(context)) PermissionGrantState.GRANTED else PermissionGrantState.DENIED
             ),
-        // OEM autostart / vivo background power switches are not exposed by an API; always manual.
+        // OEM autostart / background power switches have no public read API on any brand; always manual.
         KeepAlivePermission.BACKGROUND to PermissionGrantState.SYSTEM_SETTINGS,
         KeepAlivePermission.NOTIFICATIONS to (
             if (NotificationManagerCompat.from(context).areNotificationsEnabled()) {
@@ -90,7 +90,11 @@ object KeepAlivePermissions {
             }
 
             KeepAlivePermission.BACKGROUND -> {
-                launch(context, activity, appDetails)
+                // Try OEM autostart/background managers if present, else standard App info everywhere.
+                val oemIntents = backgroundComponentSpecs().map { (oemPkg, cls) ->
+                    Intent().setClassName(oemPkg, cls)
+                }
+                (oemIntents + appDetails).any { launch(context, activity, it) }
             }
 
             KeepAlivePermission.NOTIFICATIONS -> {
@@ -121,6 +125,26 @@ object KeepAlivePermissions {
             }
         }
     }
+
+    /**
+     * Ordered OEM autostart/background manager components (package to activity class). Missing or
+     * non-exported components are skipped by [launch] and always fall back to standard AOSP
+     * `ACTION_APPLICATION_DETAILS_SETTINGS`, which exists on every Android brand.
+     */
+    internal fun backgroundComponentSpecs(): List<Pair<String, String>> = listOf(
+        // Xiaomi / Redmi / POCO (MIUI, HyperOS)
+        "com.miui.securitycenter" to "com.miui.permcenter.autostart.AutoStartManagementActivity",
+        // OPPO / realme / OnePlus (ColorOS / OxygenOS, legacy and current package layouts)
+        "com.coloros.safecenter" to "com.coloros.safecenter.startupapp.StartupAppListActivity",
+        "com.coloros.safecenter" to "com.coloros.safecenter.permission.startup.StartupAppListActivity",
+        "com.oplus.safecenter" to "com.oplus.safecenter.startupapp.StartupAppListActivity",
+        "com.oplus.safecenter" to "com.oplus.safecenter.permission.startup.StartupAppListActivity",
+        // vivo / iQOO
+        "com.vivo.permissionmanager" to "com.vivo.permissionmanager.activity.BgStartUpManagerActivity",
+        // Huawei (EMUI) and Honor (MagicOS)
+        "com.huawei.systemmanager" to "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
+        "com.hihonor.systemmanager" to "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
+    )
 
     private fun launch(context: Context, activity: Activity?, intent: Intent): Boolean = try {
         if (activity != null) {
