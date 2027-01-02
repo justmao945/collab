@@ -125,6 +125,8 @@
     <string name="settings_title">Settings</string>
     <string name="settings_permissions">Permissions</string>
     <string name="settings_permissions_subtitle">Battery optimization, autostart and background keep-alive</string>
+    <string name="max_parallel_tasks_title">Max parallel child tasks</string>
+    <string name="max_parallel_tasks_hint">Plans steps with todo first, then runs independent child agents in parallel with non-overlapping write scopes up to this limit. When full, it waits for running tasks before starting the next batch.</string>
     <string name="settings_permissions_hint">Tap a row to open its system setting; statuses refresh automatically when you return.</string>
     <string name="keepalive_card_title">Built-in streaming keep-alive</string>
     <string name="keepalive_card_body">While chat or child-agent tasks run, a foreground service and CPU/Wi-Fi wake locks stay active automatically. Background limits differ by device maker, so also allow battery optimization exemption and background/autostart in system settings below.</string>

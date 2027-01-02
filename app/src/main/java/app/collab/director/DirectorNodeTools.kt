@@ -149,6 +149,17 @@ internal class DirectorNodeTools(
             workers.get(existingId)?.let { return workerJson(it, json) }
         }
 
+        // Phone-local user-controlled cap on concurrent child tasks started by Director.
+        val maxParallel = settings.getMaxParallelTasks()
+        val activeCount = workers.snapshot().count { it.status in ACTIVE_WORKER_STATUSES }
+        if (activeCount >= maxParallel) {
+            return toolError(
+                "max_parallel_reached",
+                "Active child tasks ($activeCount) reached the max parallel limit ($maxParallel). " +
+                    "Use task action=wait for running workers to finish, then start remaining todo items.",
+            )
+        }
+
         val candidates = nodes.resolveTaskCandidates(nodeFilter, projectId, tier, executor)
         val chosen = when {
             candidates.isEmpty() -> {

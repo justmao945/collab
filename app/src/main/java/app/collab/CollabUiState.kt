@@ -15,6 +15,7 @@ import app.collab.model.AgentSettings
 import app.collab.model.ChildAgentExecutorId
 import app.collab.model.ChildAgentExecutorPrefs
 import app.collab.model.ChildTierModelOverride
+import app.collab.model.DEFAULT_MAX_PARALLEL_TASKS
 import app.collab.model.NodeAgent
 import app.collab.model.NodeAgentDetail
 import app.collab.model.NodeAgentItem
@@ -432,6 +433,7 @@ data class CollabUiState(
     val workerBriefs: Map<String, String> = emptyMap(),
     val agents: List<NodeAgentItem> = emptyList(),
     val childAgentExecutor: ChildAgentExecutorId = ChildAgentExecutorPrefs.default(),
+    val maxParallelTasks: Int = DEFAULT_MAX_PARALLEL_TASKS,
     val builtinTierModelOverrides: Map<String, ChildTierModelOverride> = emptyMap(),
     val nodeModelProviders: Map<String, Boolean> = emptyMap(),
     val projects: List<NodeProjectItem> = emptyList(),

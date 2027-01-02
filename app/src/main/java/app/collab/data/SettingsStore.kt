@@ -9,7 +9,10 @@ import app.collab.model.ChildAgentTier
 import app.collab.model.ChildTierModelOverride
 import app.collab.model.ChildTierModelOverrides
 import app.collab.model.DEFAULT_AGENT_PROMPT
+import app.collab.model.DEFAULT_MAX_PARALLEL_TASKS
 import app.collab.model.DEFAULT_THRESHOLD_PERCENT
+import app.collab.model.MAX_MAX_PARALLEL_TASKS
+import app.collab.model.MIN_MAX_PARALLEL_TASKS
 import app.collab.model.MAX_THRESHOLD_PERCENT
 import app.collab.model.MIN_THRESHOLD_PERCENT
 import app.collab.model.WallpaperIds
@@ -98,6 +101,26 @@ class SettingsStore(
     suspend fun setWallpaper(id: String) {
         dao.put(SettingEntity(KEY_CHAT_WALLPAPER, WallpaperIds.normalize(id)))
     }
+
+    fun observeMaxParallelTasks(): Flow<Int> =
+        observeSetting(KEY_MAX_PARALLEL_TASKS).map(::toMaxParallelTasks)
+
+    suspend fun getMaxParallelTasks(): Int = toMaxParallelTasks(getSetting(KEY_MAX_PARALLEL_TASKS))
+
+    suspend fun setMaxParallelTasks(value: Int) {
+        childAgentMutex.withLock {
+            dao.put(
+                SettingEntity(
+                    KEY_MAX_PARALLEL_TASKS,
+                    value.coerceIn(MIN_MAX_PARALLEL_TASKS, MAX_MAX_PARALLEL_TASKS).toString(),
+                ),
+            )
+        }
+    }
+
+    private fun toMaxParallelTasks(raw: String?): Int =
+        raw?.trim()?.toIntOrNull()?.coerceIn(MIN_MAX_PARALLEL_TASKS, MAX_MAX_PARALLEL_TASKS)
+            ?: DEFAULT_MAX_PARALLEL_TASKS
 
     fun observePairingResetNotice(): Flow<Boolean> = dao.observeAll().map { list ->
         list.any { it.key == KEY_PAIRING_RESET_FOR_HTTP && it.value == "1" }
@@ -261,6 +284,7 @@ class SettingsStore(
         const val KEY_DIRECTOR_SESSION_ID = "director_session_id"
         const val KEY_PAIRING_RESET_FOR_HTTP = "pairing_reset_for_http"
         const val KEY_CHAT_WALLPAPER = "chat_wallpaper"
+        const val KEY_MAX_PARALLEL_TASKS = "max_parallel_child_tasks_v1"
         const val KEY_CHILD_AGENT_EXECUTOR = ChildAgentExecutorPrefs.KEY
         const val KEY_CHILD_AGENT_EXECUTORS_LEGACY = ChildAgentExecutorPrefs.LEGACY_KEY
         const val KEY_BUILTIN_TIER_MODEL_OVERRIDES = ChildTierModelOverrides.KEY

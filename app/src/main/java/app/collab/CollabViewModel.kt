@@ -251,6 +251,9 @@ class CollabViewModel(
             }
         }
         launchCollector {
+            stores.settings.observeMaxParallelTasks().collect { maxParallel -> _uiState.update { it.copy(maxParallelTasks = maxParallel) } }
+        }
+        launchCollector {
             stores.settings.observeWallpaper().collect { wallpaper ->
                 _uiState.update {
                     it.copy(
@@ -367,6 +370,8 @@ class CollabViewModel(
 
     fun setChildAgentExecutor(executor: ChildAgentExecutorId) =
         childAgents.selectExecutor(executor)
+
+    fun setMaxParallelTasks(value: Int) = viewModelScope.launch { container.stores?.settings?.setMaxParallelTasks(value) }
 
     fun selectWallpaper(id: String) = wallpaper.select(id)
 

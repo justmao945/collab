@@ -123,8 +123,10 @@
     <string name="node_unpaired_hint">扫描电脑端 collab-node 显示的二维码即可添加节点。配对支持局域网与中继。节点配置和模型服务密钥保留在电脑端；此应用只显示只读能力。</string>
 
     <string name="settings_title">设置</string>
-    <string name="settings_permissions">权限与后台运行</string>
+    <string name="settings_permissions">权限</string>
     <string name="settings_permissions_subtitle">电池优化、自启动与后台保活</string>
+    <string name="max_parallel_tasks_title">最大并行子任务数</string>
+    <string name="max_parallel_tasks_hint">先用 todo 列出任务步骤，再按互不重叠的修改范围并行启动子代理执行，同时运行的子任务不超过此上限；满员时会等待任务完成后再启动下一批。</string>
     <string name="settings_permissions_hint">点击权限项前往系统设置开启；返回后状态会自动刷新。</string>
     <string name="keepalive_card_title">流式后台保活已内置</string>
     <string name="keepalive_card_body">聊天或子智能体任务运行时，已自动开启前台服务并持有 CPU/Wi-Fi 唤醒锁。不同品牌系统对后台限制不同，建议开启下方「忽略电池优化」，并在「自启动与后台运行」中允许后台运行。</string>

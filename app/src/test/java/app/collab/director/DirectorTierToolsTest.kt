@@ -41,6 +41,7 @@ class DirectorTierToolsTest {
     private lateinit var nodeData: FakeNodeDataStore
     private lateinit var gateway: FakeNodeGateway
     private lateinit var settings: SettingsStore
+    private lateinit var workers: WorkerSummaryStore
     private lateinit var tools: DirectorTools
 
     @Before
@@ -61,12 +62,13 @@ class DirectorTierToolsTest {
             FakeSettingsDao(),
             SecretBox(JvmAesGcmCipher(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())),
         )
+        workers = WorkerSummaryStore()
         tools = DirectorTools(
             todos = TodoStore(FakeTodoDao(), clock = { 1000L }),
             settings = settings,
             memory = testMemoryStore(settings, { 1000L }),
             cache = nodeData,
-            workers = WorkerSummaryStore(),
+            workers = workers,
             gateway = gateway,
             directorGateway = FakeKimiGateway(),
             chat = ChatStore(
@@ -109,6 +111,8 @@ class DirectorTierToolsTest {
             gateway.workerCreateRequests.map { it.profileId },
         )
 
+        // First batch finishes before launching the next executor's batch (respects parallel cap).
+        workers.replaceAuthoritative("node-1", workers.snapshot("node-1").map { it.copy(status = "idle") })
         gateway.workerCreateRequests.clear()
         settings.setChildAgentExecutor(ChildAgentExecutorIds.OMP)
         tiers.forEach { tier ->

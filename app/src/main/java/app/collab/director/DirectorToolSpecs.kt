@@ -68,7 +68,8 @@ internal val GIT_COMMANDS = listOf("status", "diff", "log")
 internal fun directorToolSpecs(): List<ToolSpec> = listOf(
     ToolSpec(
         name = "todo",
-        description = "Read or update the single global persistent Director to-do list. " +
+        description = "Read or update the single global persistent Director to-do list. Plan and " +
+            "track the task breakdown here before delegating work to child agents. " +
             "Actions: list, add (text), update (id, optional text/done), delete (id).",
         parameters = objectSchema(
             properties = buildJsonObject {
@@ -166,7 +167,8 @@ internal fun directorToolSpecs(): List<ToolSpec> = listOf(
             "complex analysis - never routine reading or implementation. Briefs must be " +
             "self-contained with objective, starting paths or symbols, constraints, read/write " +
             "scope, acceptance criteria and required evidence; always supply name; " +
-            "exploration-only briefs forbid edits.",
+            "exploration-only briefs forbid edits. Concurrent tasks must have non-overlapping write " +
+            "scopes, and parallel starts must respect the configured max parallel child tasks limit.",
         parameters = objectSchema(
             properties = buildJsonObject {
                 put("action", actionProp("One of start, list, status, steer, cancel, wait.", TASK_ACTIONS))

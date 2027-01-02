@@ -7,6 +7,7 @@ import app.collab.model.NodeInfo
 import app.collab.model.NodeProjectItem
 import app.collab.model.PairedNode
 import app.collab.model.ProjectInfo
+import app.collab.model.DEFAULT_MAX_PARALLEL_TASKS
 import app.collab.model.WallpaperIds
 import app.collab.net.SyncStatus
 
@@ -62,6 +63,7 @@ internal fun CollabUiState.clearedAfterReset(customWallpaperAvailable: Boolean):
     agents = emptyList(),
     providerQuotas = emptyMap(),
     childAgentExecutor = ChildAgentExecutorPrefs.default(),
+    maxParallelTasks = DEFAULT_MAX_PARALLEL_TASKS,
     builtinTierModelOverrides = emptyMap(),
     nodeModelProviders = emptyMap(),
     projects = emptyList(),

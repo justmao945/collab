@@ -47,12 +47,11 @@ fun CollabBackBar(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     actions: @Composable RowScope.() -> Unit = {},
-    containerColor: Color = MaterialTheme.colorScheme.background,
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(containerColor)
+            .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .height(52.dp)
             .padding(start = 4.dp, end = 4.dp),

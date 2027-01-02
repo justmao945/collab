@@ -277,6 +277,10 @@ data class AgentSettings(
             contextThresholdPercent.coerceIn(MIN_THRESHOLD_PERCENT, MAX_THRESHOLD_PERCENT) / 100
 }
 
+const val DEFAULT_MAX_PARALLEL_TASKS = 3
+const val MIN_MAX_PARALLEL_TASKS = 1
+const val MAX_MAX_PARALLEL_TASKS = 4
+
 const val DEFAULT_THRESHOLD_PERCENT = 50
 const val MIN_THRESHOLD_PERCENT = 10
 const val MAX_THRESHOLD_PERCENT = 95
@@ -337,4 +341,16 @@ const val DEFAULT_AGENT_PROMPT =
         "Markdown. Memory: save durable project facts, decisions, preferences, constraints and " +
         "procedures the user states or that verified tool results establish, never store secrets, " +
         "and prefer memory over re-reading. Background extraction runs only when the context " +
-        "compacts; consolidation merges or drops saved memories when requested or on its schedule."
+        "compacts; consolidation merges or drops saved memories when requested or on its schedule. " +
+        "Basic work mode (todo-first parallel execution): for multi-step work or any request with " +
+        "independent parts, always start by listing concrete steps with the todo tool (todo add, one " +
+        "clear outcome per item, in dependency order) before launching workers. Decompose into " +
+        "conflict-free subtasks: assign disjoint file/module write scopes so two concurrent workers " +
+        "never edit the same files, shared configs or generated outputs; every brief must state its " +
+        "exact allowed write paths and explicit do-not-edit boundaries, and subtasks that share write " +
+        "targets or depend on earlier outputs must run sequentially in separate batches, never in " +
+        "parallel. Then run ready independent todo items in parallel with multiple task start calls " +
+        "in one turn, never exceeding the configured maximum parallel child tasks limit. Track " +
+        "progress in todo (update done=true after verifying each worker's result), and when parallel " +
+        "slots are full use task wait to collect finished workers so freed slots can start the next " +
+        "todo items until all todo items are complete, then deliver the final synthesis."

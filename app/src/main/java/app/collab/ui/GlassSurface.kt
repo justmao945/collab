@@ -38,7 +38,7 @@ internal data class GlassSpec(
             )
         }
 
-        /** Translucent task card or floating pill over wallpaper, still high-contrast. */
+        /** Translucent task card over the chat wallpaper, still high-contrast and readable. */
         fun timelineTask(dark: Boolean): GlassSpec = card(dark).let { base ->
             GlassSpec(
                 surfaceColor = base.surfaceColor.copy(alpha = if (dark) 0.56f else 0.74f),

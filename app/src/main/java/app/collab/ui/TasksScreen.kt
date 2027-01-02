@@ -43,7 +43,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -83,6 +82,7 @@ fun TasksScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
             .testTag("tasks_screen"),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -90,7 +90,6 @@ fun TasksScreen(
                 CollabBackBar(
                     title = stringResource(R.string.tasks_title),
                     onBack = { viewModel.back() },
-                    containerColor = Color.Transparent,
                     actions = {
                         IconButton(
                             onClick = { viewModel.syncNow() },
@@ -234,7 +233,7 @@ private fun TasksModePill(
         label = "tasks_mode_indicator",
     )
     GlassCard(
-        spec = GlassSpec.timelineTask(isSystemInDarkTheme()),
+        spec = GlassSpec.card(isSystemInDarkTheme()),
         shape = RoundedCornerShape(50),
         modifier = modifier
             .testTag("tasks_mode_pill")

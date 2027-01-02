@@ -205,7 +205,11 @@ internal class DirectorTriggerProcessor(
         }.joinToString("\n\n")
 
     private suspend fun currentSystemPrompt(query: String?): String =
-        DirectorPrompt.systemPrompt(tools.specs(), tools.memorySection(query))
+        DirectorPrompt.systemPrompt(
+            tools.specs(),
+            tools.memorySection(query),
+            maxParallelTasks = settings.getMaxParallelTasks(),
+        )
 
     private fun latestUserQuery(work: WorkingContext): String? =
         work.messages.lastOrNull { it.role == "user" }?.content
@@ -278,7 +282,11 @@ internal class DirectorTriggerProcessor(
             val provider = ProviderCatalog.require(
                 ModelCatalog.resolve(agentSettings.providerId, agentSettings.modelId).providerId,
             )
-            val systemPrompt = DirectorPrompt.systemPrompt(toolSpecs, tools.memorySection(latestUserQuery(work)))
+            val systemPrompt = DirectorPrompt.systemPrompt(
+                toolSpecs,
+                tools.memorySection(latestUserQuery(work)),
+                maxParallelTasks = settings.getMaxParallelTasks(),
+            )
             val wireMessages = ModelMessageCodec.toWireMessages(
                 systemPrompt = systemPrompt,
                 digest = work.digest,

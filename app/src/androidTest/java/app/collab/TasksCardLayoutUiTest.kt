@@ -5,7 +5,6 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -13,12 +12,14 @@ import app.collab.model.WorkerSummary
 import app.collab.model.WorkerUsage
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import androidx.lifecycle.ViewModelProvider
 
-/** Verifies the redesigned Tasks-screen worker card layout over a translucent wallpaper surface. */
+/** Verifies Tasks uses the plain opaque background and original solid card layout over wallpaper. */
 @RunWith(AndroidJUnit4::class)
 class TasksCardLayoutUiTest {
     @get:Rule
@@ -35,7 +36,7 @@ class TasksCardLayoutUiTest {
     }
 
     @Test
-    fun workerCardsUseFullWidthRowsAndRightAlignedMetrics() {
+    fun tasksScreenUsesOpaqueBackgroundAndOriginalSolidCards() {
         CollabTestSupport.grantPermissions()
         CollabTestSupport.setNightMode("yes")
         val running = WorkerSummary(
@@ -95,33 +96,33 @@ class TasksCardLayoutUiTest {
 
         val card = boundsTag("worker_card_w1")
         val open = boundsTag("worker_card_open_w1")
+        val meta = boundsTag("worker_card_meta_w1")
         val title = composeRule.onNodeWithText("Sync web assets and rebuild desktop preview", useUnmergedTree = true)
             .fetchSemanticsNode().boundsInRoot
-        val meta = boundsTag("worker_card_meta_w1")
-        val activity = boundsTag("worker_card_activity_w1")
-        val metrics = composeRule.onAllNodesWithTag("worker_card_metrics", useUnmergedTree = true)
-            .fetchSemanticsNodes()
-            .first { it.boundsInRoot.top >= card.top && it.boundsInRoot.bottom <= card.bottom }
-            .boundsInRoot
         val density = composeRule.density.density
 
         assertTrue("open touch target >=48dp: ${open.height}", open.height >= 48f * density - 1f)
+        assertTrue("title above meta: ${title.top} vs ${meta.top}", title.top < meta.top)
         assertTrue(
-            "meta row is not indented next to the 32dp icon: metaLeft=${meta.left} titleLeft=${title.left}",
-            title.left - meta.left >= 30f * density,
+            "meta indented next to 48dp tier icon (original card layout): metaLeft=${meta.left} cardLeft=${card.left}",
+            meta.left - card.left >= 68f * density,
         )
-        assertTrue("title sits above meta: ${title.top} vs ${meta.top}", title.top < meta.top)
-        assertTrue("activity sits below meta and above bottom row", meta.bottom <= activity.top && activity.top < metrics.top)
-        assertTrue(
-            "metrics right-aligned to card edge: cardRight=${card.right} metricsRight=${metrics.right}",
-            card.right - metrics.right < 22f * density,
-        )
-        val historyCard = boundsTag("worker_card_w2")
-        assertTrue(
-            "history card omits redundant phase chip or keeps status pill cleanly; history bottom uses metrics",
-            historyCard.height < card.height,
-        )
-        RedesignScreens.capture("tasks_cards_translucent_dark")
+
+        // Pixel just outside the card's left edge must be the exact opaque theme background (0xFF0E1015),
+        // proving the aurora wallpaper and translucent chat surface do not show through Tasks.
+        val bitmap = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+        try {
+            val sampleX = 4
+            val sampleY = (card.top + card.height / 2f).toInt().coerceIn(1, bitmap.height - 1)
+            assertEquals(
+                "Tasks background must be opaque theme background, not wallpaper/translucent",
+                0xFF0E1015.toInt(),
+                bitmap.getPixel(sampleX, sampleY),
+            )
+        } finally {
+            bitmap.recycle()
+        }
+        RedesignScreens.capture("tasks_plain_solid_dark")
     }
 
     private fun boundsTag(tag: String): Rect = composeRule
