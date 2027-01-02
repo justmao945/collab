@@ -1,6 +1,7 @@
 package app.collab
 
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -106,6 +107,13 @@ class TasksCardLayoutUiTest {
         assertTrue(
             "meta indented next to 48dp tier icon (original card layout): metaLeft=${meta.left} cardLeft=${card.left}",
             meta.left - card.left >= 68f * density,
+        )
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val tabTexts = composeRule.onNodeWithTag("tasks_mode_tasks")
+            .fetchSemanticsNode().config[SemanticsProperties.Text].map { it.text }
+        assertEquals(
+            listOf(context.getString(R.string.tasks_tab_tasks)),
+            tabTexts,
         )
 
         // Pixel just outside the card's left edge must be the exact opaque theme background (0xFF0E1015),

@@ -76,7 +76,6 @@ fun TasksScreen(
         if (historyPage != currentPage) historyPage = currentPage
     }
     val pageHistory = UiLogic.historyPage(historyWorkers, currentPage)
-    val totalWorkers = currentWorkers.size + historyWorkers.size
     val noWorkers = currentWorkers.isEmpty() && historyWorkers.isEmpty()
 
     Box(
@@ -210,8 +209,6 @@ fun TasksScreen(
         TasksModePill(
             selected = selectedMode,
             onSelect = { selectedMode = it },
-            workerCount = totalWorkers,
-            scheduleCount = state.schedules.size,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
@@ -224,8 +221,6 @@ fun TasksScreen(
 private fun TasksModePill(
     selected: String,
     onSelect: (String) -> Unit,
-    workerCount: Int,
-    scheduleCount: Int,
     modifier: Modifier = Modifier,
 ) {
     val indicatorOffset by animateDpAsState(
@@ -258,7 +253,6 @@ private fun TasksModePill(
             ) {
                 ModeSegment(
                     label = stringResource(R.string.tasks_tab_tasks),
-                    count = workerCount,
                     selected = selected == TASKS_MODE_TASKS,
                     onClick = { onSelect(TASKS_MODE_TASKS) },
                     tag = "tasks_mode_tasks",
@@ -266,7 +260,6 @@ private fun TasksModePill(
                 )
                 ModeSegment(
                     label = stringResource(R.string.tasks_tab_schedules),
-                    count = scheduleCount,
                     selected = selected == TASKS_MODE_SCHEDULES,
                     onClick = { onSelect(TASKS_MODE_SCHEDULES) },
                     tag = "tasks_mode_schedules",
@@ -280,7 +273,6 @@ private fun TasksModePill(
 @Composable
 private fun ModeSegment(
     label: String,
-    count: Int,
     selected: Boolean,
     onClick: () -> Unit,
     tag: String,
@@ -293,7 +285,7 @@ private fun ModeSegment(
             .selectable(selected = selected, role = Role.Tab, onClick = onClick)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.Center,
     ) {
         Text(
             text = label,
@@ -306,31 +298,6 @@ private fun ModeSegment(
             },
             maxLines = 1,
         )
-        Box(
-            modifier = Modifier
-                .heightIn(min = 18.dp)
-                .clip(RoundedCornerShape(9.dp))
-                .background(
-                    if (selected) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
-                    },
-                )
-                .padding(horizontal = 5.dp, vertical = 1.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = count.toString(),
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = if (selected) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            )
-        }
     }
 }
 
